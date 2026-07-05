@@ -2,6 +2,7 @@ import { achievementDefinitions } from "../lib/achievements";
 import type { AchievementAward } from "../types";
 import { Card } from "./ui/card";
 import { InfoTooltip, InfoIcon } from "./ui/InfoTooltip";
+import { KaylieWithDialogue, pickDialogue } from "./Kaylie";
 
 /**
  * Properties for the AchievementsView component.
@@ -21,16 +22,29 @@ export function AchievementsView({ earnedAwards }: AchievementsViewProps) {
   return (
     <div className="space-y-6">
       <Card className="relative overflow-hidden bg-gradient-to-br from-[rgba(166,218,149,0.1)] to-transparent p-8">
-        <div className="flex items-center gap-3">
-          <p className="text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">Achievements</p>
-          <InfoTooltip content="Earn rewards for speed, volume, and accuracy milestones." trigger="click">
-            <InfoIcon className="h-3.5 w-3.5" />
-          </InfoTooltip>
+        <div className="flex items-start gap-5">
+          <KaylieWithDialogue
+            mood="proud"
+            size="md"
+            dialogue={pickDialogue("achievements-header")}
+            duration={6000}
+            cooldown={60000}
+            bubblePosition="right"
+            className="hidden md:inline-flex shrink-0 mt-1"
+          />
+          <div>
+            <div className="flex items-center gap-3">
+              <p className="text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">Achievements</p>
+              <InfoTooltip content="Earn rewards for speed, volume, and accuracy milestones." trigger="click">
+                <InfoIcon className="h-3.5 w-3.5" />
+              </InfoTooltip>
+            </div>
+            <h1 className="mt-4 text-4xl font-bold tracking-tight">Milestones</h1>
+            <p className="mt-6 max-w-3xl text-base leading-relaxed text-[var(--text-muted)]">
+              Track your progress as you master the craft of typing.
+            </p>
+          </div>
         </div>
-        <h1 className="mt-4 text-4xl font-bold tracking-tight">Milestones</h1>
-        <p className="mt-6 max-w-3xl text-base leading-relaxed text-[var(--text-muted)]">
-          Track your progress as you master the craft of typing.
-        </p>
       </Card>
 
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">

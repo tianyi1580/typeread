@@ -39,6 +39,8 @@ import { VersusConfigModal } from "./VersusConfigModal";
 import { CelestialParticles } from "./NebulaBackground";
 import { RainParticles } from "./RainyWindowBackground";
 import { SatinHeartParticles } from "./SatinHeartBackground";
+import { KaylieWithDialogue, moodFromMetrics, pickDialogue } from "./Kaylie";
+import type { KaylieMood } from "./Kaylie";
 
 /**
  * Properties for the ReaderView component.
@@ -723,6 +725,34 @@ export function ReaderView({
   const panelMaxWidth = readerMode === "spread" ? "max-w-[1600px]" : "max-w-[1360px]";
   const pageMaxWidth = readerMode === "spread" ? "max-w-[1600px]" : "max-w-5xl";
 
+  // ── Kaylie mood & dialogue ──
+  const idleSeconds = useMemo(() => {
+    if (!lastInputAt) return 0;
+    return Math.round((clock - lastInputAt) / 1000);
+  }, [clock, lastInputAt]);
+
+  const kaylieMood: KaylieMood = useMemo(() => {
+    if (!sessionStartAt) return "idle";
+    return moodFromMetrics(
+      metrics.wpm,
+      metrics.accuracy,
+      analytics?.averageWpm ?? 60,
+      idleSeconds,
+    );
+  }, [metrics.wpm, metrics.accuracy, analytics?.averageWpm, idleSeconds, sessionStartAt]);
+
+  const kaylieDialogue = useMemo(() => {
+    if (!sessionStartAt) return "";
+    if (idleSeconds >= 30) return "";
+    if (metrics.typedWords < 3) return pickDialogue("session-start");
+    if (metrics.accuracy < 85 && metrics.typedWords > 10) return pickDialogue("error-heavy");
+    if (metrics.wpm > (analytics?.averageWpm ?? 60) * 1.2 && metrics.typedWords > 15) return pickDialogue("session-good-wpm");
+    if (metrics.accuracy > 98 && metrics.typedWords > 20) return pickDialogue("session-high-accuracy");
+    return "";
+  }, [sessionStartAt, metrics.typedWords, metrics.accuracy, metrics.wpm, analytics?.averageWpm, idleSeconds]);
+
+  const kaylieIsTyping = interactionMode !== "read" && !!sessionStartAt && idleSeconds < 3;
+
   return (
     <>
       <div
@@ -1094,6 +1124,25 @@ export function ReaderView({
               </SpreadPage>
             </div>
           )}
+        </div>
+
+        {/* ── Kaylie typing companion ── */}
+        <div
+          className={cn(
+            "fixed bottom-24 right-6 z-30 transition-opacity duration-500 pointer-events-none",
+            kaylieIsTyping ? "opacity-30" : "opacity-100",
+          )}
+        >
+          <KaylieWithDialogue
+            mood={kaylieMood}
+            size="sm"
+            dialogue={kaylieDialogue}
+            duration={4000}
+            cooldown={15000}
+            bubblePosition="above"
+            silent={kaylieIsTyping}
+            className="pointer-events-auto"
+          />
         </div>
 
         <AnimatePresence>

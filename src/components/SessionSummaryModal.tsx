@@ -5,6 +5,8 @@ import { Button } from "./ui/button";
 import { InfoTooltip } from "./ui/InfoTooltip";
 import { motion, animate } from "framer-motion";
 import confetti from "canvas-confetti";
+import { KaylieWithDialogue, pickDialogue } from "./Kaylie";
+import type { KaylieMood } from "./Kaylie";
 
 const METRIC_DESCRIPTIONS: Record<string, string> = {
   "Speed": "Words Per Minute (WPM). A measure of your typing throughput.",
@@ -135,6 +137,29 @@ export function SessionSummaryModal({ summary, onClose }: SessionSummaryModalPro
         <div className="absolute inset-0 bg-gradient-to-br from-[var(--accent)]/5 via-transparent to-transparent pointer-events-none" />
 
         <div className="relative p-6 md:p-10">
+          {/* Kaylie — celebration partner */}
+          <motion.div variants={itemVariants} className="flex justify-center mb-4">
+            <KaylieWithDialogue
+              mood={
+                (summary.sessionPoint?.wpm || 0) > 80 && (summary.sessionPoint?.accuracy || 0) > 95
+                  ? "excited"
+                  : (summary.sessionPoint?.accuracy || 0) > 90
+                  ? "happy"
+                  : "encouraging" as KaylieMood
+              }
+              size="lg"
+              dialogue={
+                (summary.sessionPoint?.wpm || 0) > 80 && (summary.sessionPoint?.accuracy || 0) > 95
+                  ? pickDialogue("session-complete-great")
+                  : (summary.sessionPoint?.accuracy || 0) > 90
+                  ? pickDialogue("session-complete-decent")
+                  : pickDialogue("session-complete-struggle")
+              }
+              duration={6000}
+              bubblePosition="above"
+            />
+          </motion.div>
+
           {/* Header */}
           <motion.div variants={itemVariants} className="text-center mb-8">
             <p className="text-[10px] font-black uppercase tracking-[0.6em] text-[var(--accent)]">

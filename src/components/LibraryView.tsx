@@ -7,6 +7,7 @@ import { api } from "../lib/tauri";
 import { themeMap } from "../theme";
 import { cn } from "../lib/utils";
 import type { BookRecord, ThemeName } from "../types";
+import { KaylieWithDialogue, pickDialogue } from "./Kaylie";
 
 /**
  * Properties for the LibraryView component.
@@ -123,14 +124,25 @@ export function LibraryView({
       <div>
         <Card className="overflow-hidden p-5">
           <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <p className="text-xs uppercase tracking-[0.28em] text-[var(--text-muted)]">Library</p>
-              <h1 className="mt-4 max-w-3xl text-4xl font-semibold leading-tight">
-                Manage your books
-              </h1>
-              <p className="mt-4 max-w-2xl text-sm leading-7 text-[var(--text-muted)]">
-                Search, pin, and organize your collection. Click a book to resume typing exactly where you left off.
-              </p>
+            <div className="flex items-start gap-4">
+              <KaylieWithDialogue
+                mood="happy"
+                size="sm"
+                dialogue={pickDialogue("library-ambient")}
+                duration={5000}
+                cooldown={30000}
+                bubblePosition="right"
+                className="hidden md:inline-flex shrink-0 mt-1"
+              />
+              <div>
+                <p className="text-xs uppercase tracking-[0.28em] text-[var(--text-muted)]">Library</p>
+                <h1 className="mt-4 max-w-3xl text-4xl font-semibold leading-tight">
+                  Manage your books
+                </h1>
+                <p className="mt-4 max-w-2xl text-sm leading-7 text-[var(--text-muted)]">
+                  Search, pin, and organize your collection. Click a book to resume typing exactly where you left off.
+                </p>
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-3">
@@ -778,6 +790,14 @@ function EmptyLibraryState({
         draggingFiles && "border-[var(--accent)] bg-[var(--accent-soft)]",
       )}
     >
+      <KaylieWithDialogue
+        mood="encouraging"
+        size="xl"
+        dialogue={pickDialogue("library-empty")}
+        duration={0}
+        bubblePosition="above"
+        className="mb-4"
+      />
       <p className="text-xs uppercase tracking-[0.28em] text-[var(--text-muted)]">Dropzone</p>
       <h2 className="mt-4 max-w-3xl text-5xl font-semibold leading-tight">Drop your books here.</h2>
       <p className="mt-4 max-w-2xl text-sm leading-7 text-[var(--text-muted)]">

@@ -2,6 +2,8 @@ import { useEffect, useState, useRef } from "react";
 import { motion } from "framer-motion";
 import { Button } from "./ui/button";
 import { useAppStore } from "../store/app-store";
+import { KaylieAvatar } from "./Kaylie/KaylieAvatar";
+import { pickDialogue } from "./Kaylie/kaylie-dialogue";
 
 /**
  * Component that renders an onboarding tutorial overlay for first-time users.
@@ -112,7 +114,7 @@ export function OnboardingTutorial() {
   let arrowDirection: "up" | "down" = "up";
 
   if (isLowerHalf) {
-    cardY = targetRect.top - 210; // Allocate comfortable height
+    cardY = targetRect.top - 260; // Allocate comfortable height (extra for Kaylie)
     arrowDirection = "down";
   } else {
     cardY = targetRect.bottom + 24;
@@ -191,17 +193,27 @@ export function OnboardingTutorial() {
             }`}
           />
 
-          <p className="text-[10px] uppercase tracking-[0.28em] text-[var(--accent)] font-bold">
-            Tutorial • Step {step} of 2
-          </p>
-          <h3 className="mt-2.5 text-lg font-semibold tracking-tight text-[var(--text)]">
-            {step === 1 ? "Upload Your First Book" : "Navigate the App"}
-          </h3>
-          <p className="mt-2 text-sm leading-6 text-[var(--text-muted)]">
-            {step === 1
-              ? "Click the help icon here to view the tips guide for finding DRM-free texts and easily getting books imported into your local list."
-              : "Use the primary application menu to check statistics, achievements, configuration parameters, or load testing layouts."}
-          </p>
+          {/* Kaylie as the guide */}
+          <div className="flex items-start gap-4">
+            <KaylieAvatar
+              mood={step === 1 ? "happy" : "excited"}
+              size="sm"
+              animated
+            />
+            <div className="flex-1 min-w-0">
+              <p className="text-[10px] uppercase tracking-[0.28em] text-[var(--accent)] font-bold">
+                Kaylie • Step {step} of 2
+              </p>
+              <h3 className="mt-2.5 text-lg font-semibold tracking-tight text-[var(--text)]">
+                {step === 1 ? "Upload Your First Book" : "Navigate the App"}
+              </h3>
+              <p className="mt-2 text-sm leading-6 text-[var(--text-muted)]">
+                {step === 1
+                  ? pickDialogue("onboarding-step-1")
+                  : pickDialogue("onboarding-step-2")}
+              </p>
+            </div>
+          </div>
 
           <div className="mt-6 flex items-center justify-between">
             <button

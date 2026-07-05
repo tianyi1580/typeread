@@ -4,6 +4,8 @@ import { formatDuration, cn } from "../lib/utils";
 import type { AnalyticsSummary, AppSettings, ConfusionPair, KeyAccuracy, KeyboardLayoutDefinition, TransitionStat, WpmSample } from "../types";
 import { Card } from "./ui/card";
 import { InfoTooltip, InfoIcon } from "./ui/InfoTooltip";
+import { KaylieWithDialogue, pickDialogue } from "./Kaylie";
+import type { KaylieMood } from "./Kaylie";
 
 const SECTION_DESCRIPTIONS = {
   profile: "Your current rank, level, and XP progress.",
@@ -183,29 +185,54 @@ export function AnalyticsView({
         <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-[var(--accent)] opacity-5 blur-[100px]" />
 
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
-          <div>
-            <div className="flex items-center gap-3">
-              <p className="text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">Profile</p>
-              <InfoTooltip content={SECTION_DESCRIPTIONS.profile} trigger="click">
-                <InfoIcon className="h-3.5 w-3.5" />
-              </InfoTooltip>
-            </div>
-            <h1 className="mt-4 text-5xl font-bold tracking-tight">
-              Level {analytics.profile.level} <span className="text-[var(--accent)]">·</span> {analytics.profile.title}
-            </h1>
-            <p className="mt-6 max-w-2xl text-base leading-relaxed text-[var(--text-muted)]">
-              Track your evolution and master your rhythm. Focus on reducing <span className="text-[var(--text)]">cadence drift</span> to reach the next tier.
-            </p>
-            <div className="mt-8">
-              <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                <span>Progress to Level {analytics.profile.level + 1}</span>
-                <span>{Math.round(analytics.profile.progressToNextLevel * 100)}%</span>
+          <div className="flex items-start gap-5">
+            <KaylieWithDialogue
+              mood={
+                (analytics.profile.level >= 25
+                  ? "proud"
+                  : analytics.profile.level >= 10
+                  ? "happy"
+                  : "encouraging") as KaylieMood
+              }
+              size="md"
+              dialogue={
+                analytics.profile.streakDays >= 7
+                  ? pickDialogue("analytics-high-streak")
+                  : analytics.profile.level >= 25
+                  ? pickDialogue("analytics-archivist")
+                  : analytics.profile.level >= 10
+                  ? pickDialogue("analytics-scribe")
+                  : pickDialogue("analytics-initiate")
+              }
+              duration={6000}
+              cooldown={60000}
+              bubblePosition="right"
+              className="hidden lg:inline-flex shrink-0 mt-2"
+            />
+            <div>
+              <div className="flex items-center gap-3">
+                <p className="text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">Profile</p>
+                <InfoTooltip content={SECTION_DESCRIPTIONS.profile} trigger="click">
+                  <InfoIcon className="h-3.5 w-3.5" />
+                </InfoTooltip>
               </div>
-              <div className="mt-3 h-4 overflow-hidden rounded-full bg-[var(--panel-soft)] p-1">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[#b8d0ff] shadow-[0_0_15px_rgba(138,173,244,0.4)] transition-all duration-1000"
-                  style={{ width: `${analytics.profile.progressToNextLevel * 100}%` }}
-                />
+              <h1 className="mt-4 text-5xl font-bold tracking-tight">
+                Level {analytics.profile.level} <span className="text-[var(--accent)]">·</span> {analytics.profile.title}
+              </h1>
+              <p className="mt-6 max-w-2xl text-base leading-relaxed text-[var(--text-muted)]">
+                Track your evolution and master your rhythm. Focus on reducing <span className="text-[var(--text)]">cadence drift</span> to reach the next tier.
+              </p>
+              <div className="mt-8">
+                <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                  <span>Progress to Level {analytics.profile.level + 1}</span>
+                  <span>{Math.round(analytics.profile.progressToNextLevel * 100)}%</span>
+                </div>
+                <div className="mt-3 h-4 overflow-hidden rounded-full bg-[var(--panel-soft)] p-1">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[#b8d0ff] shadow-[0_0_15px_rgba(138,173,244,0.4)] transition-all duration-1000"
+                    style={{ width: `${analytics.profile.progressToNextLevel * 100}%` }}
+                  />
+                </div>
               </div>
             </div>
           </div>
