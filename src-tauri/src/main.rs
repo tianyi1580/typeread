@@ -8,8 +8,9 @@ use welcome::WELCOME_BOOK_CONTENT;
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use analytics::{FinalizedAnalytics, LiveSessionAnalytics};
 use anyhow::{Context, Result};
@@ -28,7 +29,7 @@ struct AppState {
     db: Database,
     covers_dir: std::path::PathBuf,
     app_data_dir: std::path::PathBuf,
-    live_sessions: Arc<Mutex<HashMap<String, LiveSessionAnalytics>>>,
+    live_sessions: Arc<Mutex<HashMap<String, (Instant, LiveSessionAnalytics)>>>,
     parsed_cache: Arc<Mutex<HashMap<std::path::PathBuf, models::ParsedImport>>>,
 }
 
@@ -122,13 +123,14 @@ async fn update_progress(
     book_id: i64,
     current_index: i64,
     current_chapter: i64,
+    progress: Option<f64>,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
     let state_inner = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         state_inner
             .db
-            .update_progress(book_id, current_index, current_chapter)
+            .update_progress(book_id, current_index, current_chapter, progress)
             .map_err(to_message)
     })
     .await
@@ -140,13 +142,14 @@ async fn update_read_progress(
     book_id: i64,
     read_index: i64,
     read_chapter: i64,
+    progress: Option<f64>,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
     let state_inner = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         state_inner
             .db
-            .update_read_progress(book_id, read_index, read_chapter)
+            .update_read_progress(book_id, read_index, read_chapter, progress)
             .map_err(to_message)
     })
     .await
@@ -341,11 +344,27 @@ async fn import_database(state: tauri::State<'_, AppState>) -> Result<(), String
     };
 
     let state_inner = state.inner().clone();
+    let db_clone = state_inner.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        state_inner.db.import_from(&path).map_err(to_message)
+        db_clone.import_from(&path).map_err(to_message)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+
+    {
+        let mut cache = state_inner.parsed_cache.lock().unwrap();
+        cache.clear();
+    }
+    {
+        let mut live = state_inner.live_sessions.lock().unwrap();
+        live.clear();
+    }
+
+    ensure_default_book(&state_inner, &state_inner.app_data_dir)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -382,6 +401,9 @@ async fn delete_library(state: tauri::State<'_, AppState>) -> Result<(), String>
 
 #[tauri::command]
 async fn gain_one_level(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    if !cfg!(debug_assertions) {
+        return Err("Developer level-up is disabled in release builds.".to_string());
+    }
     let state_inner = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         state_inner.db.gain_one_level().map_err(to_message)
@@ -478,39 +500,31 @@ async fn import_book_files(
                 .and_then(|value| value.to_str())
                 .map(|value| value.to_ascii_lowercase());
                 
+            let parsed = parse_file(&path_clone, &state_clone.covers_dir)?;
+
             if extension.as_deref() == Some("pdf") {
-                let bytes = fs::read(&path_clone).with_context(|| format!("failed to read PDF {}", path_clone.display()))?;
-                let text = pdf_extract::extract_text_from_mem(&bytes)
-                    .with_context(|| format!("failed to extract text from PDF {}", path_clone.display()))?;
-                
-                let fixed_text = parser::fix_separated_words(&text);
-                    
                 let extracted_dir = state_clone.app_data_dir.join("extracted_books");
                 fs::create_dir_all(&extracted_dir).context("failed to create extracted books dir")?;
-                
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                use std::hash::{Hash, Hasher};
-                path_clone.hash(&mut hasher);
-                let hash = hasher.finish();
-                
-                let txt_name = format!("{}_{}.txt", path_clone.file_stem().unwrap_or_default().to_string_lossy(), hash);
-                let txt_path = extracted_dir.join(txt_name);
-                
-                fs::write(&txt_path, &fixed_text).with_context(|| format!("failed to write extracted text to {}", txt_path.display()))?;
-                final_path = txt_path;
+
+                let hash = parser::stable_path_hash(&path_clone);
+                let safe_stem = path_clone
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .chars()
+                    .map(|ch| if ch.is_ascii_alphanumeric() || ch == ' ' || ch == '-' || ch == '_' { ch } else { '_' })
+                    .collect::<String>();
+                let json_name = format!("{}_{:016x}.json", safe_stem.trim(), hash);
+                let json_path = extracted_dir.join(json_name);
+
+                let serialized = serde_json::to_string(&parsed)
+                    .context("failed to serialize extracted PDF chapters")?;
+                fs::write(&json_path, serialized).with_context(|| {
+                    format!("failed to write extracted book cache to {}", json_path.display())
+                })?;
+                final_path = json_path;
             }
 
-            let mut parsed = parse_file(&final_path, &state_clone.covers_dir)?;
-            
-            if extension.as_deref() == Some("pdf") {
-                let original_stem = path_clone.file_stem()
-                    .and_then(|value| value.to_str())
-                    .unwrap_or("Untitled")
-                    .replace(['_', '-'], " ");
-                parsed.title = original_stem;
-                parsed.author = Some("Unknown".to_string());
-            }
-            
             // Populate cache during import to speed up initial open
             {
                 let mut cache = state_clone.parsed_cache.lock().unwrap();
@@ -547,17 +561,26 @@ async fn import_book_files(
     Ok(imported)
 }
 
+const MAX_LIVE_SESSIONS: usize = 32;
+const LIVE_SESSION_TTL: Duration = Duration::from_secs(2 * 60 * 60);
+
 fn process_keystroke_batch_inner(
-    live_sessions: &Mutex<HashMap<String, LiveSessionAnalytics>>,
+    live_sessions: &Mutex<HashMap<String, (Instant, LiveSessionAnalytics)>>,
     db: &Database,
     payload: ProcessKeystrokeBatchInput,
 ) -> Result<ProcessKeystrokeBatchResult, String> {
+    let now = Instant::now();
     let mut sessions = live_sessions
         .lock()
         .map_err(|_| "failed to lock live analytics sessions".to_string())?;
 
+    sessions.retain(|key, (last_seen, _)| {
+        key == &payload.session_key || now.duration_since(*last_seen) < LIVE_SESSION_TTL
+    });
+
     let mut live = sessions
         .remove(&payload.session_key)
+        .map(|(_, session)| session)
         .unwrap_or_else(|| LiveSessionAnalytics::new(payload.context.clone()));
 
     let buffered_events = live.push_events(&payload.events);
@@ -573,7 +596,7 @@ fn process_keystroke_batch_inner(
                 let mut sessions = live_sessions
                     .lock()
                     .map_err(|_| "failed to lock live analytics sessions".to_string())?;
-                sessions.insert(payload.session_key, live);
+                sessions.insert(payload.session_key, (Instant::now(), live));
                 return Err(to_message(error));
             }
         };
@@ -584,7 +607,17 @@ fn process_keystroke_batch_inner(
         });
     }
 
-    sessions.insert(payload.session_key, live);
+    if sessions.len() >= MAX_LIVE_SESSIONS {
+        if let Some(oldest_key) = sessions
+            .iter()
+            .min_by_key(|(_, (seen, _))| *seen)
+            .map(|(k, _)| k.clone())
+        {
+            sessions.remove(&oldest_key);
+        }
+    }
+
+    sessions.insert(payload.session_key, (now, live));
     Ok(ProcessKeystrokeBatchResult {
         buffered_events,
         saved_session: None,
@@ -666,17 +699,66 @@ async fn update_book_cover(
     .map_err(|e| e.to_string())?
 }
 
+fn resolve_safe_cover_path(covers_dir: &Path, requested: &Path) -> Result<PathBuf, String> {
+    let canonical_covers = covers_dir
+        .canonicalize()
+        .map_err(|e| format!("Failed to resolve covers directory: {e}"))?;
+    let canonical_target = requested
+        .canonicalize()
+        .map_err(|e| format!("Failed to resolve cover file: {e}"))?;
+    if !canonical_target.starts_with(&canonical_covers) {
+        return Err("Cover path must reside within the application covers directory.".to_string());
+    }
+    Ok(canonical_target)
+}
+
+fn infer_image_mime(path: &Path, bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return "image/png";
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return "image/jpeg";
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return "image/webp";
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return "image/gif";
+    }
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
+        _ => "image/png",
+    }
+}
+
 #[tauri::command]
-async fn get_book_cover(path: String) -> Result<String, String> {
+async fn get_book_cover(
+    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
     use base64::{engine::general_purpose, Engine as _};
 
+    let covers_dir = state.covers_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::Read;
-        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let safe_path = resolve_safe_cover_path(&covers_dir, Path::new(&path))?;
+        let mut file = std::fs::File::open(&safe_path).map_err(|e| e.to_string())?;
         let mut buffer = Vec::new();
         file.read_to_end(&mut buffer).map_err(|e| e.to_string())?;
+        let mime = infer_image_mime(&safe_path, &buffer);
 
-        Ok::<String, String>(format!("data:image/png;base64,{}", general_purpose::STANDARD.encode(buffer)))
+        Ok::<String, String>(format!(
+            "data:{mime};base64,{}",
+            general_purpose::STANDARD.encode(buffer)
+        ))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -772,6 +854,27 @@ mod tests {
                 .parent()
                 .unwrap_or_else(|| std::path::Path::new(".")),
         );
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_safe_cover_path_rejects_outside_files() -> Result<()> {
+        let base = test_db_path("cover-scope")?
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let covers_dir = base.join("covers");
+        fs::create_dir_all(&covers_dir)?;
+        let inside = covers_dir.join("valid.jpg");
+        fs::write(&inside, [0xFF, 0xD8, 0xFF, 0xE0])?;
+        let outside = base.join("secret.txt");
+        fs::write(&outside, "secret")?;
+
+        assert!(resolve_safe_cover_path(&covers_dir, &inside).is_ok());
+        assert!(resolve_safe_cover_path(&covers_dir, &outside).is_err());
+        assert_eq!(infer_image_mime(&inside, &[0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg");
+
+        let _ = fs::remove_dir_all(&base);
         Ok(())
     }
 }

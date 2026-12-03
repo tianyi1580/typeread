@@ -14,6 +14,8 @@ pub struct BookRecord {
     pub current_chapter: i64,
     pub read_index: i64,
     pub read_chapter: i64,
+    pub type_progress: f64,
+    pub read_progress: f64,
     pub total_chars: i64,
     pub pinned: bool,
     pub average_wpm: f64,
@@ -169,9 +171,14 @@ pub struct DeepAnalytics {
 pub struct UnlockState {
     pub dracula_theme: bool,
     pub nord_theme: bool,
+    pub rosewood_theme: bool,
+    pub mocha_blush_theme: bool,
+    pub nebula_drift_theme: bool,
+    pub rainy_window_theme: bool,
+    pub satin_heart_theme: bool,
+    pub everfrost_silence_theme: bool,
     pub smooth_caret: bool,
     pub premium_typography: bool,
-    pub ghost_pacer: bool,
     pub custom_error_colors: bool,
     pub custom_success_colors: bool,
 }
@@ -320,7 +327,8 @@ pub struct ProcessKeystrokeBatchResult {
 }
 
 /// Data structure for a book being imported.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ParsedImport {
     pub title: String,
     pub author: Option<String>,

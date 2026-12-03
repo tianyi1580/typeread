@@ -44,13 +44,17 @@ impl TransitionAggregate {
             return;
         }
 
+        let clamped_rate = stat.error_rate.clamp(0.0, 0.999_999);
+        let total_attempts = (stat.samples as f64 / (1.0 - clamped_rate)).round() as i64;
+        let stat_errors = (total_attempts - stat.samples).max(0);
+
         let stat_variance = stat.deviation_ms * stat.deviation_ms;
         let stat_m2 = stat_variance * (stat.samples as f64 - 1.0).max(0.0);
         if self.count == 0 {
             self.count = stat.samples;
             self.mean = stat.average_ms;
             self.m2 = stat_m2;
-            self.error_count = (stat.error_rate * stat.samples as f64).round() as i64;
+            self.error_count = stat_errors;
             return;
         }
 
@@ -59,7 +63,7 @@ impl TransitionAggregate {
         self.mean += delta * stat.samples as f64 / combined_count as f64;
         self.m2 += stat_m2
             + delta * delta * self.count as f64 * stat.samples as f64 / combined_count as f64;
-        self.error_count += (stat.error_rate * stat.samples as f64).round() as i64;
+        self.error_count += stat_errors;
         self.count = combined_count;
     }
 
@@ -69,16 +73,17 @@ impl TransitionAggregate {
         } else {
             0.0
         };
+        let total_attempts = self.count + self.error_count;
 
         TransitionStat {
             combo,
             samples: self.count,
             average_ms: self.mean,
             deviation_ms: variance.max(0.0).sqrt(),
-            error_rate: if self.count <= 0 {
+            error_rate: if total_attempts <= 0 {
                 0.0
             } else {
-                self.error_count as f64 / self.count as f64
+                self.error_count as f64 / total_attempts as f64
             },
         }
     }
@@ -118,6 +123,8 @@ impl Database {
                 current_chapter INTEGER NOT NULL DEFAULT 0,
                 read_index INTEGER NOT NULL DEFAULT 0,
                 read_chapter INTEGER NOT NULL DEFAULT 0,
+                type_progress REAL NOT NULL DEFAULT 0,
+                read_progress REAL NOT NULL DEFAULT 0,
                 total_chars INTEGER NOT NULL DEFAULT 0,
                 pinned INTEGER NOT NULL DEFAULT 0,
                 added_at TEXT NOT NULL
@@ -196,6 +203,13 @@ impl Database {
         .context("failed to initialize database schema")?;
 
         self.ensure_columns(&conn)?;
+        conn.execute_batch(
+            r#"
+            CREATE INDEX IF NOT EXISTS idx_typing_sessions_book_id ON typing_sessions(book_id);
+            CREATE INDEX IF NOT EXISTS idx_typing_sessions_start_time ON typing_sessions(start_time DESC);
+            "#,
+        )
+        .context("failed to ensure database indexes")?;
         self.cleanup_corrupted_data(&mut conn)?;
 
         conn.execute(
@@ -227,7 +241,7 @@ impl Database {
                 'catppuccin-macchiato',
                 'jetbrains-mono',
                 'inter',
-                'scroll',
+                'spread',
                 'type',
                 18,
                 1.7,
@@ -267,6 +281,8 @@ impl Database {
         ensure_column(conn, "books", "pinned", "INTEGER NOT NULL DEFAULT 0")?;
         ensure_column(conn, "books", "read_index", "INTEGER NOT NULL DEFAULT 0")?;
         ensure_column(conn, "books", "read_chapter", "INTEGER NOT NULL DEFAULT 0")?;
+        ensure_column(conn, "books", "type_progress", "REAL NOT NULL DEFAULT 0")?;
+        ensure_column(conn, "books", "read_progress", "REAL NOT NULL DEFAULT 0")?;
         ensure_column(
             conn,
             "session_analytics",
@@ -290,7 +306,7 @@ impl Database {
             conn,
             "settings",
             "reader_mode",
-            "TEXT NOT NULL DEFAULT 'scroll'",
+            "TEXT NOT NULL DEFAULT 'spread'",
         )?;
         ensure_column(
             conn,
@@ -708,7 +724,9 @@ impl Database {
                 books.total_chars,
                 books.pinned,
                 COALESCE(book_sessions.average_wpm, 0.0),
-                books.added_at
+                books.added_at,
+                books.type_progress,
+                books.read_progress
             FROM books
             LEFT JOIN (
                 SELECT book_id, AVG(wpm) AS average_wpm
@@ -742,7 +760,9 @@ impl Database {
                 books.total_chars,
                 books.pinned,
                 COALESCE(book_sessions.average_wpm, 0.0),
-                books.added_at
+                books.added_at,
+                books.type_progress,
+                books.read_progress
             FROM books
             LEFT JOIN (
                 SELECT book_id, AVG(wpm) AS average_wpm
@@ -766,13 +786,22 @@ impl Database {
         book_id: i64,
         current_index: i64,
         current_chapter: i64,
+        progress: Option<f64>,
     ) -> Result<()> {
         let conn = self.connection()?;
-        conn.execute(
-            "UPDATE books SET current_index = ?2, current_chapter = ?3 WHERE id = ?1",
-            params![book_id, current_index, current_chapter],
-        )
-        .context("failed to update typing progress")?;
+        if let Some(p) = progress {
+            conn.execute(
+                "UPDATE books SET current_index = ?2, current_chapter = ?3, type_progress = ?4 WHERE id = ?1",
+                params![book_id, current_index, current_chapter, p.clamp(0.0, 1.0)],
+            )
+            .context("failed to update typing progress")?;
+        } else {
+            conn.execute(
+                "UPDATE books SET current_index = ?2, current_chapter = ?3 WHERE id = ?1",
+                params![book_id, current_index, current_chapter],
+            )
+            .context("failed to update typing progress")?;
+        }
         Ok(())
     }
 
@@ -781,13 +810,22 @@ impl Database {
         book_id: i64,
         read_index: i64,
         read_chapter: i64,
+        progress: Option<f64>,
     ) -> Result<()> {
         let conn = self.connection()?;
-        conn.execute(
-            "UPDATE books SET read_index = ?2, read_chapter = ?3 WHERE id = ?1",
-            params![book_id, read_index, read_chapter],
-        )
-        .context("failed to update reading progress")?;
+        if let Some(p) = progress {
+            conn.execute(
+                "UPDATE books SET read_index = ?2, read_chapter = ?3, read_progress = ?4 WHERE id = ?1",
+                params![book_id, read_index, read_chapter, p.clamp(0.0, 1.0)],
+            )
+            .context("failed to update reading progress")?;
+        } else {
+            conn.execute(
+                "UPDATE books SET read_index = ?2, read_chapter = ?3 WHERE id = ?1",
+                params![book_id, read_index, read_chapter],
+            )
+            .context("failed to update reading progress")?;
+        }
         Ok(())
     }
 
@@ -802,10 +840,38 @@ impl Database {
 
     pub fn update_book_cover(&self, book_id: i64, cover_path: Option<&str>) -> Result<()> {
         let conn = self.connection()?;
+        let old_cover: Option<String> = conn
+            .query_row(
+                "SELECT cover_path FROM books WHERE id = ?1",
+                params![book_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+
         conn.execute(
             "UPDATE books SET cover_path = ?2 WHERE id = ?1",
             params![book_id, cover_path],
         )?;
+
+        if let Some(previous) = old_cover {
+            if cover_path != Some(previous.as_str()) {
+                let remaining_refs: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM books WHERE cover_path = ?1",
+                        params![previous],
+                        |row| row.get(0),
+                    )
+                    .unwrap_or(0);
+                if remaining_refs == 0 {
+                    let old_file = PathBuf::from(previous);
+                    if old_file.exists() {
+                        let _ = fs::remove_file(old_file);
+                    }
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -848,9 +914,18 @@ impl Database {
         tx.commit()?;
 
         if let Some(path) = cover_path {
-            let cover = PathBuf::from(path);
-            if cover.exists() {
-                let _ = fs::remove_file(cover);
+            let remaining_refs: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM books WHERE cover_path = ?1",
+                    params![path],
+                    |row| row.get(0),
+                )
+                .unwrap_or(0);
+            if remaining_refs == 0 {
+                let cover = PathBuf::from(path);
+                if cover.exists() {
+                    let _ = fs::remove_file(cover);
+                }
             }
         }
 
@@ -909,6 +984,12 @@ impl Database {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         drop(cover_stmt);
 
+        let mut book_path_stmt = tx.prepare("SELECT path FROM books")?;
+        let book_paths = book_path_stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        drop(book_path_stmt);
+
         tx.execute("DELETE FROM session_analytics", [])?;
         tx.execute("DELETE FROM typing_sessions", [])?;
         tx.execute("DELETE FROM books", [])?;
@@ -923,6 +1004,15 @@ impl Database {
             let cover = PathBuf::from(path);
             if cover.exists() {
                 let _ = fs::remove_file(cover);
+            }
+        }
+
+        for path in book_paths {
+            if path.contains("extracted_books") {
+                let extracted = PathBuf::from(path);
+                if extracted.exists() {
+                    let _ = fs::remove_file(extracted);
+                }
             }
         }
 
@@ -1486,7 +1576,9 @@ impl Database {
                 books.total_chars,
                 books.pinned,
                 COALESCE(book_sessions.average_wpm, 0.0),
-                books.added_at
+                books.added_at,
+                books.type_progress,
+                books.read_progress
             FROM books
             LEFT JOIN (
                 SELECT book_id, AVG(wpm) AS average_wpm
@@ -1522,6 +1614,7 @@ impl Database {
                     session_analytics.key_accuracy_json
                 FROM session_analytics
                 INNER JOIN typing_sessions ON typing_sessions.id = session_analytics.session_id
+                WHERE typing_sessions.words_typed >= 5 AND typing_sessions.source NOT IN ('read', 'reader')
                 ORDER BY typing_sessions.start_time DESC
                 LIMIT 1
                 "#,
@@ -1574,7 +1667,12 @@ impl Database {
     )> {
 
         let mut stmt = conn.prepare(
-            "SELECT confusion_json, transition_stats_json, key_accuracy_json FROM session_analytics",
+            r#"
+            SELECT session_analytics.confusion_json, session_analytics.transition_stats_json, session_analytics.key_accuracy_json
+            FROM session_analytics
+            INNER JOIN typing_sessions ON typing_sessions.id = session_analytics.session_id
+            WHERE typing_sessions.words_typed >= 5 AND typing_sessions.source NOT IN ('read', 'reader')
+            "#,
         )?;
         let rows = stmt.query_map([], |row| {
             Ok((
@@ -1668,6 +1766,30 @@ fn map_book_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
 }
 
 fn map_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
+    let current_index: i64 = row.get(6)?;
+    let current_chapter: i64 = row.get(7)?;
+    let read_index: i64 = row.get(8)?;
+    let read_chapter: i64 = row.get(9)?;
+    let total_chars: i64 = row.get(10)?;
+    let raw_type_progress: f64 = row.get(14).unwrap_or(0.0);
+    let raw_read_progress: f64 = row.get(15).unwrap_or(0.0);
+
+    let type_progress = if raw_type_progress > 0.0 {
+        raw_type_progress.clamp(0.0, 1.0)
+    } else if total_chars > 0 && current_chapter == 0 && current_index > 0 {
+        (current_index as f64 / total_chars as f64).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    let read_progress = if raw_read_progress > 0.0 {
+        raw_read_progress.clamp(0.0, 1.0)
+    } else if total_chars > 0 && read_chapter == 0 && read_index > 0 {
+        (read_index as f64 / total_chars as f64).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
     Ok(BookRecord {
         id: row.get(0)?,
         title: row.get(1)?,
@@ -1675,11 +1797,13 @@ fn map_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
         path: row.get(3)?,
         format: row.get(4)?,
         cover_path: row.get(5)?,
-        current_index: row.get(6)?,
-        current_chapter: row.get(7)?,
-        read_index: row.get(8)?,
-        read_chapter: row.get(9)?,
-        total_chars: row.get(10)?,
+        current_index,
+        current_chapter,
+        read_index,
+        read_chapter,
+        type_progress,
+        read_progress,
+        total_chars,
         pinned: row.get::<_, i64>(11)? == 1,
         average_wpm: row.get(12)?,
         added_at: row.get(13)?,
@@ -1716,6 +1840,10 @@ fn build_new_achievements(
     existing: &HashSet<String>,
     earned_at: &str,
 ) -> Vec<AchievementAward> {
+    if session.words_typed < 5 {
+        return Vec::new();
+    }
+
     let speed_thresholds = [30, 50, 70, 100, 130, 160, 200];
     let duration_thresholds = [1, 2, 5, 10, 15, 20, 30, 45, 60];
     let total_word_thresholds = [100, 500, 1000, 5000, 10_000, 50_000, 100_000];
@@ -1837,24 +1965,29 @@ fn title_for_level(level: i64) -> String {
 
 fn unlocks_for_level(level: i64) -> UnlockState {
     UnlockState {
-        dracula_theme: level >= 5,
-        nord_theme: level >= 5,
-        smooth_caret: level >= 10,
+        custom_success_colors: level >= 2,
+        smooth_caret: level >= 5,
+        dracula_theme: level >= 10,
+        rosewood_theme: level >= 10,
+        custom_error_colors: level >= 10,
+        nord_theme: level >= 15,
+        mocha_blush_theme: level >= 15,
         premium_typography: level >= 15,
-        ghost_pacer: level >= 25,
-        custom_success_colors: level >= 40,
-        custom_error_colors: level >= 50,
+        nebula_drift_theme: true,
+        rainy_window_theme: true,
+        satin_heart_theme: true,
+        everfrost_silence_theme: true,
     }
 }
 
 fn reward_messages(level_before: i64, level_after: i64) -> Vec<String> {
     let rewards = [
-        (5, "Dracula and Nord themes unlocked"),
-        (10, "Smooth caret unlocked"),
+        (2, "Custom correct colors unlocked"),
+        (5, "Smooth caret unlocked"),
+        (10, "Dracula and Rosewood themes unlocked"),
+        (10, "Custom error colors unlocked"),
+        (15, "Nord and Mocha Blush themes unlocked"),
         (15, "Premium typography unlocked"),
-        (25, "Ghost pacer unlocked"),
-        (40, "Custom correct colors unlocked"),
-        (50, "Custom error colors unlocked"),
     ];
 
     rewards
@@ -2047,5 +2180,57 @@ mod tests {
         assert_eq!(books.len(), 1);
         assert_eq!(books[0].title, "Imported Book");
         Ok(())
+    }
+
+    #[test]
+    fn transition_aggregate_preserves_total_attempt_error_rates() {
+        let mut aggregate = TransitionAggregate::default();
+        // 2 successes, 1 error -> error_rate = 1/3
+        aggregate.merge_stat(&TransitionStat {
+            combo: "th".to_string(),
+            samples: 2,
+            average_ms: 110.0,
+            deviation_ms: 10.0,
+            error_rate: 1.0 / 3.0,
+        });
+        let single = aggregate.to_stat("th".to_string());
+        assert!((single.error_rate - (1.0 / 3.0)).abs() < 1e-6);
+
+        // Merge another session: 1 success, 3 errors -> error_rate = 0.75
+        aggregate.merge_stat(&TransitionStat {
+            combo: "th".to_string(),
+            samples: 1,
+            average_ms: 140.0,
+            deviation_ms: 0.0,
+            error_rate: 0.75,
+        });
+        let combined = aggregate.to_stat("th".to_string());
+        // Total: 3 successes, 4 errors -> 4/7
+        assert_eq!(combined.samples, 3);
+        assert!((combined.error_rate - (4.0 / 7.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn unlocks_for_level_matches_frontend_progression_tiers() {
+        let lvl1 = unlocks_for_level(1);
+        assert!(!lvl1.custom_success_colors);
+        assert!(!lvl1.smooth_caret);
+        assert!(!lvl1.dracula_theme);
+        assert!(lvl1.nebula_drift_theme);
+        assert!(lvl1.everfrost_silence_theme);
+
+        let lvl10 = unlocks_for_level(10);
+        assert!(lvl10.custom_success_colors);
+        assert!(lvl10.smooth_caret);
+        assert!(lvl10.dracula_theme);
+        assert!(lvl10.rosewood_theme);
+        assert!(lvl10.custom_error_colors);
+        assert!(!lvl10.nord_theme);
+        assert!(!lvl10.mocha_blush_theme);
+
+        let lvl15 = unlocks_for_level(15);
+        assert!(lvl15.nord_theme);
+        assert!(lvl15.mocha_blush_theme);
+        assert!(lvl15.premium_typography);
     }
 }
