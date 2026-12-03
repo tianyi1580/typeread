@@ -191,7 +191,11 @@ export function LibraryView({
               return (
                 <article
                   key={book.id}
-                  className="group relative isolate overflow-hidden rounded-[22px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_92%,transparent)] text-left shadow-panel transition duration-200 hover:-translate-y-1 hover:border-[var(--accent)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)] focus-within:ring-offset-2 focus-within:ring-offset-[var(--bg)] [transform:translateZ(0)] [-webkit-mask-image:-webkit-radial-gradient(white,black)]"
+                  className={cn(
+                    "group relative isolate overflow-hidden rounded-[22px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_92%,transparent)] text-left shadow-panel transition duration-200 hover:-translate-y-1 hover:border-[var(--accent)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)] focus-within:ring-offset-2 focus-within:ring-offset-[var(--bg)] [transform:translateZ(0)] [-webkit-mask-image:-webkit-radial-gradient(white,black)]",
+                    themeName === "frosted-glass" &&
+                      "border-white/[0.09] border-t-white/[0.17] bg-[linear-gradient(180deg,rgba(36,36,40,0.68)_0%,rgba(20,20,22,0.74)_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_12px_30px_rgba(0,0,0,0.5)]",
+                  )}
                 >
                   {/* Keep the primary open action separate from the action menu to avoid nested buttons. */}
                   <button
@@ -206,17 +210,28 @@ export function LibraryView({
                       {book.coverPath ? (
                         <CoverImage path={book.coverPath} />
                       ) : (
-                        <div className="relative h-full w-full overflow-hidden bg-[var(--panel-soft)]">
+                        <div className={cn(
+                          "relative h-full w-full overflow-hidden",
+                          themeName === "frosted-glass"
+                            ? "bg-[linear-gradient(160deg,rgba(38,38,42,0.55)_0%,rgba(16,16,18,0.72)_100%)]"
+                            : "bg-[var(--panel-soft)]",
+                        )}>
                           {/* Mesh Gradient Background */}
                           <div
-                            className="absolute inset-0 opacity-40"
+                            className={cn("absolute inset-0", themeName === "frosted-glass" ? "opacity-25" : "opacity-40")}
                             style={{
-                              background: `
-                                radial-gradient(at 0% 0%, ${theme.accent} 0px, transparent 50%),
-                                radial-gradient(at 100% 0%, ${theme.accentSoft} 0px, transparent 50%),
-                                radial-gradient(at 100% 100%, ${theme.accent} 0px, transparent 50%),
-                                radial-gradient(at 0% 100%, ${theme.accentSoft} 0px, transparent 50%)
-                              `,
+                              background:
+                                themeName === "frosted-glass"
+                                  ? `
+                                    radial-gradient(at 0% 0%, rgba(255, 255, 255, 0.22) 0px, transparent 52%),
+                                    radial-gradient(at 100% 100%, rgba(113, 113, 122, 0.24) 0px, transparent 52%)
+                                  `
+                                  : `
+                                    radial-gradient(at 0% 0%, ${theme.accent} 0px, transparent 50%),
+                                    radial-gradient(at 100% 0%, ${theme.accentSoft} 0px, transparent 50%),
+                                    radial-gradient(at 100% 100%, ${theme.accent} 0px, transparent 50%),
+                                    radial-gradient(at 0% 100%, ${theme.accentSoft} 0px, transparent 50%)
+                                  `,
                               filter: "blur(40px)",
                             }}
                           />
@@ -239,7 +254,7 @@ export function LibraryView({
                       <div className="absolute inset-0 bg-[linear-gradient(180deg,transparent,rgba(0,0,0,0.4))] opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
 
                       {loadingBookId === book.id && (
-                        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[var(--bg)]/50 backdrop-blur-sm">
+                        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[color-mix(in_srgb,var(--bg)_55%,transparent)] backdrop-blur-sm">
                           <div className="h-10 w-10 animate-spin rounded-full border-4 border-[var(--accent-soft)] border-t-[var(--accent)]" />
                         </div>
                       )}
@@ -254,7 +269,7 @@ export function LibraryView({
                     </div>
 
                     <div className="absolute inset-x-0 bottom-0 z-10 p-1">
-                      <div className="space-y-3 rounded-[18px] border border-white/10 bg-[var(--panel)]/60 p-4 shadow-xl backdrop-blur-xl transition-transform duration-300 group-hover:-translate-y-1">
+                      <div className="space-y-3 rounded-[18px] border border-white/10 border-t-white/[0.16] bg-[color-mix(in_srgb,var(--panel)_82%,transparent)] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_8px_20px_rgba(0,0,0,0.42)] backdrop-blur-xl transition-transform duration-300 group-hover:-translate-y-1">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold leading-tight tracking-tight text-[var(--text)]">{book.title}</p>
@@ -300,7 +315,7 @@ export function LibraryView({
                         event.stopPropagation();
                         setMenuBookId((current) => (current === book.id ? null : book.id));
                       }}
-                      className="rounded-full border border-[var(--border)] bg-[var(--panel)]/90 px-2 py-1.5 text-xs text-[var(--text)] opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 backdrop-blur-lg"
+                      className="rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_90%,transparent)] px-2 py-1.5 text-xs text-[var(--text)] opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 backdrop-blur-lg"
                     >
                       <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" /></svg>
                     </button>
@@ -358,16 +373,16 @@ export function LibraryView({
             {pendingImports.map((path) => (
               <article
                 key={path}
-                className="group relative isolate overflow-hidden rounded-[22px] border border-dashed border-[var(--border)] bg-[var(--panel-soft)]/30 text-left shadow-sm"
+                className="group relative isolate overflow-hidden rounded-[22px] border border-dashed border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_40%,transparent)] text-left shadow-sm"
               >
                 <div className="relative flex h-full flex-col overflow-hidden rounded-[22px]">
-                  <div className="relative aspect-[3/4] w-full overflow-hidden rounded-t-[22px] bg-[var(--panel-soft)]/50">
+                  <div className="relative aspect-[3/4] w-full overflow-hidden rounded-t-[22px] bg-[color-mix(in_srgb,var(--panel-soft)_60%,transparent)]">
                     <div className="absolute inset-0 flex items-center justify-center">
                       <div className="h-10 w-10 animate-spin rounded-full border-4 border-[var(--accent-soft)] border-t-[var(--accent)]" />
                     </div>
                   </div>
                   <div className="absolute inset-x-0 bottom-0 z-10 p-1">
-                    <div className="space-y-3 rounded-[18px] border border-white/5 bg-[var(--panel)]/40 p-4 shadow-xl backdrop-blur-md">
+                    <div className="space-y-3 rounded-[18px] border border-white/10 bg-[color-mix(in_srgb,var(--panel)_65%,transparent)] p-4 shadow-xl backdrop-blur-md">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold leading-tight tracking-tight text-[var(--text)]">
                           {fileNameFromPath(path)}

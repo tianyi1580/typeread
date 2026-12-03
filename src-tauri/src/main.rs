@@ -642,7 +642,7 @@ fn apply_window_vibrancy_on_main_thread(
         if enabled {
             window_vibrancy::apply_vibrancy(
                 window,
-                NSVisualEffectMaterial::HudWindow,
+                NSVisualEffectMaterial::Popover,
                 Some(NSVisualEffectState::Active),
                 None,
             )

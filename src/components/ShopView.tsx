@@ -20,8 +20,8 @@ export function ShopView() {
           </p>
         </div>
         
-        <div className="flex items-center gap-1 p-1 rounded-2xl border border-[var(--border)] bg-[var(--panel)]/50 backdrop-blur-xl shadow-2xl">
-          <div className="flex items-center gap-4 px-5 py-3 transition-colors hover:bg-[var(--panel-soft)]/50 rounded-xl cursor-default">
+        <div className="flex items-center gap-1 p-1 rounded-2xl backdrop-blur-xl shadow-2xl liquid-glass">
+          <div className="flex items-center gap-4 px-5 py-3 transition-colors hover:bg-[color-mix(in_srgb,var(--panel-soft)_60%,transparent)] rounded-xl cursor-default">
             <div className="flex flex-col items-end">
               <span className="text-[9px] uppercase tracking-[0.2em] text-[var(--text-muted)] font-bold">Ink Balance</span>
               <div className="flex items-center gap-2">
@@ -31,9 +31,9 @@ export function ShopView() {
             </div>
           </div>
           
-          <div className="h-10 w-[1px] bg-[var(--border)]/50 mx-2" />
+          <div className="h-10 w-[1px] bg-[var(--border)] mx-2" />
           
-          <div className="flex items-center gap-4 px-5 py-3 transition-colors hover:bg-[var(--panel-soft)]/50 rounded-xl cursor-default">
+          <div className="flex items-center gap-4 px-5 py-3 transition-colors hover:bg-[color-mix(in_srgb,var(--panel-soft)_60%,transparent)] rounded-xl cursor-default">
             <div className="flex flex-col items-end">
               <span className="text-[9px] uppercase tracking-[0.2em] text-[var(--text-muted)] font-bold">Total Pages</span>
               <div className="flex items-center gap-2">

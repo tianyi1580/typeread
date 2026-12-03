@@ -922,7 +922,7 @@ function WindowShell({
 
   return (
     <div className="mx-auto max-w-[1480px] space-y-4">
-      <div className="relative z-20 rounded-[30px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_92%,transparent)] px-4 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_8px_24px_var(--shadow)] backdrop-blur-2xl">
+      <div className="relative z-20 rounded-[30px] px-4 py-3 backdrop-blur-2xl liquid-glass">
         <div className="relative z-10 grid gap-3 md:grid-cols-[220px_1fr_220px] md:items-center">
           <div className="flex items-center gap-3">
             {activeTab !== "library" ? (
@@ -935,7 +935,7 @@ function WindowShell({
           </div>
 
           {activeTab === "library" ? (
-            <label className="mx-auto flex w-full max-w-[640px] items-center gap-3 rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_78%,transparent)] px-4 py-3 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+            <label className="mx-auto flex w-full max-w-[640px] items-center gap-3 rounded-full border border-[var(--border)] bg-white/[0.045] px-4 py-3 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
               <span className="text-[var(--text-muted)]">Search</span>
               <input
                 value={searchQuery}

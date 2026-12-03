@@ -54,7 +54,7 @@ export function Titlebar() {
           "flex h-10 w-full select-none items-center justify-between px-4",
           "fixed top-0 left-0 right-0 z-[2147483647] tauri-drag",
           isFrostedGlass
-            ? "bg-white/[0.025] backdrop-blur-xl backdrop-saturate-150 border-b border-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+            ? "bg-white/[0.02] backdrop-blur-xl backdrop-saturate-150 border-b border-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
             : "bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] backdrop-blur-sm border-b border-white/[0.03]",
           "cursor-default group"
         )}
