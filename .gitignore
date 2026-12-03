@@ -9,3 +9,4 @@ npm-debug.log*
 *.db
 *.epub
 *.pdf
+/scratch/
