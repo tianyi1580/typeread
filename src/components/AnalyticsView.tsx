@@ -176,9 +176,9 @@ export function AnalyticsView({
       {/* 1. Profile Section */}
       <Card className={cn(
         "relative overflow-hidden p-8",
-        settings?.theme === "rainy-window" || settings?.theme === "nebula-drift" || settings?.theme === "satin-heart" || settings?.theme === "everfrost-silence"
+        settings?.theme === "frosted-glass" || settings?.theme === "rainy-window" || settings?.theme === "nebula-drift" || settings?.theme === "satin-heart" || settings?.theme === "everfrost-silence"
           ? "liquid-glass shadow-2xl"
-          : "border-none bg-gradient-to-br from-[rgba(138,173,244,0.15)] to-transparent shadow-2xl"
+          : "border-none bg-gradient-to-br from-[var(--accent-soft)] to-transparent shadow-2xl"
       )}>
         <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-[var(--accent)] opacity-5 blur-[100px]" />
 
@@ -203,7 +203,7 @@ export function AnalyticsView({
               </div>
               <div className="mt-3 h-4 overflow-hidden rounded-full bg-[var(--panel-soft)] p-1">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[#b8d0ff] shadow-[0_0_15px_rgba(138,173,244,0.4)] transition-all duration-1000"
+                  className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[color-mix(in_srgb,var(--accent)_75%,white)] shadow-[0_0_15px_color-mix(in_srgb,var(--accent)_35%,transparent)] transition-all duration-1000"
                   style={{ width: `${analytics.profile.progressToNextLevel * 100}%` }}
                 />
               </div>
@@ -238,7 +238,7 @@ export function AnalyticsView({
       {/* Tab Selector */}
       <div className={cn(
         "flex flex-wrap gap-2 rounded-[28px] p-2",
-        settings?.theme === "rainy-window" || settings?.theme === "nebula-drift" || settings?.theme === "satin-heart" || settings?.theme === "everfrost-silence"
+        settings?.theme === "frosted-glass" || settings?.theme === "rainy-window" || settings?.theme === "nebula-drift" || settings?.theme === "satin-heart" || settings?.theme === "everfrost-silence"
           ? "liquid-glass-soft"
           : "border border-[var(--border)] bg-[var(--panel-soft)] backdrop-blur-md"
       )}>
@@ -435,7 +435,7 @@ export function AnalyticsView({
                 )}
                 <div className={cn(
                   "rounded-full px-5 py-2 text-xs font-semibold tracking-wide text-[var(--text-muted)]",
-                  settings?.theme === "rainy-window" || settings?.theme === "nebula-drift" || settings?.theme === "satin-heart" || settings?.theme === "everfrost-silence"
+                  settings?.theme === "frosted-glass" || settings?.theme === "rainy-window" || settings?.theme === "nebula-drift" || settings?.theme === "satin-heart" || settings?.theme === "everfrost-silence"
                     ? "liquid-glass-soft"
                     : "border border-[var(--border)] bg-[var(--panel-soft)] backdrop-blur-md"
                 )}>
@@ -694,7 +694,7 @@ function SessionGraph({
         <defs>
           <linearGradient id="lineGradient" x1="0" y1="0" x2="1" y2="0">
             <stop offset="0%" stopColor="var(--accent)" />
-            <stop offset="100%" stopColor="#b8d0ff" />
+            <stop offset="100%" stopColor="color-mix(in srgb, var(--accent) 75%, white)" />
           </linearGradient>
           <linearGradient id="areaGradient" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.15" />

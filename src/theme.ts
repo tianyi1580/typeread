@@ -6,6 +6,7 @@ const DEFAULT_ERROR_COLOR = "#ed8796";
 export interface ThemeDefinition {
   name: string;
   background: string;
+  windowBackdrop?: string;
   panel: string;
   panelSoft: string;
   panelPopout: string;
@@ -21,6 +22,23 @@ export interface ThemeDefinition {
 }
 
 export const themeMap: Record<ThemeName, ThemeDefinition> = {
+  "frosted-glass": {
+    name: "Frosted Glass",
+    background: "#0c0c0d",
+    windowBackdrop: "rgba(12, 12, 13, 0.56)",
+    panel: "rgba(24, 24, 26, 0.68)",
+    panelSoft: "rgba(28, 28, 31, 0.56)",
+    panelPopout: "rgba(18, 18, 20, 0.94)",
+    border: "rgba(255, 255, 255, 0.11)",
+    text: "#f4f4f5",
+    textMuted: "#a1a1aa",
+    textRead: "#d4d4d8",
+    accent: "#e4e4e7",
+    accentSoft: "rgba(255, 255, 255, 0.10)",
+    success: "#86efac",
+    danger: "#fca5a5",
+    shadow: "rgba(0, 0, 0, 0.52)",
+  },
   "catppuccin-macchiato": {
     name: "Catppuccin Macchiato",
     background: "#1e2030",
@@ -215,7 +233,7 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
   },
 };
 
-const DEFAULT_THEME_NAME: ThemeName = "catppuccin-macchiato";
+export const DEFAULT_THEME_NAME: ThemeName = "frosted-glass";
 
 const fontFamilyMap: Record<AppFont, string> = {
   "jetbrains-mono": '"JetBrains Mono Variable", "JetBrains Mono"',
@@ -234,6 +252,7 @@ export function applyTheme(settings: AppSettings) {
   const root = document.documentElement;
 
   root.style.setProperty("--bg", theme.background);
+  root.style.setProperty("--window-bg", theme.windowBackdrop ?? theme.background);
   root.style.setProperty("--panel", theme.panel);
   root.style.setProperty("--panel-soft", theme.panelSoft);
   root.style.setProperty("--panel-popout", theme.panelPopout);

@@ -183,11 +183,27 @@ export function SettingsView({
                         {/* High-Fidelity Theme Preview Area */}
                         <div
                           className="relative h-32 w-full p-4 overflow-hidden transition-transform duration-700"
-                          style={{ background: theme.background }}
+                          style={{
+                            background:
+                              key === "frosted-glass"
+                                ? "linear-gradient(135deg, #18181b 0%, #09090b 55%, #1c1917 100%)"
+                                : theme.background,
+                          }}
                         >
+                          {key === "frosted-glass" && (
+                            <>
+                              <div className="pointer-events-none absolute -left-3 -top-4 h-20 w-20 rounded-full bg-zinc-400/25 blur-xl" />
+                              <div className="pointer-events-none absolute bottom-0 right-4 h-20 w-24 rounded-full bg-neutral-500/20 blur-xl" />
+                              <div className="obsidian-etched-grain !absolute" />
+                              <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.08)_0%,transparent_38%)]" />
+                            </>
+                          )}
                           {/* Mini UI Layout Mockup */}
                           <div
-                            className="absolute right-0 bottom-0 left-10 top-6 rounded-tl-2xl p-4 shadow-2xl transition-all duration-500 group-hover:-translate-x-1 group-hover:-translate-y-1"
+                            className={cn(
+                              "absolute right-0 bottom-0 left-10 top-6 rounded-tl-2xl p-4 shadow-2xl transition-all duration-500 group-hover:-translate-x-1 group-hover:-translate-y-1",
+                              key === "frosted-glass" && "backdrop-blur-md",
+                            )}
                             style={{
                               background: theme.panel,
                               borderLeft: `1px solid ${theme.border}`,
@@ -249,6 +265,11 @@ export function SettingsView({
                             )}>
                               {theme.name}
                             </span>
+                            {key === "frosted-glass" && (
+                              <span className="text-[9px] font-bold uppercase tracking-[0.1em] text-[var(--text-muted)] opacity-70">
+                                Desktop Vibrancy
+                              </span>
+                            )}
                             {(key === "nebula-drift" || key === "rainy-window" || key === "satin-heart" || key === "everfrost-silence") && !locked && (
                               <span className="text-[9px] font-bold uppercase tracking-[0.1em] text-[var(--text-muted)] opacity-60">
                                 Premium Theme

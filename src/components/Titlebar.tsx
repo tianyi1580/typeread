@@ -1,6 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../lib/tauri";
 import { cn } from "../lib/utils";
+import { useAppStore } from "../store/app-store";
 
 const isMac = typeof navigator !== "undefined" && navigator.userAgent.toLowerCase().includes("mac");
 
@@ -9,6 +10,9 @@ function getDesktopWindow() {
 }
 
 export function Titlebar() {
+  const theme = useAppStore((state) => state.settings.theme);
+  const isFrostedGlass = theme === "frosted-glass";
+
   if (!api.isDesktop()) {
     return null;
   }
@@ -49,8 +53,9 @@ export function Titlebar() {
         className={cn(
           "flex h-10 w-full select-none items-center justify-between px-4",
           "fixed top-0 left-0 right-0 z-[2147483647] tauri-drag",
-          "bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] backdrop-blur-sm",
-          "border-b border-white/[0.03]",
+          isFrostedGlass
+            ? "bg-white/[0.025] backdrop-blur-xl backdrop-saturate-150 border-b border-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+            : "bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] backdrop-blur-sm border-b border-white/[0.03]",
           "cursor-default group"
         )}
       >

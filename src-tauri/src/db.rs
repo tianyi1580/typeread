@@ -196,7 +196,8 @@ impl Database {
                 versus_bot_cpm INTEGER NOT NULL DEFAULT 300,
                 practice_word_bank_type TEXT NOT NULL DEFAULT 'easy',
                 error_color TEXT NOT NULL DEFAULT '#ed8796',
-                success_color TEXT NOT NULL DEFAULT '#a6da95'
+                success_color TEXT NOT NULL DEFAULT '#a6da95',
+                frosted_default_migrated INTEGER NOT NULL DEFAULT 0
             );
             "#,
         )
@@ -234,11 +235,12 @@ impl Database {
                 versus_bot_cpm,
                 practice_word_bank_type,
                 error_color,
-                success_color
+                success_color,
+                frosted_default_migrated
             )
             VALUES (
                 1,
-                'catppuccin-macchiato',
+                'frosted-glass',
                 'jetbrains-mono',
                 'inter',
                 'spread',
@@ -256,13 +258,25 @@ impl Database {
                 300,
                 'easy',
                 '#ed8796',
-                '#a6da95'
+                '#a6da95',
+                1
             )
             ON CONFLICT(id) DO NOTHING;
             "#,
             [],
         )
         .context("failed to insert default settings")?;
+
+        conn.execute(
+            r#"
+            UPDATE settings
+            SET theme = CASE WHEN theme = 'catppuccin-macchiato' THEN 'frosted-glass' ELSE theme END,
+                frosted_default_migrated = 1
+            WHERE id = 1 AND frosted_default_migrated = 0;
+            "#,
+            [],
+        )
+        .context("failed to migrate default theme to frosted-glass")?;
 
         conn.execute(
             r#"
@@ -294,7 +308,7 @@ impl Database {
             conn,
             "settings",
             "theme",
-            "TEXT NOT NULL DEFAULT 'catppuccin-macchiato'",
+            "TEXT NOT NULL DEFAULT 'frosted-glass'",
         )?;
         ensure_column(
             conn,
@@ -387,6 +401,12 @@ impl Database {
             "settings",
             "success_color",
             "TEXT NOT NULL DEFAULT '#a6da95'",
+        )?;
+        ensure_column(
+            conn,
+            "settings",
+            "frosted_default_migrated",
+            "INTEGER NOT NULL DEFAULT 0",
         )?;
 
         // Migration: Rename enter_to_skip to tab_to_skip if it exists
@@ -2232,5 +2252,40 @@ mod tests {
         assert!(lvl15.nord_theme);
         assert!(lvl15.mocha_blush_theme);
         assert!(lvl15.premium_typography);
+    }
+
+    #[test]
+    fn default_settings_use_frosted_glass_and_migrate_legacy_default_once() -> Result<()> {
+        let temp = TestDir::new("frosted-default-migration")?;
+        let db_path = temp.db_path("typeread.sqlite");
+
+        // 1. Fresh install defaults to frosted-glass
+        let fresh_db = Database::new(&db_path)?;
+        assert_eq!(fresh_db.get_settings()?.theme, "frosted-glass");
+
+        // 2. Explicit user selection of catppuccin-macchiato persists across restarts
+        let mut explicit_catppuccin = fresh_db.get_settings()?;
+        explicit_catppuccin.theme = "catppuccin-macchiato".to_string();
+        fresh_db.save_settings(&explicit_catppuccin)?;
+        let reopened_db = Database::new(&db_path)?;
+        assert_eq!(reopened_db.get_settings()?.theme, "catppuccin-macchiato");
+
+        // 3. Simulate legacy database before migration (frosted_default_migrated = 0)
+        reopened_db.connection()?.execute(
+            "UPDATE settings SET theme = 'catppuccin-macchiato', frosted_default_migrated = 0 WHERE id = 1",
+            [],
+        )?;
+        let migrated_db = Database::new(&db_path)?;
+        assert_eq!(migrated_db.get_settings()?.theme, "frosted-glass");
+
+        // 4. Simulate legacy database where user had already picked another theme
+        migrated_db.connection()?.execute(
+            "UPDATE settings SET theme = 'dracula', frosted_default_migrated = 0 WHERE id = 1",
+            [],
+        )?;
+        let preserved_db = Database::new(&db_path)?;
+        assert_eq!(preserved_db.get_settings()?.theme, "dracula");
+
+        Ok(())
     }
 }

@@ -10,7 +10,7 @@ import { Card } from "./components/ui/card";
 import { demoAnalytics, demoBook, demoSettings } from "./lib/demo";
 import { api } from "./lib/tauri";
 import { cn } from "./lib/utils";
-import { applyTheme, themeMap } from "./theme";
+import { applyTheme, DEFAULT_THEME_NAME, themeMap } from "./theme";
 import { useAppStore } from "./store/app-store";
 import { OnboardingTutorial } from "./components/OnboardingTutorial";
 import { Titlebar } from "./components/Titlebar";
@@ -81,6 +81,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [draggingFiles, setDraggingFiles] = useState(false);
+  const [vibrancyActive, setVibrancyActive] = useState(false);
   const [pendingImports, setPendingImports] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<{
@@ -112,6 +113,41 @@ export default function App() {
       applyTheme(settings);
     }
   }, [settings]);
+
+  useEffect(() => {
+    const activeTheme = settings?.theme ?? DEFAULT_THEME_NAME;
+    const wantVibrancy = activeTheme === "frosted-glass";
+    let cancelled = false;
+
+    if (!desktopReady || !wantVibrancy) {
+      if (desktopReady) {
+        void api.setWindowVibrancy(false).catch(() => {});
+      }
+      document.documentElement.dataset.vibrancy = wantVibrancy ? "fallback" : "off";
+      setVibrancyActive(false);
+      return;
+    }
+
+    document.documentElement.dataset.vibrancy = "active";
+    setVibrancyActive(true);
+
+    void api
+      .setWindowVibrancy(true)
+      .then((supported) => {
+        if (cancelled) return;
+        document.documentElement.dataset.vibrancy = supported ? "active" : "fallback";
+        setVibrancyActive(supported);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        document.documentElement.dataset.vibrancy = "fallback";
+        setVibrancyActive(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [settings?.theme, desktopReady]);
 
   useEffect(() => {
     if (!desktopReady) {
@@ -196,7 +232,7 @@ export default function App() {
     };
   }, [desktopReady]);
 
-  const theme = settings ? themeMap[settings.theme] : themeMap["catppuccin-macchiato"];
+  const theme = settings ? (themeMap[settings.theme] ?? themeMap[DEFAULT_THEME_NAME]) : themeMap[DEFAULT_THEME_NAME];
   const filteredBooks = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
@@ -632,15 +668,29 @@ export default function App() {
   return (
     <div
       className={cn(
-        "bg-[var(--bg)] text-[var(--text)] transition-colors duration-500",
+        vibrancyActive && (settings?.theme ?? DEFAULT_THEME_NAME) === "frosted-glass"
+          ? "bg-[var(--window-bg)]"
+          : "bg-[var(--bg)]",
+        "text-[var(--text)] transition-colors duration-500",
         activeTab === "reader" ? "flex h-screen flex-col overflow-hidden" : "min-h-screen",
       )}
       style={{
-        backgroundImage: settings?.theme === "nebula-drift" || settings?.theme === "rainy-window" || settings?.theme === "satin-heart" || settings?.theme === "everfrost-silence"
-          ? "none"
-          : `radial-gradient(circle at top left, ${theme.accentSoft}, transparent 26%), radial-gradient(circle at bottom right, ${theme.panelSoft}, transparent 22%)`,
+        backgroundImage:
+          settings?.theme === "nebula-drift" ||
+          settings?.theme === "rainy-window" ||
+          settings?.theme === "satin-heart" ||
+          settings?.theme === "everfrost-silence"
+            ? "none"
+            : (settings?.theme ?? DEFAULT_THEME_NAME) === "frosted-glass"
+              ? vibrancyActive
+                ? "linear-gradient(180deg, rgba(255, 255, 255, 0.03) 0%, transparent 18%)"
+                : "radial-gradient(circle at 24% 28%, rgba(82, 82, 91, 0.22), transparent 44%), radial-gradient(circle at 78% 76%, rgba(63, 63, 70, 0.18), transparent 42%)"
+              : `radial-gradient(circle at top left, ${theme.accentSoft}, transparent 26%), radial-gradient(circle at bottom right, ${theme.panelSoft}, transparent 22%)`,
       }}
     >
+      {(settings?.theme ?? DEFAULT_THEME_NAME) === "frosted-glass" && (
+        <div className="obsidian-etched-grain" aria-hidden="true" />
+      )}
       {settings?.theme === "nebula-drift" && <NebulaBackground density={activeTab === "reader" ? 0 : 1} />}
       {settings?.theme === "rainy-window" && (
         <RainyWindowBackground density={activeTab === "reader" ? 0 : 1} />
@@ -692,7 +742,7 @@ export default function App() {
               draggingFiles={draggingFiles}
               pendingImports={pendingImports}
               searchQuery={searchQuery}
-              themeName={settings?.theme ?? "catppuccin-macchiato"}
+              themeName={settings?.theme ?? DEFAULT_THEME_NAME}
               onImportBooks={handleImportBooks}
               onOpenBook={(bookId) => void loadBook(bookId, true)}
               onRenameBook={handleRenameBook}
@@ -872,7 +922,7 @@ function WindowShell({
 
   return (
     <div className="mx-auto max-w-[1480px] space-y-4">
-      <div className="relative z-20 rounded-[30px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_86%,transparent)] px-4 py-3 shadow-panel backdrop-blur-2xl">
+      <div className="relative z-20 rounded-[30px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_92%,transparent)] px-4 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_8px_24px_var(--shadow)] backdrop-blur-2xl">
         <div className="relative z-10 grid gap-3 md:grid-cols-[220px_1fr_220px] md:items-center">
           <div className="flex items-center gap-3">
             {activeTab !== "library" ? (

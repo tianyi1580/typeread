@@ -888,10 +888,15 @@ export function ReaderView({
     <>
       <div
         className={cn(
-          "relative flex flex-col rounded-[34px] border border-white/5 shadow-panel backdrop-blur-2xl",
-          settings.theme === "nebula-drift" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence"
-            ? "bg-[color-mix(in_srgb,var(--panel)_18%,transparent)]"
-            : "bg-[color-mix(in_srgb,var(--panel)_40%,transparent)]",
+          "relative flex flex-col backdrop-blur-2xl",
+          settings.theme === "frosted-glass"
+            ? "bg-transparent"
+            : cn(
+                "rounded-[34px] border border-white/5 shadow-panel",
+                settings.theme === "nebula-drift" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence"
+                  ? "bg-[color-mix(in_srgb,var(--panel)_18%,transparent)]"
+                  : "bg-[color-mix(in_srgb,var(--panel)_40%,transparent)]",
+              ),
           "h-screen overflow-hidden",
           readerFontClass,
         )}
@@ -943,9 +948,11 @@ export function ReaderView({
               onMouseEnter={() => setIsHoveringHud(true)}
               onMouseLeave={() => setIsHoveringHud(false)}
               className={cn(
-                "fixed left-4 right-4 top-10 z-40 mx-auto flex items-center justify-between gap-4 rounded-full px-4 py-3 md:left-6 md:right-6 pointer-events-auto",
+                "fixed left-4 right-4 top-12 z-40 mx-auto flex items-center justify-between gap-4 rounded-full px-4 py-3 md:left-6 md:right-6 pointer-events-auto transform-gpu",
                 panelMaxWidth,
-                "border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_95%,transparent)] shadow-[0_8px_32px_rgba(0,0,0,0.3)] backdrop-blur-3xl transform-gpu",
+                settings.theme === "frosted-glass"
+                  ? "border border-[var(--border)] bg-[rgba(26,26,28,0.72)] shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_8px_28px_rgba(0,0,0,0.42)] backdrop-blur-2xl"
+                  : "border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_95%,transparent)] shadow-[0_8px_32px_rgba(0,0,0,0.3)] backdrop-blur-3xl",
               )}
             >
               <div className="flex flex-1 items-center justify-start gap-4">
@@ -1201,14 +1208,16 @@ export function ReaderView({
                 className={cn(
                   "flex-1 no-scrollbar rounded-[36px] px-6 py-8 md:px-10 md:py-12",
                   interactionMode === "read" ? "overflow-y-auto" : "overflow-hidden",
-                  settings.theme === "rainy-window" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence"
-                    ? "liquid-glass-soft"
-                    : cn(
-                      "border border-[var(--border)]",
-                      settings.theme === "nebula-drift"
-                        ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
-                        : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]"
-                    )
+                  settings.theme === "frosted-glass"
+                    ? "frosted-reading-surface"
+                    : settings.theme === "rainy-window" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence"
+                      ? "liquid-glass-soft"
+                      : cn(
+                        "border border-[var(--border)]",
+                        settings.theme === "nebula-drift"
+                          ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
+                          : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]"
+                      )
                 )}
                 style={{ fontSize: `${settings.baseFontSize}px`, lineHeight: settings.lineHeight }}
               >
@@ -1417,14 +1426,16 @@ function SpreadPage({
     <div
       className={cn(
         "flex h-full flex-col overflow-hidden rounded-[34px] px-6 pb-0 pt-6 font-[var(--font-main)]",
-        style.theme === "rainy-window" || style.theme === "satin-heart" || style.theme === "everfrost-silence"
-          ? "liquid-glass-soft"
-          : cn(
-            "border border-[var(--border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]",
-            (style.theme === "nebula-drift")
-              ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
-              : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]"
-          )
+        style.theme === "frosted-glass"
+          ? "frosted-reading-surface"
+          : style.theme === "rainy-window" || style.theme === "satin-heart" || style.theme === "everfrost-silence"
+            ? "liquid-glass-soft"
+            : cn(
+              "border border-[var(--border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]",
+              (style.theme === "nebula-drift")
+                ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
+                : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]"
+            )
       )}
       style={{ fontSize: `${style.baseFontSize}px`, lineHeight: `${lineHeightPx}px` }}
     >

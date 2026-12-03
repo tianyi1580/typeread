@@ -56,7 +56,7 @@ interface AppState {
 
 
 export const defaultSettings: AppSettings = {
-  theme: "catppuccin-macchiato",
+  theme: "frosted-glass",
   font: "jetbrains-mono",
   readFont: "inter",
   readerMode: "spread",

@@ -624,12 +624,92 @@ fn process_keystroke_batch_inner(
     })
 }
 
+fn apply_window_vibrancy_on_main_thread(
+    window: &tauri::WebviewWindow,
+    enabled: bool,
+) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use window_vibrancy::{NSVisualEffectMaterial, NSVisualEffectState};
+
+        while matches!(window_vibrancy::clear_vibrancy(window), Ok(true)) {}
+        let _ = window.set_theme(if enabled {
+            Some(tauri::Theme::Dark)
+        } else {
+            None
+        });
+
+        if enabled {
+            window_vibrancy::apply_vibrancy(
+                window,
+                NSVisualEffectMaterial::HudWindow,
+                Some(NSVisualEffectState::Active),
+                None,
+            )
+            .map_err(|e| format!("Failed to apply macOS window vibrancy: {e}"))?;
+        }
+        return Ok(true);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = window_vibrancy::clear_acrylic(window);
+        let _ = window_vibrancy::clear_mica(window);
+        let _ = window_vibrancy::clear_blur(window);
+
+        if enabled {
+            window_vibrancy::apply_acrylic(window, Some((12, 12, 13, 155)))
+                .map_err(|e| format!("Failed to apply Windows Acrylic vibrancy: {e}"))?;
+        }
+        return Ok(true);
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (window, enabled);
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+async fn set_window_vibrancy(
+    window: tauri::WebviewWindow,
+    enabled: bool,
+) -> Result<bool, String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Result<bool, String>>(1);
+    let win_for_main = window.clone();
+
+    window
+        .run_on_main_thread(move || {
+            let res = apply_window_vibrancy_on_main_thread(&win_for_main, enabled);
+            let _ = tx.send(res);
+        })
+        .map_err(|e| format!("Failed to schedule vibrancy update on main thread: {e}"))?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .map_err(|e| format!("Vibrancy main-thread channel closed: {e}"))?
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let state = prepare_state(app.handle())?;
+            let use_vibrancy = state
+                .db
+                .get_settings()
+                .map(|s| s.theme == "frosted-glass")
+                .unwrap_or(true);
+            if let Some(main_window) = app.get_webview_window("main") {
+                if let Err(err) = apply_window_vibrancy_on_main_thread(&main_window, use_vibrancy) {
+                    eprintln!("Warning: {err}");
+                }
+            }
             app.manage(state);
             Ok(())
         })
@@ -654,7 +734,8 @@ fn main() {
             delete_library,
             gain_one_level,
             update_book_cover,
-            get_book_cover
+            get_book_cover,
+            set_window_vibrancy
         ])
         .run(tauri::generate_context!())
         .expect("failed to run application");

@@ -43,6 +43,7 @@ export type KeyboardLayoutId = (typeof KEYBOARD_LAYOUT_IDS)[number];
  * Available UI themes.
  */
 export const THEME_NAMES = [
+  "frosted-glass",
   "catppuccin-macchiato",
   "gruvbox-dark",
   "sepia",
