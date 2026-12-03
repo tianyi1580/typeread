@@ -53,26 +53,42 @@ export function normalizeTypingText(text: string) {
   return normalizeTypingChar(text.replace(/\r\n/g, "\n").replace(/\r/g, "\n")).normalize("NFKC");
 }
 
+const NON_IGNORABLE_CHARS = new Set([" ", "\n", "\r", "\t"]);
+
 /**
  * Parses a string specification of ignored characters into a Set.
- * Supports comma-separated or quoted formats.
+ * Supports comma-separated or quoted formats, while protecting core whitespace
+ * keys (Space, Enter, Tab) so typing navigation can never be disabled.
  * 
  * @param spec - The string specification of ignored characters.
  * @returns A Set of parsed characters.
  */
 export function parseIgnoredCharacterSet(spec: string) {
   const parsed = new Set<string>();
+  if (!spec || !spec.trim()) {
+    return parsed;
+  }
+
+  const addAllowedChar = (character: string) => {
+    if (NON_IGNORABLE_CHARS.has(character)) {
+      return;
+    }
+    const normalized = normalizeTypingChar(character);
+    for (const n of [...normalized]) {
+      if (!NON_IGNORABLE_CHARS.has(n)) {
+        parsed.add(n);
+      }
+    }
+    parsed.add(character);
+  };
+
   const quotedPattern = /"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'/g;
   let match: RegExpExecArray | null;
 
   while ((match = quotedPattern.exec(spec)) !== null) {
     const value = unescapeSettingToken(match[1] ?? match[2] ?? "");
     for (const character of [...value]) {
-      const normalized = normalizeTypingChar(character);
-      for (const n of [...normalized]) {
-        parsed.add(n);
-      }
-      parsed.add(character);
+      addAllowedChar(character);
     }
   }
 
@@ -86,11 +102,7 @@ export function parseIgnoredCharacterSet(spec: string) {
       continue;
     }
     for (const character of [...value]) {
-      const normalized = normalizeTypingChar(character);
-      for (const n of [...normalized]) {
-        parsed.add(n);
-      }
-      parsed.add(character);
+      addAllowedChar(character);
     }
   }
 
@@ -164,7 +176,11 @@ export function tokenizeText(text: string): TokenizedWord[] {
  * @param cursorTextIndex - The current character index of the cursor.
  * @returns A new TypingSnapshot.
  */
-export function createTypingSnapshot(tokens: TokenizedWord[], cursorTextIndex = 0): TypingSnapshot {
+export function createTypingSnapshot(
+  tokens: TokenizedWord[],
+  cursorTextIndex = 0,
+  ignoredCharacterSet?: ReadonlySet<string>,
+): TypingSnapshot {
   const words = tokens.map<WordTypingState>(() => ({
     typed: "",
     completed: false,
@@ -212,10 +228,16 @@ export function createTypingSnapshot(tokens: TokenizedWord[], cursorTextIndex = 
     skipped: false,
   };
 
-  return {
+  const snapshot: TypingSnapshot = {
     currentWordIndex,
     words,
   };
+
+  if (ignoredCharacterSet && ignoredCharacterSet.size > 0 && !snapshot.words[snapshot.currentWordIndex]?.completed) {
+    advanceIgnoredWordsAndLeadingChars(snapshot, tokens, ignoredCharacterSet);
+  }
+
+  return snapshot;
 }
 
 /**
@@ -223,15 +245,57 @@ export function createTypingSnapshot(tokens: TokenizedWord[], cursorTextIndex = 
  * 
  * @param tokens - The tokenized words.
  * @param wordIndex - The index of the word to start at.
+ * @param ignoredCharacterSet - Optional set of ignored characters.
  * @returns A new TypingSnapshot.
  */
-export function createSnapshotFromWordStart(tokens: TokenizedWord[], wordIndex: number) {
+export function createSnapshotFromWordStart(
+  tokens: TokenizedWord[],
+  wordIndex: number,
+  ignoredCharacterSet?: ReadonlySet<string>,
+) {
   if (tokens.length === 0) {
-    return createTypingSnapshot(tokens);
+    return createTypingSnapshot(tokens, 0, ignoredCharacterSet);
   }
 
   const safeIndex = clamp(wordIndex, 0, tokens.length - 1);
-  return createTypingSnapshot(tokens, tokens[safeIndex].start);
+  return createTypingSnapshot(tokens, tokens[safeIndex].start, ignoredCharacterSet);
+}
+
+/**
+ * Advances past newly ignored characters/words at the current cursor position
+ * when ignored-character settings change mid-session.
+ */
+export function syncSnapshotIgnoredCharacters(
+  snapshot: TypingSnapshot,
+  tokens: TokenizedWord[],
+  ignoredCharacterSet?: ReadonlySet<string>,
+): TypingSnapshot {
+  if (!ignoredCharacterSet || ignoredCharacterSet.size === 0 || tokens.length === 0) {
+    return snapshot;
+  }
+
+  const next: TypingSnapshot = {
+    currentWordIndex: snapshot.currentWordIndex,
+    words: snapshot.words.slice(),
+  };
+  const current = next.words[next.currentWordIndex];
+  if (!current || current.completed) {
+    return snapshot;
+  }
+
+  advanceIgnoredWordsAndLeadingChars(next, tokens, ignoredCharacterSet);
+
+  const prevWord = snapshot.words[snapshot.currentWordIndex];
+  const nextWord = next.words[next.currentWordIndex];
+  if (
+    next.currentWordIndex === snapshot.currentWordIndex &&
+    nextWord?.typed === prevWord?.typed &&
+    nextWord?.completed === prevWord?.completed
+  ) {
+    return snapshot;
+  }
+
+  return next;
 }
 
 /**
@@ -363,7 +427,9 @@ export function applyTypingInput(
 
   if (input.ctrlKey && input.key === "Backspace") {
     const expected = currentExpectedCharacter(current, token);
-    deleteCurrentWord(snapshot);
+    deleteCurrentWord(snapshot, tokens, options.ignoredCharacterSet);
+    const activeToken = tokens[snapshot.currentWordIndex];
+    const activeWord = snapshot.words[snapshot.currentWordIndex];
     return {
       snapshot,
       event: {
@@ -372,21 +438,69 @@ export function applyTypingInput(
         expected,
         layout: options.layoutId,
         chapterIndex,
-        cursorIndex: token.start + current.typed.length,
+        cursorIndex: (activeToken?.start ?? 0) + (activeWord?.typed.length ?? 0),
       },
     };
   }
 
   if (input.key === "Backspace") {
     const expected = currentExpectedCharacter(current, token);
-    const cursorIndex = token.start + Math.max(current.typed.length - 1, 0);
-    if (current.typed.length > 0) {
-      current.typed = current.typed.slice(0, -1);
+    const expectedValue = expectedText(token);
+    const hasNonIgnoredTyped = [...current.typed].some(
+      (ch) => !charIsIgnored(ch, options.ignoredCharacterSet),
+    );
+    if (current.typed.length > 0 && hasNonIgnoredTyped) {
+      while (
+        current.typed.length > 0 &&
+        charIsIgnored(expectedValue[current.typed.length - 1] ?? "", options.ignoredCharacterSet) &&
+        current.typed[current.typed.length - 1] === expectedValue[current.typed.length - 1]
+      ) {
+        current.typed = current.typed.slice(0, -1);
+      }
+      if (current.typed.length > 0) {
+        current.typed = current.typed.slice(0, -1);
+      }
       current.completed = false;
       current.skipped = false;
+      if (![...current.typed].some((ch) => !charIsIgnored(ch, options.ignoredCharacterSet))) {
+        current.typed = "";
+        autoConsumeIgnoredCharacters(current, token, options.ignoredCharacterSet);
+      }
     } else {
-      moveToPreviousWord(snapshot);
+      current.typed = "";
+      current.completed = false;
+      current.skipped = false;
+      if (snapshot.currentWordIndex === 0) {
+        autoConsumeIgnoredCharacters(current, token, options.ignoredCharacterSet);
+      } else {
+        moveToPreviousWord(snapshot);
+        // Skip backwards past any purely-ignored standalone tokens
+        while (
+          snapshot.currentWordIndex > 0 &&
+          isTokenWordEntirelyIgnored(tokens[snapshot.currentWordIndex], options.ignoredCharacterSet)
+        ) {
+          const skippedState = getMutableWord(snapshot, snapshot.currentWordIndex);
+          if (skippedState) {
+            skippedState.typed = "";
+            skippedState.completed = false;
+          }
+          moveToPreviousWord(snapshot);
+        }
+        const landedToken = tokens[snapshot.currentWordIndex];
+        const landedWord = getMutableWord(snapshot, snapshot.currentWordIndex);
+        if (
+          landedWord &&
+          landedToken &&
+          ![...landedWord.typed].some((ch) => !charIsIgnored(ch, options.ignoredCharacterSet))
+        ) {
+          landedWord.typed = "";
+          autoConsumeIgnoredCharacters(landedWord, landedToken, options.ignoredCharacterSet);
+        }
+      }
     }
+    const updatedToken = tokens[snapshot.currentWordIndex];
+    const updatedWord = snapshot.words[snapshot.currentWordIndex];
+    const cursorIndex = (updatedToken?.start ?? 0) + (updatedWord?.typed.length ?? 0);
     return {
       snapshot,
       event: {
@@ -410,6 +524,7 @@ export function applyTypingInput(
     current.typed = "";
     if (snapshot.currentWordIndex < snapshot.words.length - 1) {
       snapshot.currentWordIndex += 1;
+      advanceIgnoredWordsAndLeadingChars(snapshot, tokens, options.ignoredCharacterSet);
     }
     return {
       snapshot,
@@ -450,6 +565,7 @@ export function applyTypingInput(
       const score = computeWordScore(expectedValue, current.typed, options);
       if (snapshot.currentWordIndex < snapshot.words.length - 1) {
         snapshot.currentWordIndex += 1;
+        advanceIgnoredWordsAndLeadingChars(snapshot, tokens, options.ignoredCharacterSet);
       }
 
       return {
@@ -675,27 +791,220 @@ export function finalizeMetrics(
   };
 }
 
-function deleteCurrentWord(snapshot: TypingSnapshot) {
+/**
+ * Incremental O(1) accumulator for live session metrics so per-keystroke
+ * updates do not re-scan the entire keystroke history array.
+ */
+export interface SessionMetricsAccumulator {
+  typedWords: number;
+  typedChars: number;
+  correctChars: number;
+  errors: number;
+  correctFirstAttempts: number;
+  firstAttempts: Map<string, boolean>;
+  activeMs: number;
+  lastEventAt: number | null;
+}
+
+export function createMetricsAccumulator(): SessionMetricsAccumulator {
+  return {
+    typedWords: 0,
+    typedChars: 0,
+    correctChars: 0,
+    errors: 0,
+    correctFirstAttempts: 0,
+    firstAttempts: new Map<string, boolean>(),
+    activeMs: 0,
+    lastEventAt: null,
+  };
+}
+
+export function recordMetricsEvent(
+  acc: SessionMetricsAccumulator,
+  event: KeystrokeEvent,
+  sessionStartAt: number,
+  thresholdMs = 10000,
+): void {
+  const prevAt = acc.lastEventAt ?? sessionStartAt;
+  const gap = event.at - prevAt;
+  if (gap > 0 && gap < thresholdMs) {
+    acc.activeMs += gap;
+  }
+  acc.lastEventAt = event.at;
+
+  if ((event.type === "char" || event.type === "space" || event.type === "enter") && event.cursorIndex !== undefined) {
+    const key = `${event.chapterIndex ?? 0}:${event.cursorIndex}`;
+    if (!acc.firstAttempts.has(key)) {
+      const ok = !!event.isCorrect;
+      acc.firstAttempts.set(key, ok);
+      if (ok) {
+        acc.correctFirstAttempts += 1;
+      }
+    }
+    if (event.isCorrect) {
+      acc.correctChars += 1;
+    }
+  }
+
+  if (!event.skippedWord && event.typedChars !== undefined) {
+    acc.typedWords += 1;
+    acc.typedChars += event.typedChars;
+    acc.errors += event.errors ?? 0;
+  }
+}
+
+export function computeLiveMetricsFromAccumulator(
+  acc: SessionMetricsAccumulator,
+  sessionStartAt: number | null,
+  currentTime: number,
+  snapshot: TypingSnapshot,
+  tokens: TokenizedWord[],
+  thresholdMs = 10000,
+): LiveMetrics {
+  if (!sessionStartAt || acc.lastEventAt === null) {
+    const progress = currentProgress(snapshot, tokens);
+    return {
+      wpm: 0,
+      accuracy: 100,
+      elapsedSeconds: 0,
+      typedWords: 0,
+      typedChars: 0,
+      errors: 0,
+      progress,
+      chapterProgress: progress,
+    };
+  }
+
+  let totalActiveMs = acc.activeMs;
+  const finalGap = currentTime - acc.lastEventAt;
+  if (finalGap > 0 && finalGap < thresholdMs) {
+    totalActiveMs += finalGap;
+  }
+  const elapsedSeconds = Math.round(Math.max(1000, totalActiveMs) / 1000);
+  const totalFirstAttempts = acc.firstAttempts.size;
+  const accuracy =
+    totalFirstAttempts === 0 ? 100 : clamp((acc.correctFirstAttempts / totalFirstAttempts) * 100, 0, 100);
+  const minutes = Math.max(elapsedSeconds / 60, 1 / 60);
+  const rawWpm = acc.correctChars / 5 / minutes;
+  const wpm = Math.min(rawWpm, 350);
+  const progress = currentProgress(snapshot, tokens);
+
+  return {
+    wpm,
+    accuracy,
+    elapsedSeconds,
+    typedWords: acc.typedWords,
+    typedChars: acc.typedChars,
+    errors: acc.errors,
+    progress,
+    chapterProgress: progress,
+  };
+}
+
+function deleteCurrentWord(
+  snapshot: TypingSnapshot,
+  tokens: TokenizedWord[],
+  ignoredCharacterSet?: ReadonlySet<string>,
+) {
   const current = getMutableWord(snapshot, snapshot.currentWordIndex);
-  if (current?.typed.length) {
+  const token = tokens[snapshot.currentWordIndex];
+  const hasNonIgnoredTyped = current
+    ? [...current.typed].some((ch) => !charIsIgnored(ch, ignoredCharacterSet))
+    : false;
+  if (current && hasNonIgnoredTyped) {
     current.typed = "";
     current.completed = false;
     current.skipped = false;
+    if (token) {
+      autoConsumeIgnoredCharacters(current, token, ignoredCharacterSet);
+    }
     return;
   }
 
   if (snapshot.currentWordIndex === 0) {
+    if (current && token) {
+      current.typed = "";
+      autoConsumeIgnoredCharacters(current, token, ignoredCharacterSet);
+    }
     return;
   }
 
+  if (current) {
+    current.typed = "";
+    current.completed = false;
+    current.skipped = false;
+  }
+
   snapshot.currentWordIndex -= 1;
+  while (
+    snapshot.currentWordIndex > 0 &&
+    isTokenWordEntirelyIgnored(tokens[snapshot.currentWordIndex], ignoredCharacterSet)
+  ) {
+    const skipped = getMutableWord(snapshot, snapshot.currentWordIndex);
+    if (skipped) {
+      skipped.typed = "";
+      skipped.completed = false;
+    }
+    snapshot.currentWordIndex -= 1;
+  }
+
   const previous = getMutableWord(snapshot, snapshot.currentWordIndex);
+  const prevToken = tokens[snapshot.currentWordIndex];
   if (!previous) {
     return;
   }
   previous.typed = "";
   previous.completed = false;
   previous.skipped = false;
+  if (prevToken) {
+    autoConsumeIgnoredCharacters(previous, prevToken, ignoredCharacterSet);
+  }
+}
+
+function isTokenWordEntirelyIgnored(token: TokenizedWord | undefined, ignoredCharacterSet?: ReadonlySet<string>) {
+  if (!token || !ignoredCharacterSet || ignoredCharacterSet.size === 0 || token.word.length === 0) {
+    return false;
+  }
+  return [...token.word].every((ch) => charIsIgnored(ch, ignoredCharacterSet));
+}
+
+function advanceIgnoredWordsAndLeadingChars(
+  snapshot: TypingSnapshot,
+  tokens: TokenizedWord[],
+  ignoredCharacterSet?: ReadonlySet<string>,
+) {
+  if (!ignoredCharacterSet || ignoredCharacterSet.size === 0) {
+    return;
+  }
+
+  while (snapshot.currentWordIndex < tokens.length) {
+    const token = tokens[snapshot.currentWordIndex];
+    const wordState = getMutableWord(snapshot, snapshot.currentWordIndex);
+    if (!token || !wordState) {
+      return;
+    }
+
+    if (isTokenWordEntirelyIgnored(token, ignoredCharacterSet)) {
+      wordState.typed = expectedText(token);
+      wordState.completed = true;
+      wordState.skipped = false;
+      if (snapshot.currentWordIndex < tokens.length - 1) {
+        snapshot.currentWordIndex += 1;
+        continue;
+      }
+      return;
+    }
+
+    autoConsumeIgnoredCharacters(wordState, token, ignoredCharacterSet);
+    if (wordState.typed.length >= expectedText(token).length) {
+      wordState.completed = true;
+      if (snapshot.currentWordIndex < tokens.length - 1) {
+        snapshot.currentWordIndex += 1;
+        continue;
+      }
+    }
+    return;
+  }
 }
 
 function autoConsumeIgnoredCharacters(

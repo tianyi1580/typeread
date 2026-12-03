@@ -1,7 +1,7 @@
 /**
  * Supported book formats.
  */
-export const BOOK_FORMATS = ["epub", "md", "txt"] as const;
+export const BOOK_FORMATS = ["epub", "md", "txt", "pdf"] as const;
 export type BookFormat = (typeof BOOK_FORMATS)[number];
 
 /**
@@ -94,6 +94,8 @@ export interface BookRecord {
   currentChapter: number;
   readIndex: number;
   readChapter: number;
+  typeProgress: number;
+  readProgress: number;
   totalChars: number;
   pinned: boolean;
   averageWpm: number;
@@ -367,6 +369,7 @@ export interface UnlockState {
   nebulaDriftTheme: boolean;
   rainyWindowTheme: boolean;
   satinHeartTheme: boolean;
+  everfrostSilenceTheme: boolean;
   smoothCaret: boolean;
   premiumTypography: boolean;
   customErrorColors: boolean;

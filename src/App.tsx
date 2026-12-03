@@ -1,12 +1,6 @@
-import { startTransition, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, startTransition, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { AchievementsView } from "./components/AchievementsView";
-import { AnalyticsView } from "./components/AnalyticsView";
 import { LibraryView } from "./components/LibraryView";
-import { PracticeView } from "./components/PracticeView";
-import { ReaderView } from "./components/ReaderView";
-import { SettingsView } from "./components/SettingsView";
-import { ShopView } from "./components/ShopView";
 import { NebulaBackground } from "./components/NebulaBackground";
 import { RainyWindowBackground } from "./components/RainyWindowBackground";
 import { SatinHeartBackground } from "./components/SatinHeartBackground";
@@ -20,6 +14,13 @@ import { applyTheme, themeMap } from "./theme";
 import { useAppStore } from "./store/app-store";
 import { OnboardingTutorial } from "./components/OnboardingTutorial";
 import { Titlebar } from "./components/Titlebar";
+
+const ReaderView = lazy(() => import("./components/ReaderView").then((m) => ({ default: m.ReaderView })));
+const AnalyticsView = lazy(() => import("./components/AnalyticsView").then((m) => ({ default: m.AnalyticsView })));
+const AchievementsView = lazy(() => import("./components/AchievementsView").then((m) => ({ default: m.AchievementsView })));
+const PracticeView = lazy(() => import("./components/PracticeView").then((m) => ({ default: m.PracticeView })));
+const SettingsView = lazy(() => import("./components/SettingsView").then((m) => ({ default: m.SettingsView })));
+const ShopView = lazy(() => import("./components/ShopView").then((m) => ({ default: m.ShopView })));
 
 import type { ActiveTab, AppSettings, BookRecord, ParsedBook, ProcessKeystrokeBatchInput, ProcessKeystrokeBatchResult } from "./types";
 
@@ -69,8 +70,10 @@ export default function App() {
   const setSettings = useAppStore((state) => state.setSettings);
   const setAnalytics = useAppStore((state) => state.setAnalytics);
   const setChapterProgress = useAppStore((state) => state.setChapterProgress);
+  const setChapterReadProgress = useAppStore((state) => state.setChapterReadProgress);
   const clearChapterProgress = useAppStore((state) => state.clearChapterProgress);
   const chapterProgressMap = useAppStore((state) => state.chapterProgress);
+  const chapterReadProgressMap = useAppStore((state) => state.chapterReadProgress);
 
   const [loadingBookId, setLoadingBookId] = useState<number | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -265,8 +268,13 @@ export default function App() {
       startTransition(() => {
         setCurrentBook(book as ParsedBook);
         setSelectedBookId(book.id);
-        const resumeChapter = book.currentChapter >= book.readChapter ? book.currentChapter : book.readChapter;
-        setSelectedChapterIndex(resumeChapter);
+        const mode = useAppStore.getState().interactionMode;
+        const rawChapter =
+          mode === "read"
+            ? (book.readChapter > 0 || book.readIndex > 0 ? book.readChapter : book.currentChapter)
+            : book.currentChapter;
+        const maxChapter = Math.max(0, book.chapters.length - 1);
+        setSelectedChapterIndex(Math.min(Math.max(0, rawChapter), maxChapter));
         if (switchToReader) {
           setActiveTab("reader");
         }
@@ -325,29 +333,133 @@ export default function App() {
     }
   }
 
-  async function handleProgress(bookId: number, currentIndex: number, currentChapter: number) {
-    setChapterProgress(bookId, currentChapter, currentIndex);
-    if (!desktopReady) {
-      return;
-    }
-    try {
-      await api.updateProgress(bookId, currentIndex, currentChapter);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Failed to save progress.");
-    }
-  }
+  const handleProgress = useCallback(
+    async (
+      bookId: number,
+      currentIndex: number,
+      currentChapter: number,
+      progress?: number,
+    ) => {
+      const state = useAppStore.getState();
+      const chapterKey = `${bookId}-${Math.max(0, currentChapter)}`;
+      if (state.chapterProgress[chapterKey] !== Math.max(0, currentIndex)) {
+        setChapterProgress(bookId, currentChapter, currentIndex);
+      }
 
-  async function handleReadProgress(bookId: number, readIndex: number, readChapter: number) {
-    setChapterProgress(bookId, readChapter, readIndex);
-    if (!desktopReady) {
-      return;
-    }
-    try {
-      await api.updateReadProgress(bookId, readIndex, readChapter);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Failed to save reading progress.");
-    }
-  }
+      const existingBook = state.books.find((b) => b.id === bookId);
+      const nextBookProgress = progress ?? existingBook?.typeProgress ?? 0;
+      if (
+        existingBook &&
+        (existingBook.currentIndex !== currentIndex ||
+          existingBook.currentChapter !== currentChapter ||
+          Math.abs(existingBook.typeProgress - nextBookProgress) > 1e-6)
+      ) {
+        setBooks(
+          state.books.map((b) =>
+            b.id === bookId
+              ? {
+                ...b,
+                currentIndex,
+                currentChapter,
+                typeProgress: progress ?? b.typeProgress,
+              }
+              : b,
+          ),
+        );
+      }
+
+      const active = state.currentBook;
+      if (active && active.id === bookId) {
+        const nextActiveProgress = progress ?? active.typeProgress;
+        if (
+          active.currentIndex !== currentIndex ||
+          active.currentChapter !== currentChapter ||
+          Math.abs(active.typeProgress - nextActiveProgress) > 1e-6
+        ) {
+          setCurrentBook({
+            ...active,
+            currentIndex,
+            currentChapter,
+            typeProgress: nextActiveProgress,
+          });
+        }
+      }
+
+      if (!state.desktopReady) {
+        return;
+      }
+      try {
+        await api.updateProgress(bookId, currentIndex, currentChapter, progress);
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Failed to save progress.");
+      }
+    },
+    [setBooks, setChapterProgress, setCurrentBook],
+  );
+
+  const handleReadProgress = useCallback(
+    async (
+      bookId: number,
+      readIndex: number,
+      readChapter: number,
+      progress?: number,
+    ) => {
+      const state = useAppStore.getState();
+      const chapterKey = `${bookId}-${Math.max(0, readChapter)}`;
+      if (state.chapterReadProgress[chapterKey] !== Math.max(0, readIndex)) {
+        setChapterReadProgress(bookId, readChapter, readIndex);
+      }
+
+      const existingBook = state.books.find((b) => b.id === bookId);
+      const nextBookProgress = progress ?? existingBook?.readProgress ?? 0;
+      if (
+        existingBook &&
+        (existingBook.readIndex !== readIndex ||
+          existingBook.readChapter !== readChapter ||
+          Math.abs(existingBook.readProgress - nextBookProgress) > 1e-6)
+      ) {
+        setBooks(
+          state.books.map((b) =>
+            b.id === bookId
+              ? {
+                ...b,
+                readIndex,
+                readChapter,
+                readProgress: progress ?? b.readProgress,
+              }
+              : b,
+          ),
+        );
+      }
+
+      const active = state.currentBook;
+      if (active && active.id === bookId) {
+        const nextActiveProgress = progress ?? active.readProgress;
+        if (
+          active.readIndex !== readIndex ||
+          active.readChapter !== readChapter ||
+          Math.abs(active.readProgress - nextActiveProgress) > 1e-6
+        ) {
+          setCurrentBook({
+            ...active,
+            readIndex,
+            readChapter,
+            readProgress: nextActiveProgress,
+          });
+        }
+      }
+
+      if (!state.desktopReady) {
+        return;
+      }
+      try {
+        await api.updateReadProgress(bookId, readIndex, readChapter, progress);
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Failed to save reading progress.");
+      }
+    },
+    [setBooks, setChapterReadProgress, setCurrentBook],
+  );
 
   async function handleProcessBatch(payload: ProcessKeystrokeBatchInput): Promise<ProcessKeystrokeBatchResult> {
     if (!desktopReady) {
@@ -455,6 +567,7 @@ export default function App() {
       setError(null);
       setBusyAction("Importing database…");
       await api.importDatabase();
+      clearChapterProgress();
       await refreshAll();
       setActiveTab("library");
     } catch (caught) {
@@ -497,6 +610,7 @@ export default function App() {
           setBusyAction("Deleting library…");
           await api.deleteLibrary();
           localStorage.removeItem("typeread_tutorial_completed");
+          clearChapterProgress();
           setCurrentBook(null);
           setSelectedBookId(null);
           setSelectedChapterIndex(0);
@@ -588,55 +702,58 @@ export default function App() {
             />
           )}
 
-          {activeTab === "analytics" && <AnalyticsView analytics={analytics} settings={settings} />}
+          <Suspense fallback={null}>
+            {activeTab === "analytics" && <AnalyticsView analytics={analytics} settings={settings} />}
 
-          {activeTab === "achievements" && <AchievementsView earnedAwards={analytics?.achievements ?? []} />}
+            {activeTab === "achievements" && <AchievementsView earnedAwards={analytics?.achievements ?? []} />}
 
-          {activeTab === "type-test" && settings && (
-            <PracticeView
-              mode={activeTab}
-              settings={settings}
-              analytics={analytics}
-              desktopReady={desktopReady}
-              processBatch={handleProcessBatch}
-              onSettingsChange={handleSettingsChange}
-              onError={(message) => setError(message)}
-              disabled={settingsOpen}
-            />
-          )}
+            {activeTab === "type-test" && settings && (
+              <PracticeView
+                mode={activeTab}
+                settings={settings}
+                analytics={analytics}
+                desktopReady={desktopReady}
+                processBatch={handleProcessBatch}
+                onSettingsChange={handleSettingsChange}
+                onError={(message) => setError(message)}
+                disabled={settingsOpen}
+              />
+            )}
 
-          {activeTab === "shop" && <ShopView />}
+            {activeTab === "shop" && <ShopView />}
 
-          {activeTab === "reader" && currentBook && settings && (
-            <ReaderView
-              book={currentBook}
-              chapterIndex={selectedChapterIndex}
-              readerMode={readerMode}
-              interactionMode={interactionMode}
-              settings={settings}
-              analytics={analytics}
-              desktopReady={desktopReady}
-              loadingBook={loadingBookId !== null}
-              chapterProgressMap={chapterProgressMap}
-              onBackToLibrary={() => setActiveTab("library")}
-              onChapterChange={setSelectedChapterIndex}
-              onInteractionModeChange={setInteractionMode}
-              onSettingsChange={handleSettingsChange}
-              onOpenSettings={() => setSettingsOpen(true)}
-              menuOpen={menuOpen}
-              onToggleMenu={() => setMenuOpen((current) => !current)}
-              onCloseMenu={() => setMenuOpen(false)}
-              onOpenTab={(tab) => {
-                setActiveTab(tab);
-                setMenuOpen(false);
-              }}
-              onProgress={handleProgress}
-              onReadProgress={handleReadProgress}
-              onProcessBatch={handleProcessBatch}
-              onError={(message) => setError(message)}
-              disabled={settingsOpen}
-            />
-          )}
+            {activeTab === "reader" && currentBook && settings && (
+              <ReaderView
+                book={currentBook}
+                chapterIndex={selectedChapterIndex}
+                readerMode={readerMode}
+                interactionMode={interactionMode}
+                settings={settings}
+                analytics={analytics}
+                desktopReady={desktopReady}
+                loadingBook={loadingBookId !== null}
+                chapterProgressMap={chapterProgressMap}
+                chapterReadProgressMap={chapterReadProgressMap}
+                onBackToLibrary={() => setActiveTab("library")}
+                onChapterChange={setSelectedChapterIndex}
+                onInteractionModeChange={setInteractionMode}
+                onSettingsChange={handleSettingsChange}
+                onOpenSettings={() => setSettingsOpen(true)}
+                menuOpen={menuOpen}
+                onToggleMenu={() => setMenuOpen((current) => !current)}
+                onCloseMenu={() => setMenuOpen(false)}
+                onOpenTab={(tab) => {
+                  setActiveTab(tab);
+                  setMenuOpen(false);
+                }}
+                onProgress={handleProgress}
+                onReadProgress={handleReadProgress}
+                onProcessBatch={handleProcessBatch}
+                onError={(message) => setError(message)}
+                disabled={settingsOpen}
+              />
+            )}
+          </Suspense>
 
           {activeTab === "reader" && !currentBook && (
             <Card className="mx-auto max-w-3xl p-10 text-center">
@@ -653,20 +770,22 @@ export default function App() {
         </main>
       </div>
 
-      {settings && (
-        <SettingsView
-          isOpen={settingsOpen}
-          settings={settings}
-          profile={analytics?.profile ?? null}
-          desktopReady={desktopReady}
-          onClose={() => setSettingsOpen(false)}
-          onChange={handleSettingsChange}
-          onExportDatabase={() => void handleExportDatabase()}
-          onImportDatabase={() => void handleImportDatabase()}
-          onClearSessionHistory={() => void handleClearSessionHistory()}
-          onDeleteLibrary={() => void handleDeleteLibrary()}
-          onRefresh={() => refreshAll()}
-        />
+      {settings && settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsView
+            isOpen={settingsOpen}
+            settings={settings}
+            profile={analytics?.profile ?? null}
+            desktopReady={desktopReady}
+            onClose={() => setSettingsOpen(false)}
+            onChange={handleSettingsChange}
+            onExportDatabase={() => void handleExportDatabase()}
+            onImportDatabase={() => void handleImportDatabase()}
+            onClearSessionHistory={() => void handleClearSessionHistory()}
+            onDeleteLibrary={() => void handleDeleteLibrary()}
+            onRefresh={() => refreshAll()}
+          />
+        </Suspense>
       )}
 
       {confirmation && (

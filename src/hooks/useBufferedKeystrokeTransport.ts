@@ -98,7 +98,7 @@ export function useBufferedKeystrokeTransport({
       () => undefined,
     );
     const result = await queued;
-    if (finalizeSession) {
+    if (finalizeSession && result?.savedSession) {
       resetTransport();
     }
     return result?.savedSession;

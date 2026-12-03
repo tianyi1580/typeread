@@ -680,7 +680,7 @@ function LibraryTipsModal({ onClose }: { onClose: () => void }) {
                               Google Search
                             </a>
                             <p className="text-[var(--text-muted)] mt-1">
-                              You can books by searching for them on Google or appending <code className="rounded bg-[var(--panel-soft)] px-1.5 py-0.5 text-[10px] text-[var(--text)] font-mono">filetype:epub</code> or <code className="rounded bg-[var(--panel-soft)] px-1.5 py-0.5 text-[10px] text-[var(--text)] font-mono">filetype:txt</code> to your search. Be careful when downloading from suspicious websites.
+                              You can find books by searching for them on Google or appending <code className="rounded bg-[var(--panel-soft)] px-1.5 py-0.5 text-[10px] text-[var(--text)] font-mono">filetype:epub</code> or <code className="rounded bg-[var(--panel-soft)] px-1.5 py-0.5 text-[10px] text-[var(--text)] font-mono">filetype:txt</code> to your search. Be careful when downloading from suspicious websites.
                             </p>
                           </div>
                         </li>
@@ -854,12 +854,22 @@ function BookActionButton({
 }
 
 function progressForBook(book: BookRecord, type: "type" | "read" = "type") {
+  const direct = type === "type" ? book.typeProgress : book.readProgress;
+  if (typeof direct === "number" && direct > 0) {
+    return Math.max(0, Math.min(1, direct));
+  }
+
   if (book.totalChars <= 0) {
     return 0;
   }
 
+  const chapter = type === "type" ? book.currentChapter : book.readChapter;
   const index = type === "type" ? book.currentIndex : book.readIndex;
-  return Math.max(0, Math.min(1, index / book.totalChars));
+  if (chapter === 0 && index > 0) {
+    return Math.max(0, Math.min(1, index / book.totalChars));
+  }
+
+  return 0;
 }
 
 function CoverManagementModal({

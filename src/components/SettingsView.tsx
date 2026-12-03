@@ -64,6 +64,7 @@ export function SettingsView({
     nebulaDriftTheme: true,
     rainyWindowTheme: true,
     satinHeartTheme: true,
+    everfrostSilenceTheme: true,
     smoothCaret: false,
     premiumTypography: false,
     customErrorColors: false,
@@ -152,7 +153,8 @@ export function SettingsView({
                       (key === "mocha-blush" && !unlocks.mochaBlushTheme) ||
                       (key === "nebula-drift" && !unlocks.nebulaDriftTheme) ||
                       (key === "rainy-window" && !unlocks.rainyWindowTheme) ||
-                      (key === "satin-heart" && !unlocks.satinHeartTheme);
+                      (key === "satin-heart" && !unlocks.satinHeartTheme) ||
+                      (key === "everfrost-silence" && !unlocks.everfrostSilenceTheme);
 
                     const getThemeLevel = (themeKey: string) => {
                       if (themeKey === "dracula" || themeKey === "rosewood") return 10;
@@ -470,7 +472,7 @@ export function SettingsView({
                     value={settings.ignoredCharacters || ""}
                     onChange={(event) => onChange({ ...settings, ignoredCharacters: event.target.value })}
                     rows={3}
-                    placeholder={`"${'"'}", "'", "“", "”"`}
+                    placeholder={String.raw`"\"", "'", "“", "”"`}
                     className="w-full rounded-[24px] border border-[var(--border)] bg-[var(--panel-soft)] px-5 py-4 outline-none transition focus:border-[var(--accent)] shadow-inner"
                   />
                 </label>
@@ -517,21 +519,23 @@ export function SettingsView({
                     <Button variant="danger" onClick={onDeleteLibrary} disabled={!desktopReady} className="rounded-2xl px-6">
                       Delete Library
                     </Button>
-                    <Button
-                      variant="secondary"
-                      onClick={async () => {
-                        try {
-                          await api.gainOneLevel();
-                          await onRefresh();
-                        } catch (err) {
-                          console.error("Failed to gain level:", err);
-                        }
-                      }}
-                      disabled={!desktopReady}
-                      className="rounded-2xl px-6"
-                    >
-                      Gain 1 Level (Cheat)
-                    </Button>
+                    {import.meta.env.DEV && (
+                      <Button
+                        variant="secondary"
+                        onClick={async () => {
+                          try {
+                            await api.gainOneLevel();
+                            await onRefresh();
+                          } catch (err) {
+                            console.error("Failed to gain level:", err);
+                          }
+                        }}
+                        disabled={!desktopReady}
+                        className="rounded-2xl px-6"
+                      >
+                        Gain 1 Level (Cheat)
+                      </Button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -637,16 +641,16 @@ function FontPreviewCard({
 }) {
   const previewFont =
     value === "fira-code"
-      ? '"Fira Code", ui-monospace, monospace'
+      ? '"Fira Code Variable", "Fira Code", ui-monospace, monospace'
       : value === "geist-mono"
-        ? '"Geist Mono", ui-monospace, monospace'
+        ? '"Geist Mono Variable", "Geist Mono", ui-monospace, monospace'
         : value === "jetbrains-mono"
-          ? '"JetBrains Mono", ui-monospace, monospace'
+          ? '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace'
           : value === "atkinson"
             ? '"Atkinson Hyperlegible", sans-serif'
             : value === "lexend"
-              ? '"Lexend", sans-serif'
-              : '"Inter", sans-serif';
+              ? '"Lexend Variable", "Lexend", sans-serif'
+              : '"Inter Variable", "Inter", sans-serif';
 
   return (
     <button

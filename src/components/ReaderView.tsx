@@ -6,15 +6,17 @@ import { cn, formatPercent } from "../lib/utils";
 import { paginateText } from "../utils/pagination";
 import {
   applyTypingInput,
-  computeMetrics,
+  computeLiveMetricsFromAccumulator,
+  createMetricsAccumulator,
   createSnapshotFromWordStart,
   createTypingSnapshot,
   currentCursorIndex,
   currentProgress,
-  calculateActiveDuration,
   finalizeMetrics,
   normalizeTypingText,
   parseIgnoredCharacterSet,
+  recordMetricsEvent,
+  syncSnapshotIgnoredCharacters,
   tokenizeText,
   wordIndexFromTextIndex,
 } from "../utils/typing";
@@ -39,6 +41,7 @@ import { VersusConfigModal } from "./VersusConfigModal";
 import { CelestialParticles } from "./NebulaBackground";
 import { RainParticles } from "./RainyWindowBackground";
 import { SatinHeartParticles } from "./SatinHeartBackground";
+import { EverfrostParticles } from "./EverfrostBackground";
 
 /**
  * Properties for the ReaderView component.
@@ -79,15 +82,17 @@ interface ReaderViewProps {
   /** Callback to open a specific tab in the menu. */
   onOpenTab: (tab: ActiveTab) => void;
   /** Callback to save typing progress. */
-  onProgress: (bookId: number, currentIndex: number, currentChapter: number) => Promise<void>;
+  onProgress: (bookId: number, currentIndex: number, currentChapter: number, progress?: number) => Promise<void>;
   /** Callback to save reading progress. */
-  onReadProgress: (bookId: number, readIndex: number, readChapter: number) => Promise<void>;
+  onReadProgress: (bookId: number, readIndex: number, readChapter: number, progress?: number) => Promise<void>;
   /** API function to process a batch of keystrokes. */
   onProcessBatch: (payload: ProcessKeystrokeBatchInput) => Promise<ProcessKeystrokeBatchResult>;
   /** Callback to report errors. */
   onError: (message: string) => void;
-  /** Map of chapter progress percentages. */
+  /** Map of per-chapter typing cursor offsets. */
   chapterProgressMap: Record<string, number>;
+  /** Map of per-chapter reading cursor offsets. */
+  chapterReadProgressMap: Record<string, number>;
   /** Whether typing interaction is disabled (e.g. when settings are open). */
   disabled?: boolean;
 }
@@ -115,6 +120,15 @@ const READER_CHROME_SURFACE_CLASS =
 const READER_CHROME_BUTTON_CLASS =
   "pointer-events-auto flex items-center justify-center rounded-full font-medium text-[var(--text)] transition-colors duration-300 hover:border-[var(--accent)] hover:from-white/15 hover:to-white/5 hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed";
 
+function findPageIndexForCursor(ranges: Array<{ start: number; end: number }>, cursorIndex: number) {
+  if (ranges.length === 0) return -1;
+  return ranges.findIndex(
+    (range, idx) =>
+      cursorIndex >= range.start &&
+      (cursorIndex < range.end || (idx === ranges.length - 1 && cursorIndex <= range.end)),
+  );
+}
+
 export function ReaderView({
   book,
   chapterIndex,
@@ -138,6 +152,7 @@ export function ReaderView({
   onProcessBatch,
   onError,
   chapterProgressMap,
+  chapterReadProgressMap,
   disabled,
 }: ReaderViewProps) {
   const chapter = book.chapters[chapterIndex];
@@ -145,45 +160,46 @@ export function ReaderView({
   const tokens = useMemo(() => tokenizeText(normalizedText), [normalizedText]);
   const ignoredCharacterSet = useMemo(() => parseIgnoredCharacterSet(settings.ignoredCharacters), [settings.ignoredCharacters]);
   const keyboardLayout = useMemo(() => resolveKeyboardLayout(settings), [settings]);
+
+  const chapterLayoutOffsets = useMemo(() => {
+    const starts: number[] = [];
+    let cumulative = 0;
+    for (const ch of book.chapters) {
+      starts.push(cumulative);
+      cumulative += normalizeTypingText(ch.text).length;
+    }
+    return { starts, total: Math.max(1, cumulative) };
+  }, [book.chapters]);
+
   const resumeCursorIndex = useMemo(() => {
-    // Check our per-chapter progress map first
     const cached = chapterProgressMap[`${book.id}-${chapterIndex}`];
     if (cached !== undefined) {
       return cached;
     }
+    return chapterIndex === book.currentChapter ? book.currentIndex : 0;
+  }, [book.id, book.currentChapter, book.currentIndex, chapterIndex, chapterProgressMap]);
 
-    // Fallback to book's global latest progress
-    let targetChapter: number;
-    let targetIndex: number;
-
-    if (book.currentChapter > book.readChapter) {
-      targetChapter = book.currentChapter;
-      targetIndex = book.currentIndex;
-    } else if (book.readChapter > book.currentChapter) {
-      targetChapter = book.readChapter;
-      targetIndex = book.readIndex;
-    } else {
-      targetChapter = book.currentChapter;
-      targetIndex = Math.max(book.currentIndex, book.readIndex);
+  const resumeReadIndex = useMemo(() => {
+    const cached = chapterReadProgressMap[`${book.id}-${chapterIndex}`];
+    if (cached !== undefined) {
+      return cached;
     }
+    if (chapterIndex === book.readChapter) {
+      return book.readIndex;
+    }
+    if (chapterIndex === book.currentChapter) {
+      return book.currentIndex;
+    }
+    return 0;
+  }, [book.id, book.readChapter, book.readIndex, book.currentChapter, book.currentIndex, chapterIndex, chapterReadProgressMap]);
 
-    return chapterIndex === targetChapter ? targetIndex : 0;
-  }, [
-    book.id,
-    book.currentChapter,
-    book.currentIndex,
-    book.readChapter,
-    book.readIndex,
-    chapterIndex,
-    chapterProgressMap,
-  ]);
-
-  const [snapshot, setSnapshot] = useState<TypingSnapshot>(() => createTypingSnapshot(tokens, resumeCursorIndex));
-  const [events, setEvents] = useState<KeystrokeEvent[]>([]);
+  const [snapshot, setSnapshot] = useState<TypingSnapshot>(() =>
+    createTypingSnapshot(tokens, resumeCursorIndex, ignoredCharacterSet),
+  );
   const [metrics, setMetrics] = useState<LiveMetrics>(EMPTY_METRICS);
   const [sessionStartAt, setSessionStartAt] = useState<number | null>(null);
   const [lastInputAt, setLastInputAt] = useState<number | null>(null);
-  const [lastMouseAt, setLastMouseAt] = useState<number>(Date.now());
+  const [mouseActive, setMouseActive] = useState<boolean>(true);
   const [clock, setClock] = useState(Date.now());
   const [pageIndex, setPageIndex] = useState(0);
   const [summary, setSummary] = useState<SessionSummaryResponse | null>(null);
@@ -193,9 +209,28 @@ export function ReaderView({
   const [chapterMenuOpen, setChapterMenuOpen] = useState(false);
 
   const snapshotRef = useRef(snapshot);
-  const eventsRef = useRef(events);
+  const eventsRef = useRef<KeystrokeEvent[]>([]);
+  const metricsAccRef = useRef(createMetricsAccumulator());
   const sessionStartRef = useRef<number | null>(sessionStartAt);
   const lastInputRef = useRef<number | null>(lastInputAt);
+  const mouseActiveRef = useRef(true);
+  const mouseHideTimeoutRef = useRef<number | null>(null);
+  const hasDirtyTypingProgressRef = useRef(false);
+  const hasDirtyReadProgressRef = useRef(false);
+  const pendingTypingSaveRef = useRef<{
+    bookId: number;
+    cursorIdx: number;
+    chapterIndex: number;
+    progress: number;
+  } | null>(null);
+  const pendingReadSaveRef = useRef<{
+    bookId: number;
+    readIndex: number;
+    chapterIndex: number;
+    progress: number;
+  } | null>(null);
+  const onProgressRef = useRef(onProgress);
+  const onReadProgressRef = useRef(onReadProgress);
   const botCursorRef = useRef(0);
   const botPausedRef = useRef(false);
   const isAutoAdvancingRef = useRef(false);
@@ -205,9 +240,41 @@ export function ReaderView({
   const [isHoveringHud, setIsHoveringHud] = useState(false);
 
   snapshotRef.current = snapshot;
-  eventsRef.current = events;
   sessionStartRef.current = sessionStartAt;
   lastInputRef.current = lastInputAt;
+  onProgressRef.current = onProgress;
+  onReadProgressRef.current = onReadProgress;
+
+  const flushPendingProgressSaves = useCallback(() => {
+    const pendingTyping = pendingTypingSaveRef.current;
+    if (pendingTyping) {
+      pendingTypingSaveRef.current = null;
+      hasDirtyTypingProgressRef.current = false;
+      void onProgressRef.current(
+        pendingTyping.bookId,
+        pendingTyping.cursorIdx,
+        pendingTyping.chapterIndex,
+        pendingTyping.progress,
+      );
+    }
+    const pendingRead = pendingReadSaveRef.current;
+    if (pendingRead) {
+      pendingReadSaveRef.current = null;
+      hasDirtyReadProgressRef.current = false;
+      void onReadProgressRef.current(
+        pendingRead.bookId,
+        pendingRead.readIndex,
+        pendingRead.chapterIndex,
+        pendingRead.progress,
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      flushPendingProgressSaves();
+    };
+  }, [flushPendingProgressSaves]);
 
   const transport = useBufferedKeystrokeTransport({
     desktopReady,
@@ -279,27 +346,30 @@ export function ReaderView({
   const pageRanges = useMemo(() => paginateText(normalizedText, maxLines, charsPerLine, tokens), [normalizedText, maxLines, charsPerLine, tokens]);
   const pages = useMemo(() => pageRanges.map((range) => normalizedText.substring(range.start, range.end)), [normalizedText, pageRanges]);
 
-  const liveMetrics = useMemo(() => {
-    if (!sessionStartAt) return EMPTY_METRICS;
-    const activeSeconds = calculateActiveDuration(events, sessionStartAt, clock, 10000);
-    return computeMetrics(events, activeSeconds, snapshot, tokens);
-  }, [clock, events, sessionStartAt, snapshot, tokens]);
+  useEffect(() => {
+    if (!sessionStartAt || summary) return;
+    setMetrics(
+      computeLiveMetricsFromAccumulator(metricsAccRef.current, sessionStartAt, clock, snapshotRef.current, tokens),
+    );
+  }, [clock, sessionStartAt, summary, tokens]);
 
   useEffect(() => {
-    if (!summary) {
-      setMetrics(liveMetrics);
-    }
-  }, [liveMetrics, summary]);
-
-  useEffect(() => {
-    const nextSnapshot = createTypingSnapshot(tokens, resumeCursorIndex);
+    flushPendingProgressSaves();
+    const wasAutoAdvance = isAutoAdvancingRef.current;
+    const nextSnapshot = createTypingSnapshot(tokens, wasAutoAdvance ? 0 : resumeCursorIndex, ignoredCharacterSet);
     setSnapshot(nextSnapshot);
     snapshotRef.current = nextSnapshot;
+    hasDirtyTypingProgressRef.current = wasAutoAdvance;
+    hasDirtyReadProgressRef.current = false;
 
-    if (!isAutoAdvancingRef.current) {
-      setEvents([]);
+    if (!wasAutoAdvance) {
       eventsRef.current = [];
-      setMetrics(EMPTY_METRICS);
+      metricsAccRef.current = createMetricsAccumulator();
+      setMetrics({
+        ...EMPTY_METRICS,
+        progress: currentProgress(nextSnapshot, tokens),
+        chapterProgress: currentProgress(nextSnapshot, tokens),
+      });
       setSessionStartAt(null);
       sessionStartRef.current = null;
       setSummary(null);
@@ -309,26 +379,59 @@ export function ReaderView({
     }
     isAutoAdvancingRef.current = false;
 
-    const activePage = pageRanges.findIndex((range) => resumeCursorIndex >= range.start && resumeCursorIndex < range.end);
+    const initialTarget = interactionMode === "read" ? resumeReadIndex : (wasAutoAdvance ? 0 : resumeCursorIndex);
+    const activePage = findPageIndexForCursor(pageRanges, initialTarget);
     setPageIndex(activePage >= 0 ? activePage - (activePage % 2) : 0);
     setScrollReadIndex(null);
-  }, [tokens]); // Removed resumeCursorIndex from dependencies
+  }, [tokens]);
 
   useEffect(() => {
-    const interval = window.setInterval(() => setClock(Date.now()), 1000);
+    setSnapshot((prev) => {
+      const synced = syncSnapshotIgnoredCharacters(prev, tokens, ignoredCharacterSet);
+      snapshotRef.current = synced;
+      return synced;
+    });
+  }, [ignoredCharacterSet, tokens]);
+
+  useEffect(() => {
+    const scheduleHide = () => {
+      if (mouseHideTimeoutRef.current !== null) {
+        window.clearTimeout(mouseHideTimeoutRef.current);
+      }
+      mouseHideTimeoutRef.current = window.setTimeout(() => {
+        mouseActiveRef.current = false;
+        setMouseActive(false);
+      }, 1600);
+    };
+
+    scheduleHide();
+
+    const interval = window.setInterval(() => {
+      if (sessionStartRef.current !== null) {
+        setClock(Date.now());
+      }
+    }, 1000);
+
     let lastX = -1;
     let lastY = -1;
     const onMouseMove = (event: MouseEvent) => {
       if (event.clientX !== lastX || event.clientY !== lastY) {
         lastX = event.clientX;
         lastY = event.clientY;
-        setLastMouseAt(Date.now());
+        if (!mouseActiveRef.current) {
+          mouseActiveRef.current = true;
+          setMouseActive(true);
+        }
+        scheduleHide();
       }
     };
 
-    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mousemove", onMouseMove, { passive: true });
     return () => {
       window.clearInterval(interval);
+      if (mouseHideTimeoutRef.current !== null) {
+        window.clearTimeout(mouseHideTimeoutRef.current);
+      }
       window.removeEventListener("mousemove", onMouseMove);
     };
   }, []);
@@ -407,7 +510,8 @@ export function ReaderView({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       const isMac = navigator.userAgent.toLowerCase().includes("mac");
-      const isWordDeletion = event.key === "Backspace" && (isMac ? event.metaKey : event.ctrlKey);
+      const isWordDeletion =
+        event.key === "Backspace" && (isMac ? event.metaKey || event.altKey : event.ctrlKey);
 
       const target = event.target as HTMLElement;
       if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable) {
@@ -431,7 +535,7 @@ export function ReaderView({
       }
 
       if (
-        event.altKey ||
+        (event.altKey && !isWordDeletion) ||
         (isMac && event.metaKey && !isWordDeletion) ||
         (!isMac && event.ctrlKey && !isWordDeletion) ||
         (!isMac && event.metaKey)
@@ -453,7 +557,9 @@ export function ReaderView({
 
       event.preventDefault();
       const now = Date.now();
-      if (!sessionStartRef.current) {
+      let activeStart = sessionStartRef.current;
+      if (!activeStart) {
+        activeStart = now;
         setSessionStartAt(now);
         sessionStartRef.current = now;
       }
@@ -473,24 +579,25 @@ export function ReaderView({
         layoutId: keyboardLayout.id,
       });
 
+      hasDirtyTypingProgressRef.current = true;
       setSnapshot(result.snapshot);
       snapshotRef.current = result.snapshot;
       const nextEvent = result.event;
       if (nextEvent) {
-        setEvents((current) => {
-          const next = [...current, nextEvent];
-          eventsRef.current = next;
-          return next;
-        });
+        eventsRef.current.push(nextEvent);
+        recordMetricsEvent(metricsAccRef.current, nextEvent, activeStart, 10000);
         transport.pushEvent(nextEvent);
       }
+      setMetrics(
+        computeLiveMetricsFromAccumulator(metricsAccRef.current, activeStart, now, result.snapshot, tokens),
+      );
       setLastInputAt(now);
       lastInputRef.current = now;
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [ignoredCharacterSet, interactionMode, keyboardLayout.id, settings.tabToSkip, tokens, transport]);
+  }, [book.chapters.length, chapterIndex, disabled, ignoredCharacterSet, interactionMode, keyboardLayout.id, onChapterChange, settings.tabToSkip, tokens, transport]);
 
   useEffect(() => {
     const handleNav = (event: KeyboardEvent) => {
@@ -502,11 +609,13 @@ export function ReaderView({
       }
 
       if (event.key === "ArrowRight") {
+        hasDirtyReadProgressRef.current = true;
         setPageIndex((current) => {
           const next = current + 2;
           return next < pages.length ? next : current;
         });
       } else if (event.key === "ArrowLeft") {
+        hasDirtyReadProgressRef.current = true;
         setPageIndex((current) => Math.max(0, current - 2));
       }
     };
@@ -516,29 +625,78 @@ export function ReaderView({
   }, [pages.length, readerMode]);
 
   useEffect(() => {
+    if (!hasDirtyTypingProgressRef.current) {
+      return;
+    }
+    const cursorIdx = currentCursorIndex(snapshot, tokens);
+    const chapterBase = chapterLayoutOffsets.starts[chapterIndex] ?? 0;
+    const wholeBookProgress = Math.min(1, Math.max(0, (chapterBase + cursorIdx) / chapterLayoutOffsets.total));
+    pendingTypingSaveRef.current = {
+      bookId: book.id,
+      cursorIdx,
+      chapterIndex,
+      progress: wholeBookProgress,
+    };
+
     const timer = window.setTimeout(() => {
-      void onProgress(book.id, currentCursorIndex(snapshot, tokens), chapterIndex);
+      const pending = pendingTypingSaveRef.current;
+      pendingTypingSaveRef.current = null;
+      hasDirtyTypingProgressRef.current = false;
+      if (pending) {
+        void onProgressRef.current(pending.bookId, pending.cursorIdx, pending.chapterIndex, pending.progress);
+      }
     }, 500);
 
+    if (interactionMode !== "read" && wholeBookProgress > book.readProgress) {
+      hasDirtyReadProgressRef.current = true;
+    }
+
     return () => window.clearTimeout(timer);
-  }, [book.id, chapterIndex, onProgress, snapshot, tokens]);
+  }, [book.id, book.readProgress, chapterIndex, chapterLayoutOffsets, interactionMode, snapshot, tokens]);
 
   useEffect(() => {
+    if (!hasDirtyReadProgressRef.current) {
+      return;
+    }
+
     let readIndex = 0;
-    if (readerMode === "spread") {
-      readIndex = pageRanges[pageIndex]?.start ?? 0;
-    } else if (interactionMode === "read") {
-      readIndex = scrollReadIndex ?? currentCursorIndex(snapshot, tokens);
+    if (interactionMode === "read") {
+      if (readerMode === "spread") {
+        const endSpreadRange = pageRanges[Math.min(pageIndex + 1, pageRanges.length - 1)];
+        readIndex = endSpreadRange?.end ?? pageRanges[pageIndex]?.start ?? 0;
+      } else {
+        readIndex = scrollReadIndex ?? resumeReadIndex;
+      }
     } else {
       readIndex = currentCursorIndex(snapshot, tokens);
     }
 
+    const chapterBase = chapterLayoutOffsets.starts[chapterIndex] ?? 0;
+    const wholeReadProgress = Math.min(1, Math.max(0, (chapterBase + readIndex) / chapterLayoutOffsets.total));
+    if (interactionMode !== "read" && wholeReadProgress <= book.readProgress) {
+      hasDirtyReadProgressRef.current = false;
+      pendingReadSaveRef.current = null;
+      return;
+    }
+
+    pendingReadSaveRef.current = {
+      bookId: book.id,
+      readIndex,
+      chapterIndex,
+      progress: wholeReadProgress,
+    };
+
     const timer = window.setTimeout(() => {
-      void onReadProgress(book.id, readIndex, chapterIndex);
+      const pending = pendingReadSaveRef.current;
+      pendingReadSaveRef.current = null;
+      hasDirtyReadProgressRef.current = false;
+      if (pending) {
+        void onReadProgressRef.current(pending.bookId, pending.readIndex, pending.chapterIndex, pending.progress);
+      }
     }, 1000);
 
     return () => window.clearTimeout(timer);
-  }, [book.id, chapterIndex, interactionMode, onReadProgress, pageIndex, pageRanges, readerMode, scrollReadIndex, snapshot, tokens]);
+  }, [book.id, book.readProgress, chapterIndex, chapterLayoutOffsets, interactionMode, pageIndex, pageRanges, readerMode, resumeReadIndex, scrollReadIndex, snapshot, tokens]);
 
   const handleScroll = useCallback(() => {
     if (readerMode !== "scroll" || !scrollContainerRef.current) return;
@@ -561,6 +719,7 @@ export function ReaderView({
         const wordIndex = parseInt(indexAttr, 10);
         if (!isNaN(wordIndex)) {
           const textIndex = tokens[wordIndex]?.start ?? 0;
+          hasDirtyReadProgressRef.current = true;
           setScrollReadIndex((current) => (current === textIndex ? current : textIndex));
         }
       }
@@ -629,14 +788,14 @@ export function ReaderView({
       return;
     }
     const currentIndex = currentCursorIndex(snapshot, tokens);
-    const activePage = pageRanges.findIndex((range) => currentIndex >= range.start && currentIndex < range.end);
+    const activePage = findPageIndexForCursor(pageRanges, currentIndex);
     if (activePage >= 0) {
       const targetPageIndex = activePage - (activePage % 2);
       if (targetPageIndex !== pageIndex) {
         setPageIndex(targetPageIndex);
       }
     }
-  }, [pageRanges, snapshot, tokens, interactionMode]);
+  }, [pageRanges, snapshot, tokens, interactionMode, pageIndex]);
 
   const flushSession = useCallback(async (revealSummary: boolean): Promise<SessionSummaryResponse | undefined> => {
     const startAt = sessionStartRef.current;
@@ -649,8 +808,8 @@ export function ReaderView({
     sessionStartRef.current = null;
     setLastInputAt(null);
     lastInputRef.current = null;
-    setEvents([]);
     eventsRef.current = [];
+    metricsAccRef.current = createMetricsAccumulator();
 
     // Only save if meaningful work was done.
     if (result.wordsTyped < 5) {
@@ -704,18 +863,20 @@ export function ReaderView({
     }
 
     void flushSession(false);
-    const nextSnapshot = createSnapshotFromWordStart(tokens, wordIndex);
+    hasDirtyTypingProgressRef.current = true;
+    const nextSnapshot = createSnapshotFromWordStart(tokens, wordIndex, ignoredCharacterSet);
     setSnapshot(nextSnapshot);
     snapshotRef.current = nextSnapshot;
-    setMetrics(EMPTY_METRICS);
-  }, [interactionMode, onSettingsChange, settings, tokens]);
+    const progress = currentProgress(nextSnapshot, tokens);
+    setMetrics({ ...EMPTY_METRICS, progress, chapterProgress: progress });
+  }, [flushSession, ignoredCharacterSet, interactionMode, onSettingsChange, settings, tokens]);
 
   function handleChapterJump(nextIndex: number) {
     void flushSession(false);
     onChapterChange(nextIndex);
   }
 
-  const headerVisible = (clock - lastMouseAt < 1600) || isHoveringHud;
+  const headerVisible = mouseActive || isHoveringHud;
   const readerFontClass = "font-[var(--font-main)]";
   const visibleLeft = pageRanges[pageIndex];
   const visibleRight = pageRanges[pageIndex + 1];
@@ -761,6 +922,13 @@ export function ReaderView({
         {settings.theme === "satin-heart" && (
           <div className="absolute inset-0 z-0 pointer-events-none">
             <SatinHeartParticles isSubtle opacity={0.9} />
+          </div>
+        )}
+
+        {/* Subtle Crystal Snowfall for Everfrost Silence Theme */}
+        {settings.theme === "everfrost-silence" && (
+          <div className="absolute inset-0 z-0 pointer-events-none">
+            <EverfrostParticles isSubtle opacity={0.55} />
           </div>
         )}
 
@@ -972,7 +1140,10 @@ export function ReaderView({
                 transition={READER_CHROME_TRANSITION}
                 onMouseEnter={() => setIsHoveringHud(true)}
                 onMouseLeave={() => setIsHoveringHud(false)}
-                onClick={() => setPageIndex((current) => Math.max(0, current - 2))}
+                onClick={() => {
+                  hasDirtyReadProgressRef.current = true;
+                  setPageIndex((current) => Math.max(0, current - 2));
+                }}
                 disabled={pageIndex === 0}
                 className={cn(
                   "fixed left-4 top-1/2 z-50 md:left-8 group h-14 w-14",
@@ -991,7 +1162,10 @@ export function ReaderView({
                 transition={READER_CHROME_TRANSITION}
                 onMouseEnter={() => setIsHoveringHud(true)}
                 onMouseLeave={() => setIsHoveringHud(false)}
-                onClick={() => setPageIndex((current) => Math.min(Math.max(pages.length - 2, 0), current + 2))}
+                onClick={() => {
+                  hasDirtyReadProgressRef.current = true;
+                  setPageIndex((current) => Math.min(Math.max(pages.length - 2, 0), current + 2));
+                }}
                 disabled={pageIndex >= pages.length - 2}
                 className={cn(
                   "fixed right-4 top-1/2 z-50 md:right-8 group h-14 w-14",
@@ -1025,7 +1199,8 @@ export function ReaderView({
                 ref={scrollContainerRef}
                 onScroll={handleScroll}
                 className={cn(
-                  "flex-1 overflow-hidden no-scrollbar rounded-[36px] px-6 py-8 md:px-10 md:py-12",
+                  "flex-1 no-scrollbar rounded-[36px] px-6 py-8 md:px-10 md:py-12",
+                  interactionMode === "read" ? "overflow-y-auto" : "overflow-hidden",
                   settings.theme === "rainy-window" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence"
                     ? "liquid-glass-soft"
                     : cn(

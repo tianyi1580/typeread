@@ -33,8 +33,10 @@ interface AppState {
   settings: AppSettings;
   /** Analytics summary data. */
   analytics: AnalyticsSummary | null;
-  /** Map of chapter progress indices (key format: "bookId-chapterIndex"). */
+  /** Map of per-chapter typing cursor indices (key format: "bookId-chapterIndex"). */
   chapterProgress: Record<string, number>;
+  /** Map of per-chapter reading cursor indices (key format: "bookId-chapterIndex"). */
+  chapterReadProgress: Record<string, number>;
   /** Whether the desktop environment is ready. */
   desktopReady: boolean;
   setDesktopReady: (ready: boolean) => void;
@@ -48,6 +50,7 @@ interface AppState {
   setSettings: (settings: AppSettings) => void;
   setAnalytics: (analytics: AnalyticsSummary | null) => void;
   setChapterProgress: (bookId: number, chapterIndex: number, index: number) => void;
+  setChapterReadProgress: (bookId: number, chapterIndex: number, index: number) => void;
   clearChapterProgress: () => void;
 }
 
@@ -62,7 +65,7 @@ export const defaultSettings: AppSettings = {
   lineHeight: 1.7,
   tabToSkip: true,
   ignoreQuotationMarks: false,
-  ignoredCharacters: `"\"", "'", "“", "”", "‘", "’"`,
+  ignoredCharacters: "",
   focusMode: true,
   keyboardLayout: "qwerty-us",
   customKeyboardLayout: "",
@@ -142,6 +145,7 @@ export const useAppStore = create<AppState>((set) => ({
   settings: initialSettings,
   analytics: null,
   chapterProgress: {},
+  chapterReadProgress: {},
   desktopReady: false,
   setDesktopReady: (desktopReady) => set({ desktopReady }),
   setActiveTab: (activeTab) => set({ activeTab }),
@@ -187,5 +191,12 @@ export const useAppStore = create<AppState>((set) => ({
         [`${bookId}-${Math.max(0, chapterIndex)}`]: Math.max(0, index),
       },
     })),
-  clearChapterProgress: () => set({ chapterProgress: {} }),
+  setChapterReadProgress: (bookId, chapterIndex, index) =>
+    set((state) => ({
+      chapterReadProgress: {
+        ...state.chapterReadProgress,
+        [`${bookId}-${Math.max(0, chapterIndex)}`]: Math.max(0, index),
+      },
+    })),
+  clearChapterProgress: () => set({ chapterProgress: {}, chapterReadProgress: {} }),
 }));

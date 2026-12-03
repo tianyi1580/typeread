@@ -63,8 +63,12 @@ export function TypingLayer({
   smoothCaret = false,
   botCursorIndex = null,
 }: TypingLayerProps) {
-  const { settings } = useAppStore();
-  const isPremiumTheme = settings.theme === "nebula-drift" || settings.theme === "rainy-window" || settings.theme === "satin-heart";
+  const theme = useAppStore((state) => state.settings.theme);
+  const isPremiumTheme =
+    theme === "nebula-drift" ||
+    theme === "rainy-window" ||
+    theme === "satin-heart" ||
+    theme === "everfrost-silence";
   const effectiveSmoothCaret = smoothCaret || isPremiumTheme;
 
   const currentWordRef = useRef<HTMLSpanElement | null>(null);
@@ -236,6 +240,11 @@ export function TypingLayer({
           typewriterOffsetRef.current = targetY;
         }
         lastWordIndex.current = snapshot.currentWordIndex;
+      } else if (typewriterOffsetRef.current !== 0 && containerRef.current) {
+        containerRef.current.style.transition = "none";
+        containerRef.current.style.transform = "";
+        typewriterOffsetRef.current = 0;
+        lastWordIndex.current = -1;
       }
 
       if (isJumping) {
@@ -243,8 +252,8 @@ export function TypingLayer({
         jumpTimeoutRef.current = setTimeout(() => {
           isJumpingRef.current = false;
           if (caretRef.current && !isStretchingRef.current) {
-            const isSilk = settings.theme === "satin-heart";
-            const isSnow = settings.theme === "everfrost-silence";
+            const isSilk = theme === "satin-heart";
+            const isSnow = theme === "everfrost-silence";
             caretRef.current.style.transition = isSilk
               ? "transform 50ms cubic-bezier(0.34, 1.56, 0.64, 1), height 50ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 100ms"
               : (isSnow ? "transform 75ms ease-out, height 75ms ease-out, opacity 100ms" : "transform 60ms ease-out, height 60ms ease-out, opacity 100ms");
@@ -258,8 +267,8 @@ export function TypingLayer({
       const dy = newTop - prev.top;
       const dist = Math.sqrt(dx * dx + dy * dy);
 
-      const isSilk = settings.theme === "satin-heart";
-      const isSnow = settings.theme === "everfrost-silence";
+      const isSilk = theme === "satin-heart";
+      const isSnow = theme === "everfrost-silence";
       if (caretRef.current) {
         const style = caretRef.current.style;
         style.transform = `translate3d(${newLeft - 0.5}px, ${newTop + (newHeight * 0.1)}px, 0)`;
@@ -276,8 +285,8 @@ export function TypingLayer({
       caretPosRef.current = { top: newTop, left: newLeft, height: newHeight, opacity: 1 };
 
       // Particle emission logic
-      const isNebula = settings.theme === "nebula-drift";
-      const isRainy = settings.theme === "rainy-window";
+      const isNebula = theme === "nebula-drift";
+      const isRainy = theme === "rainy-window";
 
       if ((isNebula || isRainy || isSilk || isSnow) && dist > 0.1 && dist < 2000) {
         const baseSize = Math.max(1, newHeight * 0.06);
@@ -431,7 +440,7 @@ export function TypingLayer({
     };
 
     updateCaretAndEmit();
-  }, [snapshot.currentWordIndex, snapshot.words[snapshot.currentWordIndex]?.typed.length, interactionMode, settings.theme, windowStart]);
+  }, [snapshot.currentWordIndex, snapshot.words[snapshot.currentWordIndex]?.typed.length, interactionMode, theme, windowStart, noScroll, visibleRange]);
 
   // Stable resize handler to prevent listener churn on every keystroke
   useEffect(() => {
@@ -486,10 +495,10 @@ export function TypingLayer({
             ref={caretRef}
             className={cn(
               "absolute z-50 w-[2px] bg-[var(--accent)]",
-              settings.theme === "nebula-drift" && "caret-cosmic-pulse",
-              settings.theme === "rainy-window" && "caret-liquid-bead",
-              settings.theme === "satin-heart" && "caret-silk-glint",
-              settings.theme === "everfrost-silence" && "caret-frost-trail"
+              theme === "nebula-drift" && "caret-cosmic-pulse",
+              theme === "rainy-window" && "caret-liquid-bead",
+              theme === "satin-heart" && "caret-silk-glint",
+              theme === "everfrost-silence" && "caret-frost-trail"
             )}
             style={{
               position: "absolute",
@@ -499,7 +508,7 @@ export function TypingLayer({
               transform: `translate3d(${caretPosRef.current.left - 0.5}px, ${caretPosRef.current.top + (caretPosRef.current.height * 0.1)}px, 0)`,
               opacity: caretPosRef.current.opacity,
               transformOrigin: "bottom",
-              transition: isJumpingRef.current ? "none" : (settings.theme === "satin-heart" ? "transform 50ms cubic-bezier(0.34, 1.56, 0.64, 1), height 50ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 100ms" : (settings.theme === "everfrost-silence" ? "transform 75ms ease-out, height 75ms ease-out, opacity 100ms" : "transform 60ms ease-out, height 60ms ease-out, opacity 100ms")),
+              transition: isJumpingRef.current ? "none" : (theme === "satin-heart" ? "transform 50ms cubic-bezier(0.34, 1.56, 0.64, 1), height 50ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 100ms" : (theme === "everfrost-silence" ? "transform 75ms ease-out, height 75ms ease-out, opacity 100ms" : "transform 60ms ease-out, height 60ms ease-out, opacity 100ms")),
               pointerEvents: "none",
               willChange: "transform",
             }}
@@ -521,13 +530,16 @@ export function TypingLayer({
             isCurrent={index === snapshot.currentWordIndex}
             isCompleted={index < snapshot.currentWordIndex}
             isUpcoming={index > snapshot.currentWordIndex}
-            distance={Math.abs(index - snapshot.currentWordIndex)}
-            faded={faded && !visibleRange}
+            opacity={resolveWordOpacity(index, snapshot.currentWordIndex, faded && !visibleRange)}
             compareOptions={compareOptions}
             onClick={onWordClick}
             interactionMode={interactionMode}
             smoothCaret={effectiveSmoothCaret}
-            botCursorIndex={botCursorIndex}
+            botCursorIndex={
+              botCursorIndex !== null && botCursorIndex !== undefined && botCursorIndex >= token.start && botCursorIndex <= token.end
+                ? botCursorIndex
+                : null
+            }
           />
         ))}
         {interactionMode === "read" && visibleTokens.length > 0 && tokens[visibleTokens[visibleTokens.length - 1].index].end < (visibleRange?.end ?? chapterText.length) && (
@@ -536,11 +548,20 @@ export function TypingLayer({
           </span>
         )}
       </div>
-      {(settings.theme === "nebula-drift" || settings.theme === "rainy-window" || settings.theme === "satin-heart") && (
+      {isPremiumTheme && (
         <CaretTrail ref={caretTrailRef} particles={particlePool.current} textContainerRef={containerRef} />
       )}
     </>
   );
+}
+
+function resolveWordOpacity(wordIndex: number, currentWordIndex: number, shouldFade: boolean) {
+  if (!shouldFade) return 1;
+  const distance = Math.abs(wordIndex - currentWordIndex);
+  if (distance > 80) return 0.15;
+  if (distance > 36) return 0.35;
+  if (distance > 12) return 0.62;
+  return 1;
 }
 
 function lowerBoundTokenStart(tokens: TokenizedWord[], target: number) {
@@ -569,23 +590,14 @@ const Word = memo(
       isCurrent: boolean;
       isCompleted: boolean;
       isUpcoming: boolean;
-      distance: number;
-      faded: boolean;
+      opacity: number;
       compareOptions?: { ignoredCharacters?: ReadonlySet<string> };
       onClick?: (index: number) => void;
       interactionMode?: InteractionMode;
       smoothCaret?: boolean;
       botCursorIndex?: number | null;
     }
-  >(({ index, token, state, isCurrent, isCompleted, isUpcoming, distance, faded, compareOptions, onClick, interactionMode, smoothCaret, botCursorIndex }, ref) => {
-    // Calculate opacity inline to avoid hook overhead in the large word list
-    let opacity = 1;
-    if (faded) {
-      if (distance > 80) opacity = 0.15;
-      else if (distance > 36) opacity = 0.35;
-      else if (distance > 12) opacity = 0.62;
-    }
-
+  >(({ index, token, state, isCurrent, isCompleted, isUpcoming, opacity, compareOptions, onClick, interactionMode, smoothCaret, botCursorIndex }, ref) => {
     const botInThisWord = botCursorIndex !== null && botCursorIndex !== undefined && botCursorIndex >= token.start && botCursorIndex <= token.end;
 
     if (interactionMode === "read") {

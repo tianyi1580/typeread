@@ -7,7 +7,6 @@ export const LEVEL_REWARDS = [
   { level: 10, label: "Custom error colors unlocked" },
   { level: 15, label: "Nord and Mocha Blush themes unlocked" },
   { level: 15, label: "Premium typography unlocked" },
-  { level: 30, label: "Satin Heart theme unlocked" },
 ] as const;
 
 /**
@@ -68,17 +67,18 @@ export function titleForLevel(level: number) {
  */
 export function unlocksForLevel(level: number): UnlockState {
   return {
-    draculaTheme: level >= 10,
-    nordTheme: level >= 15,
-    rosewoodTheme: level >= 10,
-    mochaBlushTheme: level >= 15,
-    smoothCaret: level >= 5,
-    premiumTypography: level >= 15,
     customSuccessColors: level >= 2,
+    smoothCaret: level >= 5,
+    draculaTheme: level >= 10,
+    rosewoodTheme: level >= 10,
     customErrorColors: level >= 10,
-    nebulaDriftTheme: level >= 20,
-    rainyWindowTheme: level >= 25,
-    satinHeartTheme: level >= 30,
+    nordTheme: level >= 15,
+    mochaBlushTheme: level >= 15,
+    premiumTypography: level >= 15,
+    nebulaDriftTheme: true,
+    rainyWindowTheme: true,
+    satinHeartTheme: true,
+    everfrostSilenceTheme: true,
   };
 }
 

@@ -50,10 +50,10 @@ export const api = {
   importBookPaths: (paths: string[]) => call<BookRecord[]>("import_book_paths", { paths }),
   listBooks: () => call<BookRecord[]>("list_books"),
   loadBook: (bookId: number) => call<ParsedBook>("load_book", { bookId }),
-  updateProgress: (bookId: number, currentIndex: number, currentChapter: number) =>
-    call<void>("update_progress", { bookId, currentIndex, currentChapter }),
-  updateReadProgress: (bookId: number, readIndex: number, readChapter: number) =>
-    call<void>("update_read_progress", { bookId, readIndex, readChapter }),
+  updateProgress: (bookId: number, currentIndex: number, currentChapter: number, progress?: number) =>
+    call<void>("update_progress", { bookId, currentIndex, currentChapter, progress: progress ?? null }),
+  updateReadProgress: (bookId: number, readIndex: number, readChapter: number, progress?: number) =>
+    call<void>("update_read_progress", { bookId, readIndex, readChapter, progress: progress ?? null }),
   renameBook: (bookId: number, title: string) => call<void>("rename_book", { bookId, title }),
   setBookPinned: (bookId: number, pinned: boolean) => call<void>("set_book_pinned", { bookId, pinned }),
   deleteBook: (bookId: number) => call<void>("delete_book", { bookId }),

@@ -3,7 +3,18 @@ import { resolveKeyboardLayout } from "../lib/keyboard-layouts";
 import { cn, formatPercent } from "../lib/utils";
 import { practiceWordBanks } from "../lib/word-bank";
 import { useBufferedKeystrokeTransport } from "../hooks/useBufferedKeystrokeTransport";
-import { applyTypingInput, calculateActiveDuration, computeMetrics, createTypingSnapshot, finalizeMetrics, parseIgnoredCharacterSet, tokenizeText, wordIndexFromTextIndex } from "../utils/typing";
+import {
+  applyTypingInput,
+  computeLiveMetricsFromAccumulator,
+  createMetricsAccumulator,
+  createTypingSnapshot,
+  finalizeMetrics,
+  parseIgnoredCharacterSet,
+  recordMetricsEvent,
+  syncSnapshotIgnoredCharacters,
+  tokenizeText,
+  wordIndexFromTextIndex,
+} from "../utils/typing";
 import type {
   AnalyticsSummary,
   AppSettings,
@@ -67,9 +78,14 @@ export function PracticeView({
   const practiceText = useMemo(() => buildPracticeText(seed, 600, settings.practiceWordBankType), [seed, settings.practiceWordBankType]);
   const tokens = useMemo(() => tokenizeText(practiceText), [practiceText]);
   
+  const ignoredCharacterSet = useMemo(() => parseIgnoredCharacterSet(settings.ignoredCharacters), [settings.ignoredCharacters]);
+  const keyboardLayout = useMemo(() => resolveKeyboardLayout(settings), [settings]);
+  const compareOptions = useMemo(() => ({ ignoredCharacters: ignoredCharacterSet }), [ignoredCharacterSet]);
+  const label =
+    mode === "type-test" ? `Type Test · ${settings.typeTestDuration}s` : `Versus · ${settings.versusBotCpm} CPM`;
+
   const [status, setStatus] = useState<"idle" | "active" | "completed">("idle");
-  const [snapshot, setSnapshot] = useState<TypingSnapshot>(() => createTypingSnapshot(tokens, 0));
-  const [events, setEvents] = useState<ProcessKeystrokeBatchInput["events"]>([]);
+  const [snapshot, setSnapshot] = useState<TypingSnapshot>(() => createTypingSnapshot(tokens, 0, ignoredCharacterSet));
   const [metrics, setMetrics] = useState<LiveMetrics>(EMPTY_METRICS);
   const [sessionStartAt, setSessionStartAt] = useState<number | null>(null);
   const [lastInputAt, setLastInputAt] = useState<number | null>(null);
@@ -81,7 +97,8 @@ export function PracticeView({
   const [prevTokens, setPrevTokens] = useState(tokens);
 
   const snapshotRef = useRef(snapshot);
-  const eventsRef = useRef(events);
+  const eventsRef = useRef<ProcessKeystrokeBatchInput["events"]>([]);
+  const metricsAccRef = useRef(createMetricsAccumulator());
   const sessionStartRef = useRef<number | null>(sessionStartAt);
   const lastInputRef = useRef<number | null>(lastInputAt);
   const botPausedRef = useRef(false);
@@ -91,8 +108,9 @@ export function PracticeView({
 
   if (tokens !== prevTokens) {
     setPrevTokens(tokens);
-    setSnapshot(createTypingSnapshot(tokens, 0));
-    setEvents([]);
+    setSnapshot(createTypingSnapshot(tokens, 0, ignoredCharacterSet));
+    eventsRef.current = [];
+    metricsAccRef.current = createMetricsAccumulator();
     setMetrics(EMPTY_METRICS);
     setSessionStartAt(null);
     setLastInputAt(null);
@@ -104,17 +122,10 @@ export function PracticeView({
   }
 
   snapshotRef.current = snapshot;
-  eventsRef.current = events;
   sessionStartRef.current = sessionStartAt;
   lastInputRef.current = lastInputAt;
   botCursorRef.current = botCursorIndex;
   statusRef.current = status;
-
-  const ignoredCharacterSet = useMemo(() => parseIgnoredCharacterSet(settings.ignoredCharacters), [settings.ignoredCharacters]);
-  const keyboardLayout = useMemo(() => resolveKeyboardLayout(settings), [settings]);
-  const compareOptions = useMemo(() => ({ ignoredCharacters: ignoredCharacterSet }), [ignoredCharacterSet]);
-  const label =
-    mode === "type-test" ? `Type Test · ${settings.typeTestDuration}s` : `Versus · ${settings.versusBotCpm} CPM`;
 
   const transport = useBufferedKeystrokeTransport({
     desktopReady,
@@ -136,6 +147,14 @@ export function PracticeView({
   }, [tokens, transport]);
 
   useEffect(() => {
+    setSnapshot((prev) => {
+      const synced = syncSnapshotIgnoredCharacters(prev, tokens, ignoredCharacterSet);
+      snapshotRef.current = synced;
+      return synced;
+    });
+  }, [ignoredCharacterSet, tokens]);
+
+  useEffect(() => {
     if (status !== "active") {
       return;
     }
@@ -144,17 +163,15 @@ export function PracticeView({
     return () => window.clearInterval(interval);
   }, [status]);
 
-  const liveMetrics = useMemo(() => {
-    if (!sessionStartAt) return EMPTY_METRICS;
-    const activeSeconds = calculateActiveDuration(events, sessionStartAt, clock, 10000);
-    return computeMetrics(events, activeSeconds, snapshot, tokens);
-  }, [clock, events, sessionStartAt, snapshot, tokens]);
-
   useEffect(() => {
-    if (status !== "completed") {
-      setMetrics(liveMetrics);
+    if (status !== "active" || !sessionStartAt) {
+      return;
     }
-  }, [liveMetrics, status]);
+
+    setMetrics(
+      computeLiveMetricsFromAccumulator(metricsAccRef.current, sessionStartAt, clock, snapshotRef.current, tokens),
+    );
+  }, [clock, sessionStartAt, status, tokens]);
 
   useEffect(() => {
     if (status !== "active" || !sessionStartAt || !lastInputAt) {
@@ -231,7 +248,8 @@ export function PracticeView({
       }
 
       const isMac = navigator.userAgent.toLowerCase().includes("mac");
-      const isWordDeletion = event.key === "Backspace" && (isMac ? event.metaKey : event.ctrlKey);
+      const isWordDeletion =
+        event.key === "Backspace" && (isMac ? event.metaKey || event.altKey : event.ctrlKey);
 
       const target = event.target as HTMLElement;
       if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable) {
@@ -245,7 +263,7 @@ export function PracticeView({
       }
 
       if (
-        event.altKey ||
+        (event.altKey && !isWordDeletion) ||
         (isMac && event.metaKey && !isWordDeletion) ||
         (!isMac && event.ctrlKey && !isWordDeletion) ||
         (!isMac && event.metaKey)
@@ -267,8 +285,10 @@ export function PracticeView({
 
       event.preventDefault();
       const now = Date.now();
-      
-      if (statusRef.current === "idle") {
+      let activeStart = sessionStartRef.current;
+
+      if (statusRef.current === "idle" || !activeStart) {
+        activeStart = now;
         setStatus("active");
         statusRef.current = "active";
         setSessionStartAt(now);
@@ -294,20 +314,20 @@ export function PracticeView({
       snapshotRef.current = result.snapshot;
       const nextEvent = result.event;
       if (nextEvent) {
-        setEvents((current) => {
-          const next = [...current, nextEvent];
-          eventsRef.current = next;
-          return next;
-        });
+        eventsRef.current.push(nextEvent);
+        recordMetricsEvent(metricsAccRef.current, nextEvent, activeStart, 10000);
         transport.pushEvent(nextEvent);
       }
+      setMetrics(
+        computeLiveMetricsFromAccumulator(metricsAccRef.current, activeStart, now, result.snapshot, tokens),
+      );
       setLastInputAt(now);
       lastInputRef.current = now;
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [ignoredCharacterSet, keyboardLayout.id, settings.tabToSkip, tokens, transport]);
+  }, [disabled, ignoredCharacterSet, keyboardLayout.id, settings.tabToSkip, tokens, transport]);
 
   async function flushSession() {
     const startAt = sessionStartRef.current;
@@ -337,8 +357,8 @@ export function PracticeView({
     sessionStartRef.current = null;
     setLastInputAt(null);
     lastInputRef.current = null;
-    setEvents([]);
     eventsRef.current = [];
+    metricsAccRef.current = createMetricsAccumulator();
 
     if (result.wordsTyped < 5) {
       transport.resetTransport();
