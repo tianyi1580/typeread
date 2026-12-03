@@ -1,5 +1,7 @@
 import type { AppFont, AppSettings, ReadFont, ThemeName } from "./types";
-import { defaultSettings } from "./store/app-store";
+
+const DEFAULT_SUCCESS_COLOR = "#a6da95";
+const DEFAULT_ERROR_COLOR = "#ed8796";
 
 export interface ThemeDefinition {
   name: string;
@@ -216,15 +218,15 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
 const DEFAULT_THEME_NAME: ThemeName = "catppuccin-macchiato";
 
 const fontFamilyMap: Record<AppFont, string> = {
-  "jetbrains-mono": "JetBrains Mono",
-  "fira-code": "Fira Code",
-  "geist-mono": "Geist Mono",
+  "jetbrains-mono": '"JetBrains Mono Variable", "JetBrains Mono"',
+  "fira-code": '"Fira Code Variable", "Fira Code"',
+  "geist-mono": '"Geist Mono Variable", "Geist Mono"',
 };
 
 const readFontFamilyMap: Record<ReadFont, string> = {
-  atkinson: "Atkinson Hyperlegible",
-  lexend: "Lexend",
-  inter: "Inter",
+  atkinson: '"Atkinson Hyperlegible"',
+  lexend: '"Lexend Variable", "Lexend"',
+  inter: '"Inter Variable", "Inter"',
 };
 
 export function applyTheme(settings: AppSettings) {
@@ -241,12 +243,14 @@ export function applyTheme(settings: AppSettings) {
   root.style.setProperty("--text-read", theme.textRead);
   root.style.setProperty("--accent", theme.accent);
   root.style.setProperty("--accent-soft", theme.accentSoft);
-  const successColor = settings.successColor && settings.successColor !== defaultSettings.successColor
-    ? settings.successColor
-    : theme.success;
-  const errorColor = settings.errorColor && settings.errorColor !== defaultSettings.errorColor
-    ? settings.errorColor
-    : theme.danger;
+  const successColor =
+    settings.successColor && settings.successColor.toLowerCase() !== DEFAULT_SUCCESS_COLOR
+      ? settings.successColor
+      : theme.success;
+  const errorColor =
+    settings.errorColor && settings.errorColor.toLowerCase() !== DEFAULT_ERROR_COLOR
+      ? settings.errorColor
+      : theme.danger;
 
   root.style.setProperty("--success", successColor);
   root.style.setProperty("--danger", errorColor);
@@ -260,6 +264,6 @@ export function applyTheme(settings: AppSettings) {
     : (fontFamilyMap[settings.font] ?? fontFamilyMap["jetbrains-mono"]);
 
   const fontFallback = isReadMode ? "system-ui, -apple-system, sans-serif" : "ui-monospace, monospace";
-  root.style.setProperty("--font-main", `"${appFont}", ${fontFallback}`);
+  root.style.setProperty("--font-main", `${appFont}, ${fontFallback}`);
   root.setAttribute("data-theme", settings.theme);
 }
