@@ -897,7 +897,7 @@ export function ReaderView({
                   ? "bg-[color-mix(in_srgb,var(--panel)_18%,transparent)]"
                   : "bg-[color-mix(in_srgb,var(--panel)_40%,transparent)]",
               ),
-          "h-screen overflow-hidden",
+          "h-full flex-1 min-h-0 overflow-hidden",
           readerFontClass,
         )}
       >
@@ -1198,7 +1198,7 @@ export function ReaderView({
 
           {readerMode === "scroll" ? (
             <div className={cn(
-              "mx-auto flex-1 w-full max-w-5xl overflow-hidden flex flex-col px-4 md:px-6 pt-24 transition-all duration-500",
+              "mx-auto flex-1 w-full max-w-5xl overflow-hidden flex flex-col px-4 md:px-6 pt-16 transition-all duration-500",
               interactionMode === "read" ? "pb-12" : "pb-24",
               readerFontClass
             )}>
@@ -1237,7 +1237,7 @@ export function ReaderView({
           ) : (
             <div className={cn(
               "grid h-full w-full gap-6 lg:grid-cols-2 px-4 md:px-6 transition-all duration-500",
-              interactionMode === "read" ? "pt-12 pb-4" : "pt-20 pb-10"
+              interactionMode === "read" ? "pt-4 pb-4" : "pt-14 pb-10"
             )}>
               <SpreadPage title={`Page ${pageIndex + 1}`} style={settings} maxLines={maxLines} lineHeightPx={lineHeightPx}>
                 {visibleLeft && (

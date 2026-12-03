@@ -82,6 +82,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [vibrancyActive, setVibrancyActive] = useState(false);
+  const mainScrollRef = useRef<HTMLDivElement>(null);
   const [pendingImports, setPendingImports] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<{
@@ -663,6 +664,10 @@ export default function App() {
   }
 
 
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0 });
+  }, [activeTab]);
+
   const showWindowShell = activeTab !== "reader";
 
   return (
@@ -671,8 +676,7 @@ export default function App() {
         vibrancyActive && (settings?.theme ?? DEFAULT_THEME_NAME) === "frosted-glass"
           ? "bg-[var(--window-bg)]"
           : "bg-[var(--bg)]",
-        "text-[var(--text)] transition-colors duration-500",
-        activeTab === "reader" ? "flex h-screen flex-col overflow-hidden" : "min-h-screen",
+        "flex h-screen flex-col overflow-hidden text-[var(--text)] transition-colors duration-500",
       )}
       style={{
         backgroundImage:
@@ -701,16 +705,23 @@ export default function App() {
       {settings?.theme === "everfrost-silence" && (
         <EverfrostBackground density={activeTab === "reader" ? 0 : 1} />
       )}
+      <Titlebar />
       <div
+        ref={mainScrollRef}
         className={cn(
+          "relative z-10 flex-1 min-h-0",
           activeTab === "reader"
-            ? "flex h-full flex-col overflow-hidden"
-            : "min-h-screen px-4 pt-10 pb-4 md:px-6 md:pt-12 md:pb-6",
+            ? "flex flex-col overflow-hidden"
+            : cn(
+                "overflow-y-auto overflow-x-hidden overscroll-contain px-4 pb-4 md:px-6 md:pb-6",
+                desktopReady ? "pt-2 md:pt-3" : "pt-6",
+              ),
         )}
       >
         {showWindowShell && (
           <WindowShell
             activeTab={activeTab}
+            themeName={settings?.theme ?? DEFAULT_THEME_NAME}
             busyAction={busyAction}
             error={error}
             searchQuery={searchQuery}
@@ -849,13 +860,13 @@ export default function App() {
         />
       )}
       <OnboardingTutorial />
-      <Titlebar />
     </div>
   );
 }
 
 interface WindowShellProps {
   activeTab: ActiveTab;
+  themeName: string;
   busyAction: string | null;
   error: string | null;
   searchQuery: string;
@@ -870,6 +881,7 @@ interface WindowShellProps {
 
 function WindowShell({
   activeTab,
+  themeName,
   busyAction,
   error,
   searchQuery,
@@ -935,7 +947,14 @@ function WindowShell({
           </div>
 
           {activeTab === "library" ? (
-            <label className="mx-auto flex w-full max-w-[640px] items-center gap-3 rounded-full border border-[var(--border)] bg-white/[0.045] px-4 py-3 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+            <label
+              className={cn(
+                "mx-auto flex w-full max-w-[640px] items-center gap-3 rounded-full border border-[var(--border)] px-4 py-3 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]",
+                themeName === "frosted-glass"
+                  ? "bg-white/[0.045]"
+                  : "bg-[color-mix(in_srgb,var(--panel-soft)_78%,transparent)]",
+              )}
+            >
               <span className="text-[var(--text-muted)]">Search</span>
               <input
                 value={searchQuery}
@@ -1019,7 +1038,7 @@ function ConfirmationModal({
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--panel-soft)] px-4 backdrop-blur-sm">
       <button type="button" className="absolute inset-0 cursor-default" onClick={onCancel} />
-      <Card className="relative w-full max-w-md overflow-hidden rounded-[32px] p-8 shadow-2xl">
+      <Card className="relative w-full max-w-md overflow-hidden rounded-[32px] p-8 shadow-2xl liquid-glass-popout">
         <h3 className="text-2xl font-semibold">{title}</h3>
         <p className="mt-4 text-sm leading-relaxed text-[var(--text-muted)]">{message}</p>
         <div className="mt-8 flex flex-col gap-3">

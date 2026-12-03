@@ -99,11 +99,11 @@ export function SettingsView({
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
-        className="relative grid h-[min(860px,88vh)] w-full max-w-[1180px] overflow-hidden lg:grid-cols-[260px_minmax(0,1fr)] !bg-[var(--panel-popout)]"
+        className="relative grid h-[min(860px,88vh)] w-full max-w-[1180px] overflow-hidden lg:grid-cols-[260px_minmax(0,1fr)] liquid-glass-popout"
       >
         <aside className={cn(
           "border-r border-[var(--border)] p-5",
-          settings.theme === "rainy-window" || settings.theme === "nebula-drift" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence"
+          settings.theme === "frosted-glass" || settings.theme === "rainy-window" || settings.theme === "nebula-drift" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence"
             ? "bg-[color-mix(in_srgb,var(--bg)_98%,transparent)]"
             : "bg-[color-mix(in_srgb,var(--panel-soft)_80%,transparent)]"
         )}>
@@ -133,7 +133,7 @@ export function SettingsView({
 
         <div className={cn(
           "overflow-y-auto p-6 lg:p-8",
-          settings.theme === "rainy-window" || settings.theme === "nebula-drift" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence" ? "bg-[var(--panel-popout)]" : ""
+          settings.theme === "frosted-glass" || settings.theme === "rainy-window" || settings.theme === "nebula-drift" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence" ? "bg-[var(--panel-popout)]" : ""
         )}>
           {section === "appearance" && (
             <div className="space-y-8">
