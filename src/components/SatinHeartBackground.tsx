@@ -117,7 +117,7 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
     const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
-    let animId: number;
+    let animId = 0;
 
     const handleMouseMove = (e: MouseEvent) => {
       mouseRef.current.x = e.clientX;
@@ -130,8 +130,7 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
       mouseRef.current.active = false;
     };
 
-    window.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseleave", handleMouseLeave);
+    const count = isSubtle ? SUBTLE_HEARTS : Math.max(0, Math.floor(MAX_HEARTS * density));
 
     const resize = () => {
       const dpr = window.devicePixelRatio || 1;
@@ -145,31 +144,33 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
       canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+      if (count <= 0) {
+        heartsRef.current = [];
+        ctx.clearRect(0, 0, w, h);
+        return;
+      }
+
       spritesRef.current = createHeartSprites(dpr);
       spriteMetricsRef.current = spritesRef.current.map((s) => ({
         sw: s.width / dpr,
         sh: s.height / dpr,
       }));
 
-      const count = isSubtle
-        ? SUBTLE_HEARTS
-        : Math.floor(MAX_HEARTS * density);
-
       const pool: FloatingHeart[] = [];
 
       for (let i = 0; i < count; i++) {
         pool.push({
           x: Math.random() * w,
-          y: Math.random() * h, // Initial random spread across screen
-          vx: 0.2 + Math.random() * 0.8, // Sway amplitude
-          vy: 20 + Math.random() * 50, // Upward speed
+          y: Math.random() * h,
+          vx: 0.2 + Math.random() * 0.8,
+          vy: 20 + Math.random() * 50,
           currentVx: 0,
           currentVy: -(20 + Math.random() * 50),
           size: 0.4 + Math.random() * 1.0,
           spriteIdx: Math.floor(Math.random() * 5),
           phase: Math.random() * Math.PI * 2,
-          rot: (Math.random() - 0.5) * 0.5, // Initial rotation
-          rotV: (Math.random() - 0.5) * 0.02, // Rotation velocity
+          rot: (Math.random() - 0.5) * 0.5,
+          rotV: (Math.random() - 0.5) * 0.02,
           baseOpacity: 0.4 + Math.random() * 0.6,
           depth: 0.3 + Math.random() * 0.7,
         });
@@ -180,7 +181,21 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
     window.addEventListener("resize", resize);
     resize();
 
+    if (count <= 0) {
+      return () => {
+        window.removeEventListener("resize", resize);
+      };
+    }
+
+    window.addEventListener("mousemove", handleMouseMove, { passive: true });
+    document.addEventListener("mouseleave", handleMouseLeave);
+
     const render = (time: number) => {
+      if (document.hidden || heartsRef.current.length === 0) {
+        animId = 0;
+        return;
+      }
+
       const dt = Math.min((time - (lastTimeRef.current || time)) / 1000, 0.1);
       lastTimeRef.current = time;
 
@@ -190,23 +205,11 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
       const now = Date.now();
       const mouse = mouseRef.current;
 
-      // Disable mouse tracking if idle for 1 seconds
       if (mouse.active && now - mouse.lastMoveAt > 1000) {
         mouse.active = false;
       }
 
       const hearts = heartsRef.current;
-      if (hearts.length === 0) {
-        if (!emptyDrawnRef.current) {
-          ctx.clearRect(0, 0, w, h);
-          emptyDrawnRef.current = true;
-        }
-        animId = requestAnimationFrame(render);
-        return;
-      }
-      emptyDrawnRef.current = false;
-
-      // Clear canvas fully every frame
       ctx.clearRect(0, 0, w, h);
 
       const sprites = spritesRef.current;
@@ -217,7 +220,6 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
 
         const speedBoost = 1 + Math.min(currentWpm, 150) * 0.005;
 
-        // Base idle velocities
         let idealVx = Math.sin(t * 1.5 + p.phase) * (p.vx * p.depth) * speedBoost * 60;
         let idealVy = -p.vy * p.depth * speedBoost;
 
@@ -226,18 +228,15 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
           const mdy = mouse.y - p.y;
           const dist = Math.sqrt(mdx * mdx + mdy * mdy);
 
-          // Significantly dampen the natural upward float and sway when tracking
           idealVy *= 0.15;
           idealVx *= 0.3;
 
           if (dist > 5) {
-            // Stronger attraction pull, scaled by depth so distant hearts still feel heavier
             const pull = 50 * p.depth;
             idealVx += (mdx / dist) * pull;
             idealVy += (mdy / dist) * pull;
           }
         } else {
-          // Horizontal repulsion to spread out if clumped (only when not tracking)
           for (let j = 0; j < hearts.length; j++) {
             if (i === j) continue;
             const other = hearts[j];
@@ -248,25 +247,20 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
             if (distSq < minDist * minDist) {
               const dist = Math.sqrt(distSq) || 0.1;
               const force = (minDist - dist) / minDist;
-              // Apply horizontal repulsion to spread them out
               idealVx += (dx / dist) * force * 120 * p.depth;
-              // Minor vertical repulsion to help de-clumping
               idealVy += (dy / dist) * force * 40 * p.depth;
             }
           }
         }
 
-        // Smoothly interpolate current velocity towards ideal velocity
         const lerpFactor = mouse.active ? 2.5 : 1.5;
         p.currentVx += (idealVx - p.currentVx) * dt * lerpFactor;
         p.currentVy += (idealVy - p.currentVy) * dt * lerpFactor;
 
-        // Apply velocities
         p.x += p.currentVx * dt;
         p.y += p.currentVy * dt;
         p.rot += p.rotV * dt * 60;
 
-        // Wrap around gracefully if out of bounds
         if (p.y < -150 && p.currentVy < 0) {
           p.y = h + 100;
           p.x = Math.random() * w;
@@ -281,7 +275,6 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
           p.x = -100;
         }
 
-        // Draw
         const sprite = sprites[p.spriteIdx];
         const sm = sMetrics[p.spriteIdx];
         if (sprite && sm) {
@@ -289,7 +282,6 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
 
-          // Gentle pulse
           const pulse = 1 + 0.03 * Math.sin(t * 2 + p.phase);
           const renderScale = p.size * p.depth * pulse;
 
@@ -304,12 +296,29 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
       animId = requestAnimationFrame(render);
     };
 
-    animId = requestAnimationFrame(render);
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (animId) {
+          cancelAnimationFrame(animId);
+          animId = 0;
+        }
+      } else if (heartsRef.current.length > 0 && !animId) {
+        lastTimeRef.current = 0;
+        animId = requestAnimationFrame(render);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    if (!document.hidden) {
+      animId = requestAnimationFrame(render);
+    }
+
     return () => {
       window.removeEventListener("resize", resize);
       window.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("mouseleave", handleMouseLeave);
-      cancelAnimationFrame(animId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (animId) cancelAnimationFrame(animId);
     };
   }, [density, isSubtle]);
 

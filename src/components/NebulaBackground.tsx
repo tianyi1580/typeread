@@ -115,10 +115,9 @@ export const CelestialParticles = memo(function CelestialParticles({
     const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
-    let animationFrameId: number;
+    let animationFrameId = 0;
     let width = 0;
     let height = 0;
-    let emptyDrawn = false;
 
     const createSprites = () => {
       const dpr = window.devicePixelRatio || 1;
@@ -155,21 +154,23 @@ export const CelestialParticles = memo(function CelestialParticles({
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      emptyDrawn = false;
       const dpr = window.devicePixelRatio || 1;
       canvas.width = width * dpr;
       canvas.height = height * dpr;
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
-      ctx.scale(dpr, dpr);
-      createSprites();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (count > 0) {
+        createSprites();
+      } else {
+        ctx.clearRect(0, 0, width, height);
+      }
     };
 
     window.addEventListener("resize", resize);
     resize();
 
-    // Re-seed stars only when count changes
-    starsRef.current = Array.from({ length: count }).map(() => {
+    starsRef.current = Array.from({ length: Math.max(0, count) }).map(() => {
       const isLarge = Math.random() > 0.8;
       const s = isLarge ? baseSize * 1.3 : baseSize * 0.7;
       return {
@@ -186,18 +187,20 @@ export const CelestialParticles = memo(function CelestialParticles({
       };
     });
 
+    if (starsRef.current.length === 0) {
+      ctx.clearRect(0, 0, width, height);
+      return () => {
+        window.removeEventListener("resize", resize);
+      };
+    }
+
     const render = (time: number) => {
-      const stars = starsRef.current;
-      if (stars.length === 0) {
-        if (!emptyDrawn) {
-          ctx.clearRect(0, 0, width, height);
-          emptyDrawn = true;
-        }
-        animationFrameId = requestAnimationFrame(render);
+      if (document.hidden || starsRef.current.length === 0) {
+        animationFrameId = 0;
         return;
       }
-      emptyDrawn = false;
 
+      const stars = starsRef.current;
       ctx.clearRect(0, 0, width, height);
       const t = time * 0.001;
       const { speed: currentSpeed, baseOpacity: currentBaseOpacity, enableTwinkle: currentTwinkle } = propsRef.current;
@@ -228,11 +231,26 @@ export const CelestialParticles = memo(function CelestialParticles({
       animationFrameId = requestAnimationFrame(render);
     };
 
-    animationFrameId = requestAnimationFrame(render);
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (animationFrameId) {
+          cancelAnimationFrame(animationFrameId);
+          animationFrameId = 0;
+        }
+      } else if (starsRef.current.length > 0 && !animationFrameId) {
+        animationFrameId = requestAnimationFrame(render);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    if (!document.hidden) {
+      animationFrameId = requestAnimationFrame(render);
+    }
 
     return () => {
       window.removeEventListener("resize", resize);
-      cancelAnimationFrame(animationFrameId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
   }, [count, baseSize]);
 

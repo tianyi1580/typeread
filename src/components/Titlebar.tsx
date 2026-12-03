@@ -1,31 +1,38 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { api } from "../lib/tauri";
 import { cn } from "../lib/utils";
 
-// Pre-calculate window and OS info to avoid overhead in render/events
-const appWindow = getCurrentWindow();
-const isMac = typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes("mac");
+const isMac = typeof navigator !== "undefined" && navigator.userAgent.toLowerCase().includes("mac");
+
+function getDesktopWindow() {
+  return api.isDesktop() ? getCurrentWindow() : null;
+}
 
 export function Titlebar() {
+  if (!api.isDesktop()) {
+    return null;
+  }
+
   const handleMinimize = (e: React.MouseEvent) => {
     e.stopPropagation();
-    void appWindow.minimize();
+    void getDesktopWindow()?.minimize();
   };
-  
+
   const handleMaximize = (e: React.MouseEvent) => {
     e.stopPropagation();
-    void appWindow.toggleMaximize();
+    void getDesktopWindow()?.toggleMaximize();
   };
-  
+
   const handleClose = (e: React.MouseEvent) => {
     e.stopPropagation();
-    void appWindow.close();
+    void getDesktopWindow()?.close();
   };
 
   const handleDoubleClick = (e: React.MouseEvent) => {
     // Only toggle maximize if clicking the drag region, not buttons
     const target = e.target as HTMLElement;
     if (target.hasAttribute("data-tauri-drag-region") || target.tagName === "HEADER") {
-      void appWindow.toggleMaximize();
+      void getDesktopWindow()?.toggleMaximize();
     }
   };
 

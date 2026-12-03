@@ -135,7 +135,7 @@ export const EverfrostParticles = memo(function EverfrostParticles({
   const metricsRef = useRef({ w: 0, h: 0, dpr: 1 });
   const propsRef = useRef({ density, opacity, isSubtle });
   const lastTimeRef = useRef(0);
-  const noiseSpriteRef = useRef<HTMLCanvasElement | null>(null);
+  const backdropSpriteRef = useRef<HTMLCanvasElement | null>(null);
 
   propsRef.current = { density, opacity, isSubtle };
 
@@ -146,7 +146,69 @@ export const EverfrostParticles = memo(function EverfrostParticles({
     const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
-    let animId: number;
+    let animId = 0;
+
+    const buildBackdrop = (w: number, h: number, dpr: number) => {
+      const offscreen = document.createElement("canvas");
+      offscreen.width = Math.max(1, Math.ceil(w * dpr));
+      offscreen.height = Math.max(1, Math.ceil(h * dpr));
+      const bCtx = offscreen.getContext("2d");
+      if (!bCtx) return null;
+
+      bCtx.scale(dpr, dpr);
+
+      // Draw Atmospheric Background Gradient via 2D Canvas (Prevents Banding)
+      const bgGrad = bCtx.createRadialGradient(w / 2, h * 0.4, 0, w / 2, h * 0.4, Math.max(w, h) * 0.85);
+      bgGrad.addColorStop(0, "#080c18");
+      bgGrad.addColorStop(0.6, "#030409");
+      bgGrad.addColorStop(1, "#010103");
+      bCtx.fillStyle = bgGrad;
+      bCtx.fillRect(0, 0, w, h);
+
+      // Stamp Banding Dither once into the cached backdrop
+      const noise = document.createElement("canvas");
+      noise.width = 128;
+      noise.height = 128;
+      const nCtx = noise.getContext("2d");
+      if (nCtx) {
+        const idata = nCtx.createImageData(128, 128);
+        const data = idata.data;
+        for (let i = 0; i < data.length; i += 4) {
+          const val = Math.random() * 255;
+          data[i] = data[i + 1] = data[i + 2] = val;
+          data[i + 3] = 12;
+        }
+        nCtx.putImageData(idata, 0, 0);
+        bCtx.globalCompositeOperation = "overlay";
+        bCtx.globalAlpha = 0.35;
+        for (let nx = 0; nx < w; nx += 128) {
+          for (let ny = 0; ny < h; ny += 128) {
+            bCtx.drawImage(noise, nx, ny);
+          }
+        }
+        bCtx.globalAlpha = 1;
+        bCtx.globalCompositeOperation = "source-over";
+      }
+
+      // Draw Vignette once into the cached backdrop
+      const vignette = bCtx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.max(w, h) * 0.7);
+      vignette.addColorStop(0, "rgba(186, 230, 253, 0.0)");
+      vignette.addColorStop(0.5, "rgba(15, 23, 42, 0.03)");
+      vignette.addColorStop(1, "rgba(2, 4, 10, 0.75)");
+      bCtx.fillStyle = vignette;
+      bCtx.fillRect(0, 0, w, h);
+
+      return offscreen;
+    };
+
+    const drawStaticFrame = () => {
+      const { w, h } = metricsRef.current;
+      ctx.clearRect(0, 0, w, h);
+      if (!propsRef.current.isSubtle && backdropSpriteRef.current) {
+        ctx.globalAlpha = 1;
+        ctx.drawImage(backdropSpriteRef.current, 0, 0, w, h);
+      }
+    };
 
     const resize = () => {
       const dpr = window.devicePixelRatio || 1;
@@ -160,27 +222,9 @@ export const EverfrostParticles = memo(function EverfrostParticles({
       canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Pre-render snowflakes sprites
       spritesRef.current = createSnowflakeSprites(dpr);
+      backdropSpriteRef.current = isSubtle ? null : buildBackdrop(w, h, dpr);
 
-      // Pre-render a tiny tiling noise texture to prevent color banding
-      const noise = document.createElement("canvas");
-      noise.width = 128;
-      noise.height = 128;
-      const nCtx = noise.getContext("2d");
-      if (nCtx) {
-        const idata = nCtx.createImageData(128, 128);
-        const data = idata.data;
-        for (let i = 0; i < data.length; i += 4) {
-          const val = Math.random() * 255;
-          data[i] = data[i+1] = data[i+2] = val;
-          data[i+3] = 12; // Extremely faint overlay noise
-        }
-        nCtx.putImageData(idata, 0, 0);
-        noiseSpriteRef.current = noise;
-      }
-
-      // Initialize snowflake array (zero allocation pool)
       const count = isSubtle ? SUBTLE_FLAKES : Math.floor(MAX_FLAKES * density);
       const pool: Snowflake[] = [];
 
@@ -190,7 +234,7 @@ export const EverfrostParticles = memo(function EverfrostParticles({
           x: Math.random() * w,
           y: Math.random() * h,
           vx: (0.12 + Math.random() * 0.28) * (Math.random() > 0.5 ? 1 : -1),
-          vy: 10 + Math.random() * 15, // Serene, gentle downward fall speed
+          vy: 10 + Math.random() * 15,
           size: 0.35 + Math.random() * 0.75,
           spriteIdx: Math.floor(Math.random() * 4),
           phase: Math.random() * Math.PI * 2,
@@ -202,49 +246,37 @@ export const EverfrostParticles = memo(function EverfrostParticles({
         });
       }
       flakesRef.current = pool;
+
+      if (pool.length === 0) {
+        drawStaticFrame();
+      }
     };
 
     window.addEventListener("resize", resize);
     resize();
 
     const render = (time: number) => {
+      if (document.hidden || flakesRef.current.length === 0) {
+        animId = 0;
+        if (flakesRef.current.length === 0) {
+          drawStaticFrame();
+        }
+        return;
+      }
+
       const dt = Math.min((time - (lastTimeRef.current || time)) / 1000, 0.1);
       lastTimeRef.current = time;
 
       const { w, h } = metricsRef.current;
-      const { opacity: baseOpac } = propsRef.current;
+      const { opacity: baseOpac, isSubtle: subtle } = propsRef.current;
       const t = time * 0.001;
 
       ctx.clearRect(0, 0, w, h);
 
-      // Draw Atmospheric Background Gradient via 2D Canvas (Prevents Banding)
-      const bgGrad = ctx.createRadialGradient(w / 2, h * 0.4, 0, w / 2, h * 0.4, Math.max(w, h) * 0.85);
-      bgGrad.addColorStop(0, "#080c18"); // Deep Glacial Navy
-      bgGrad.addColorStop(0.6, "#030409"); // Obsidian Void
-      bgGrad.addColorStop(1, "#010103");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, w, h);
-
-      // Stamp Banding Dither
-      if (noiseSpriteRef.current) {
-        ctx.globalCompositeOperation = "overlay";
-        ctx.globalAlpha = 0.35;
-        for (let nx = 0; nx < w; nx += 128) {
-          for (let ny = 0; ny < h; ny += 128) {
-            ctx.drawImage(noiseSpriteRef.current, nx, ny);
-          }
-        }
+      if (!subtle && backdropSpriteRef.current) {
         ctx.globalAlpha = 1;
-        ctx.globalCompositeOperation = "source-over";
+        ctx.drawImage(backdropSpriteRef.current, 0, 0, w, h);
       }
-
-      // Draw Vignette
-      const vignette = ctx.createRadialGradient(w/2, h/2, 0, w/2, h/2, Math.max(w, h) * 0.7);
-      vignette.addColorStop(0, "rgba(186, 230, 253, 0.0)"); 
-      vignette.addColorStop(0.5, "rgba(15, 23, 42, 0.03)");
-      vignette.addColorStop(1, "rgba(2, 4, 10, 0.75)"); // Subtle dark vignette border
-      ctx.fillStyle = vignette;
-      ctx.fillRect(0, 0, w, h);
 
       // Update and Draw Snowflakes
       const flakes = flakesRef.current;
@@ -252,16 +284,12 @@ export const EverfrostParticles = memo(function EverfrostParticles({
 
       for (let i = 0; i < flakes.length; i++) {
         const p = flakes[i];
-
-        // Apply physics
-        // Standard horizontal sine oscillation (serene drift)
         const sway = Math.sin(t * p.phaseSpeed + p.phase) * (p.vx * 30);
-        
+
         p.x += sway * dt;
         p.y += (p.vy * p.depth) * dt;
         p.rotation += p.rotSpeed * dt * 60;
 
-        // Wrap-around boundary conditions (low overhead reuse)
         if (p.y > h + 40) {
           p.y = -30;
           p.x = Math.random() * w;
@@ -272,7 +300,6 @@ export const EverfrostParticles = memo(function EverfrostParticles({
           p.x = -30;
         }
 
-        // Draw cached sprite
         const sprite = sprites[p.spriteIdx];
         if (sprite) {
           const sw = sprite.width / metricsRef.current.dpr;
@@ -280,7 +307,6 @@ export const EverfrostParticles = memo(function EverfrostParticles({
           const renderScale = p.size * p.depth;
 
           ctx.save();
-          // Using bitwise truncation (~~) to cast floats to integers (Avoids subpixel rendering cost)
           ctx.translate(~~p.x, ~~p.y);
           ctx.rotate((p.rotation * Math.PI) / 180);
           ctx.scale(renderScale, renderScale);
@@ -294,11 +320,27 @@ export const EverfrostParticles = memo(function EverfrostParticles({
       animId = requestAnimationFrame(render);
     };
 
-    animId = requestAnimationFrame(render);
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (animId) {
+          cancelAnimationFrame(animId);
+          animId = 0;
+        }
+      } else if (flakesRef.current.length > 0 && !animId) {
+        lastTimeRef.current = 0;
+        animId = requestAnimationFrame(render);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    if (flakesRef.current.length > 0 && !document.hidden) {
+      animId = requestAnimationFrame(render);
+    }
 
     return () => {
       window.removeEventListener("resize", resize);
-      cancelAnimationFrame(animId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (animId) cancelAnimationFrame(animId);
     };
   }, [density, isSubtle]);
 

@@ -236,11 +236,12 @@ export const RainParticles = memo(function RainParticles({
   const splatsRef = useRef<Splat[]>([]);
   const lastStateRef = useRef({ density, speed });
   const metricsRef = useRef({ w: 0, h: 0, dpr: 1 });
-  const spritesRef = useRef<{ drops: HTMLCanvasElement[]; splat: HTMLCanvasElement | null; noise: HTMLCanvasElement | null }>({
+  const spritesRef = useRef<{ drops: HTMLCanvasElement[]; splat: HTMLCanvasElement | null; backdrop: HTMLCanvasElement | null }>({
     drops: [],
     splat: null,
-    noise: null,
+    backdrop: null,
   });
+  const startLoopRef = useRef<(() => void) | null>(null);
 
   // Track metrics to avoid divisions in the render loop
   const spriteMetricsRef = useRef<{ sw: number; sh: number }[]>([]);
@@ -326,19 +327,82 @@ export const RainParticles = memo(function RainParticles({
     const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
-    let animId: number;
+    let animId = 0;
     let lastTime = 0;
     let lastSplatTick = 0;
-    let staticDrawn = false;
+
+    const buildBackdrop = (w: number, h: number, dpr: number) => {
+      const offscreen = document.createElement("canvas");
+      offscreen.width = Math.max(1, Math.ceil(w * dpr));
+      offscreen.height = Math.max(1, Math.ceil(h * dpr));
+      const bCtx = offscreen.getContext("2d");
+      if (!bCtx) return null;
+
+      bCtx.scale(dpr, dpr);
+
+      const blob1 = bCtx.createRadialGradient(w * 0.2, h * 0.3, 0, w * 0.2, h * 0.3, w * 0.6);
+      blob1.addColorStop(0, "rgba(102,153,155,0.06)");
+      blob1.addColorStop(1, "rgba(102,153,155,0)");
+      bCtx.fillStyle = blob1;
+      bCtx.fillRect(0, 0, w, h);
+
+      const blob2 = bCtx.createRadialGradient(w * 0.8, h * 0.7, 0, w * 0.8, h * 0.7, w * 0.5);
+      blob2.addColorStop(0, "rgba(71,85,105,0.08)");
+      blob2.addColorStop(1, "rgba(71,85,105,0)");
+      bCtx.fillStyle = blob2;
+      bCtx.fillRect(0, 0, w, h);
+
+      const vignette = bCtx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.max(w, h) * 0.8);
+      vignette.addColorStop(0, "rgba(15,23,42,0)");
+      vignette.addColorStop(0.3, "rgba(15,23,42,0.05)");
+      vignette.addColorStop(0.6, "rgba(15,23,42,0.25)");
+      vignette.addColorStop(1, "rgba(15,23,42,0.6)");
+      bCtx.fillStyle = vignette;
+      bCtx.fillRect(0, 0, w, h);
+
+      const noiseCanvas = document.createElement("canvas");
+      noiseCanvas.width = 128;
+      noiseCanvas.height = 128;
+      const nCtx = noiseCanvas.getContext("2d");
+      if (nCtx) {
+        const idata = nCtx.createImageData(128, 128);
+        const data = idata.data;
+        for (let i = 0; i < data.length; i += 4) {
+          const val = Math.random() * 255;
+          data[i] = data[i + 1] = data[i + 2] = val;
+          data[i + 3] = 20;
+        }
+        nCtx.putImageData(idata, 0, 0);
+        bCtx.globalCompositeOperation = "overlay";
+        bCtx.globalAlpha = 0.4;
+        for (let nx = 0; nx < w; nx += 128) {
+          for (let ny = 0; ny < h; ny += 128) {
+            bCtx.drawImage(noiseCanvas, nx, ny);
+          }
+        }
+        bCtx.globalAlpha = 1;
+        bCtx.globalCompositeOperation = "source-over";
+      }
+
+      return offscreen;
+    };
+
+    const drawBackdropOnly = () => {
+      const { w, h } = metricsRef.current;
+      ctx.clearRect(0, 0, w, h);
+      if (showAtmospherics && spritesRef.current.backdrop) {
+        ctx.globalAlpha = 1;
+        ctx.drawImage(spritesRef.current.backdrop, 0, 0, w, h);
+      }
+    };
 
     const updateMetrics = () => {
       const dpr = window.devicePixelRatio || 1;
       const parent = canvas.parentElement;
       const w = parent?.clientWidth ?? window.innerWidth;
       const h = parent?.clientHeight ?? window.innerHeight;
-      
+
       if (w !== metricsRef.current.w || h !== metricsRef.current.h || dpr !== metricsRef.current.dpr) {
-        staticDrawn = false;
         metricsRef.current = { w, h, dpr };
         canvas.width = w * dpr;
         canvas.height = h * dpr;
@@ -346,51 +410,36 @@ export const RainParticles = memo(function RainParticles({
         canvas.style.height = `${h}px`;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-        // Re-generate sprites
         const dSprites = createDropSprites(dpr);
         spritesRef.current.drops = dSprites;
         spritesRef.current.splat = createSplatSprite(dpr, 6 * splatSize);
-        
-        // Cache metrics
-        spriteMetricsRef.current = dSprites.map(s => ({
+        spritesRef.current.backdrop = showAtmospherics ? buildBackdrop(w, h, dpr) : null;
+
+        spriteMetricsRef.current = dSprites.map((s) => ({
           sw: s.width / dpr,
-          sh: s.height / dpr
+          sh: s.height / dpr,
         }));
         if (spritesRef.current.splat) {
           splatMetricRef.current = {
             sw: spritesRef.current.splat.width / dpr,
-            sh: spritesRef.current.splat.height / dpr
+            sh: spritesRef.current.splat.height / dpr,
           };
         }
 
-        // Generate noise sprite for dithering
-        const noiseCanvas = document.createElement("canvas");
-        noiseCanvas.width = 128;
-        noiseCanvas.height = 128;
-        const nCtx = noiseCanvas.getContext("2d");
-        if (nCtx) {
-          const idata = nCtx.createImageData(128, 128);
-          const data = idata.data;
-          for (let i = 0; i < data.length; i += 4) {
-            const val = Math.random() * 255;
-            data[i] = data[i+1] = data[i+2] = val;
-            data[i+3] = 20; // Subtle
-          }
-          nCtx.putImageData(idata, 0, 0);
-          spritesRef.current.noise = noiseCanvas;
-        }
-
-        // Sync drops to new dimensions
         syncDrops(w, h, density, speed);
       }
     };
 
-    const resize = () => updateMetrics();
+    const resize = () => {
+      updateMetrics();
+      if (dropsRef.current.length === 0 && splatsRef.current.length === 0) {
+        drawBackdropOnly();
+      }
+    };
     window.addEventListener("resize", resize);
     updateMetrics();
 
-    // Initial splat seeding if empty
-    if (showSplats && splatsRef.current.length === 0) {
+    if (showSplats && activeSplatDensity > 0 && splatsRef.current.length === 0) {
       const initialCount = Math.floor(BASE_SPLAT_INITIAL * activeSplatDensity);
       const now = performance.now();
       for (let i = 0; i < initialCount; i++) {
@@ -405,6 +454,21 @@ export const RainParticles = memo(function RainParticles({
     }
 
     const render = (time: number) => {
+      if (document.hidden) {
+        animId = 0;
+        return;
+      }
+
+      const dropsList = dropsRef.current;
+      const splats = splatsRef.current;
+      const canSpawnSplats = showSplats && propsRef.current.activeSplatDensity > 0;
+
+      if (dropsList.length === 0 && splats.length === 0 && !canSpawnSplats) {
+        drawBackdropOnly();
+        animId = 0;
+        return;
+      }
+
       if (lastTime === 0) {
         lastTime = time;
         animId = requestAnimationFrame(render);
@@ -414,61 +478,14 @@ export const RainParticles = memo(function RainParticles({
       lastTime = time;
 
       const { w, h } = metricsRef.current;
-      const { drops, splat: splatSprite, noise: noiseSprite } = spritesRef.current;
-      const splats = splatsRef.current;
+      const { drops, splat: splatSprite, backdrop } = spritesRef.current;
       const spriteMetrics = spriteMetricsRef.current;
-      const dropsList = dropsRef.current;
-      
-      if (dropsList.length === 0 && splats.length === 0) {
-        if (staticDrawn) {
-          animId = requestAnimationFrame(render);
-          return;
-        }
-        staticDrawn = true;
-      } else {
-        staticDrawn = false;
-      }
-      
+
       ctx.clearRect(0, 0, w, h);
 
-      // ── Draw Atmospherics ──────────────────────────────────────────
-      // Canvas radial gradients are drawn with higher bit-depth than CSS, 
-      // resolving banding issues in semi-transparent gradients.
-      if (showAtmospherics) {
-        // Ambient Blobs (using Canvas for better falloff)
-        const blob1 = ctx.createRadialGradient(w * 0.2, h * 0.3, 0, w * 0.2, h * 0.3, w * 0.6);
-        blob1.addColorStop(0, 'rgba(102,153,155,0.06)');
-        blob1.addColorStop(1, 'rgba(102,153,155,0)');
-        ctx.fillStyle = blob1;
-        ctx.fillRect(0, 0, w, h);
-
-        const blob2 = ctx.createRadialGradient(w * 0.8, h * 0.7, 0, w * 0.8, h * 0.7, w * 0.5);
-        blob2.addColorStop(0, 'rgba(71,85,105,0.08)');
-        blob2.addColorStop(1, 'rgba(71,85,105,0)');
-        ctx.fillStyle = blob2;
-        ctx.fillRect(0, 0, w, h);
-
-        // Vignette (Manual easing for professional transition)
-        const vignette = ctx.createRadialGradient(w/2, h/2, 0, w/2, h/2, Math.max(w, h) * 0.8);
-        vignette.addColorStop(0, 'rgba(15,23,42,0)');
-        vignette.addColorStop(0.3, 'rgba(15,23,42,0.05)');
-        vignette.addColorStop(0.6, 'rgba(15,23,42,0.25)');
-        vignette.addColorStop(1, 'rgba(15,23,42,0.6)');
-        ctx.fillStyle = vignette;
-        ctx.fillRect(0, 0, w, h);
-        
-        // Manual Dither Pass
-        if (noiseSprite) {
-          ctx.globalCompositeOperation = 'overlay';
-          ctx.globalAlpha = 0.4;
-          for (let nx = 0; nx < w; nx += 128) {
-            for (let ny = 0; ny < h; ny += 128) {
-              ctx.drawImage(noiseSprite, nx, ny);
-            }
-          }
-          ctx.globalAlpha = 1;
-          ctx.globalCompositeOperation = 'source-over';
-        }
+      if (showAtmospherics && backdrop) {
+        ctx.globalAlpha = 1;
+        ctx.drawImage(backdrop, 0, 0, w, h);
       }
 
       // ── Update & Draw Rain Drops ──────────────────────────────────────
@@ -557,11 +574,37 @@ export const RainParticles = memo(function RainParticles({
       animId = requestAnimationFrame(render);
     };
 
-    animId = requestAnimationFrame(render);
+    const ensureRunning = () => {
+      if (!animId && !document.hidden) {
+        lastTime = 0;
+        animId = requestAnimationFrame(render);
+      }
+    };
+    startLoopRef.current = ensureRunning;
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (animId) {
+          cancelAnimationFrame(animId);
+          animId = 0;
+        }
+      } else if (dropsRef.current.length > 0 || splatsRef.current.length > 0 || (showSplats && propsRef.current.activeSplatDensity > 0)) {
+        ensureRunning();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    if (dropsRef.current.length === 0 && splatsRef.current.length === 0 && !(showSplats && propsRef.current.activeSplatDensity > 0)) {
+      drawBackdropOnly();
+    } else {
+      ensureRunning();
+    }
 
     return () => {
+      startLoopRef.current = null;
       window.removeEventListener("resize", resize);
-      cancelAnimationFrame(animId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (animId) cancelAnimationFrame(animId);
     };
   }, [splatSize, showSplats, showAtmospherics]);
 
@@ -570,8 +613,12 @@ export const RainParticles = memo(function RainParticles({
     const { w, h } = metricsRef.current;
     if (w > 0 && h > 0) {
       syncDrops(w, h, density, speed);
+      if (density <= 0 && activeSplatDensity <= 0) {
+        splatsRef.current.length = 0;
+      }
+      startLoopRef.current?.();
     }
-  }, [density, speed]);
+  }, [density, speed, activeSplatDensity]);
 
 
   return (
@@ -595,13 +642,17 @@ const LightningTrigger = memo(function LightningTrigger() {
   const [active, setActive] = useState(false);
   useEffect(() => {
     let timeout: ReturnType<typeof setTimeout>;
+    let flashResetTimeout: ReturnType<typeof setTimeout>;
     const trigger = () => {
       setActive(true);
-      setTimeout(() => setActive(false), 700);
+      flashResetTimeout = setTimeout(() => setActive(false), 700);
       timeout = setTimeout(trigger, 15000 + Math.random() * 25000);
     };
     timeout = setTimeout(trigger, 8000);
-    return () => clearTimeout(timeout);
+    return () => {
+      clearTimeout(timeout);
+      clearTimeout(flashResetTimeout);
+    };
   }, []);
   return <div className={cn("lightning-overlay", active && "flash-active")} />;
 });
@@ -628,11 +679,11 @@ export const RainyWindowBackground = memo(function RainyWindowBackground({
       <RainParticles
         density={density}
         speed={speed}
-        showLightning={true}
-        showSplats={true}
+        showLightning={density > 0}
+        showSplats={density > 0}
         showAtmospherics={true}
         splatSize={splatSize}
-        splatDensity={splatDensity}
+        splatDensity={density > 0 ? splatDensity : 0}
       />
       <div className="absolute bottom-0 left-0 w-full h-[2px] bg-[#3d2b1f] z-50 opacity-40 pointer-events-none" />
     </div>

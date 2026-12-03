@@ -3,19 +3,16 @@ import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { cn } from "../lib/utils";
 
-const SHOP_SECTIONS = [
-  { id: "themes", label: "Themes" },
-  { id: "effects", label: "Caret & Text FX" },
-  { id: "pets", label: "TypeBuddies" },
-] as const;
-
 export function ShopView() {
   return (
     <div className="flex flex-col gap-8 pb-12">
       {/* Shop Header */}
       <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
         <div className="space-y-1">
-          <h1 className="text-5xl font-extrabold tracking-tight bg-gradient-to-r from-[var(--text)] to-[var(--accent)] bg-clip-text text-transparent">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-1 text-[10px] font-bold uppercase tracking-[0.24em] text-[var(--accent)]">
+            Preview · Coming Soon
+          </div>
+          <h1 className="pt-2 text-5xl font-extrabold tracking-tight bg-gradient-to-r from-[var(--text)] to-[var(--accent)] bg-clip-text text-transparent">
             The Library Shop
           </h1>
           <p className="text-lg text-[var(--text-muted)] max-w-md leading-relaxed">
@@ -207,12 +204,12 @@ function ShopItem({ title, description, price, currency, tag, isUnlocked }: Shop
               <span className="text-[9px] uppercase tracking-tighter text-[var(--text-muted)]">{currency}</span>
             </div>
           </div>
-          <Button 
-            variant="secondary" 
-            className="rounded-full px-5 h-9 text-xs font-bold transition-all hover:bg-[var(--accent)] hover:text-white hover:border-[var(--accent)] active:scale-95"
-            onClick={() => console.log(`Purchased ${title}`)}
+          <Button
+            variant="secondary"
+            disabled={!isUnlocked}
+            className="rounded-full px-5 h-9 text-xs font-bold transition-all"
           >
-            Unlock
+            {isUnlocked ? "Unlocked" : "Coming Soon"}
           </Button>
         </div>
       </Card>
