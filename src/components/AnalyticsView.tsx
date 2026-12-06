@@ -1,43 +1,54 @@
-import { useMemo, useState, useEffect } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { resolveKeyboardLayout } from "../lib/keyboard-layouts";
+import { LEVEL_REWARDS, buildProfileProgress } from "../lib/progression";
 import { formatDuration, cn } from "../lib/utils";
-import type { AnalyticsSummary, AppSettings, ConfusionPair, KeyAccuracy, KeyboardLayoutDefinition, TransitionStat, WpmSample } from "../types";
+import type {
+  ActiveTab,
+  AnalyticsSummary,
+  AppSettings,
+  ConfusionPair,
+  KeyAccuracy,
+  KeyboardLayoutDefinition,
+  TransitionStat,
+} from "../types";
+import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { InfoTooltip, InfoIcon } from "./ui/InfoTooltip";
+import { BookOpenIcon, KeyboardIcon, ShiftIcon, SparklesIcon } from "./ui/icons";
 
 const SECTION_DESCRIPTIONS = {
-  profile: "Your current rank, level, and XP progress.",
-  graph: "Your speed and accuracy over time. Use this to track your growth curve.",
+  profile: "Your current rank, level, XP progress, and daily 2x Rested bonus.",
+  graph: "Your speed and accuracy over time. Hover any point to inspect exact values.",
   quality: "Measures your focus and rhythm consistency during sessions.",
-  heatmap: "Highlights keys where your fingers drift most frequently.",
+  heatmap: "Highlights per-key accuracy or directional finger drift across your layout.",
   lifetime: "Aggregate statistics across your entire typing history.",
-  transitions: "A breakdown of your fastest and most error-prone character pairs.",
-  recent: "A log of your latest typing sessions and performance.",
-  vectors: "Visual representation of finger drift—red dots show where you actually landed.",
-  misses: "Your most frequent character substitutions.",
+  transitions: "Breakdown of your fastest, slowest, and most error-prone character bigrams.",
+  recent: "A chronological log of your completed typing sessions.",
+  vectors: "Visual representation of finger drift—red dots show where your fingers actually landed.",
+  misses: "Your most frequent character substitutions for the selected key.",
   fastest: "Your most fluid character transitions.",
   slowest: "Transitions where your muscle memory hesitates most.",
-  drills: "Character pairings that would benefit from focused practice.",
+  drills: "Character pairings with the highest error rates—practice them directly in Smart Drill.",
 };
 
 const METRIC_DESCRIPTIONS: Record<string, string> = {
-  "Total XP": "Experience earned through sessions and challenges.",
-  "Streak": "Consecutive days with at least one session.",
-  "Rested Buffer": "The first 100 words you type every day will give you 2x XP.",
-  "Sessions": "Total typing sessions completed.",
+  "Total XP": "Experience earned through reading/typing sessions and practice runs.",
+  Streak: "Consecutive days with at least one completed session.",
+  "Rested Buffer": "Your first 100 words each day grant 2x XP.",
+  Sessions: "Total typing sessions completed.",
   "Rhythm Score": "A measure of how steady your typing cadence is.",
   "Focus Score": "Your ability to maintain speed without sudden pauses.",
-  "Consistency": "Lower values indicate a more stable typing rhythm.",
-  "Active Typing": "Actual time spent with fingers on keys.",
-  "Average WPM": "Mean Words Per Minute across all sessions.",
+  Consistency: "Coefficient of Variation (lower values indicate steadier rhythm).",
+  "Active Typing": "Actual time spent with fingers actively pressing keys.",
+  "Average WPM": "Mean Words Per Minute across all completed sessions.",
   "Average Accuracy": "Lifetime percentage of correct first-attempt characters.",
-  "Words Typed": "Total words processed.",
-  "Time Typed": "Total time spent in active sessions.",
+  "Words Typed": "Total words typed across books and tests.",
+  "Time Typed": "Cumulative active typing time.",
 };
 
 const SOURCE_LABELS: Record<string, string> = {
   book: "Library",
-  "type-test": "Type Test",
+  "type-test": "Practice",
   versus: "Versus Race",
   reader: "Library",
   read: "Library",
@@ -51,31 +62,32 @@ const FALLBACK_KEYBOARD_LAYOUT: KeyboardLayoutDefinition = {
 
 const SHIFT_MAP: Record<string, string> = {
   "1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^", "7": "&", "8": "*", "9": "(", "0": ")", "-": "_", "=": "+",
-  "q": "Q", "w": "W", "e": "E", "r": "R", "t": "T", "y": "Y", "u": "U", "i": "I", "o": "O", "p": "P", "[": "{", "]": "}", "\\": "|",
-  "a": "A", "s": "S", "d": "D", "f": "F", "g": "G", "h": "H", "j": "J", "k": "K", "l": "L", ";": ":", "'": "\"",
-  "z": "Z", "x": "X", "c": "C", "v": "V", "b": "B", "n": "N", "m": "M", ",": "<", ".": ">", "/": "?",
+  q: "Q", w: "W", e: "E", r: "R", t: "T", y: "Y", u: "U", i: "I", o: "O", p: "P", "[": "{", "]": "}", "\\": "|",
+  a: "A", s: "S", d: "D", f: "F", g: "G", h: "H", j: "J", k: "K", l: "L", ";": ":", "'": "\"",
+  z: "Z", x: "X", c: "C", v: "V", b: "B", n: "N", m: "M", ",": "<", ".": ">", "/": "?",
 };
 
 const SHIFTED_CHARS = new Set(Object.values(SHIFT_MAP));
 
-/**
- * Properties for the AnalyticsView component.
- */
-interface AnalyticsViewProps {
-  /** The analytics summary data. */
-  analytics: AnalyticsSummary | null;
-  /** The application settings. */
-  settings: AppSettings | null;
+interface ChartPointInput {
+  at: number;
+  value: number;
+  label?: string;
 }
 
-/**
- * Component for rendering deep typing analytics, graphs, and heatmaps.
- */
+interface AnalyticsViewProps {
+  analytics: AnalyticsSummary | null;
+  settings: AppSettings | null;
+  onOpenTab?: (tab: ActiveTab) => void;
+  onStartSmartDrill?: (keys?: string[]) => void;
+}
+
 export function AnalyticsView({
   analytics,
   settings,
+  onOpenTab,
+  onStartSmartDrill,
 }: AnalyticsViewProps) {
-
   const [activeTab, setActiveTab] = useState<"session" | "lifetime" | "heatmap" | "recent">("session");
   const [sessionMetric, setSessionMetric] = useState<"wpm" | "accuracy">("wpm");
   const [lifetimeMetric, setLifetimeMetric] = useState<"wpm" | "accuracy" | "words">("wpm");
@@ -85,6 +97,11 @@ export function AnalyticsView({
   const [heatmapView, setHeatmapView] = useState<"keyboard" | "list">("keyboard");
   const [keyAccuracySortOrder, setKeyAccuracySortOrder] = useState<"asc" | "desc">("asc");
   const [isShiftPressed, setIsShiftPressed] = useState(false);
+  const [shiftPinned, setShiftPinned] = useState(false);
+  const [excludeSpaceTransitions, setExcludeSpaceTransitions] = useState(true);
+  const [visibleSessionCount, setVisibleSessionCount] = useState(10);
+
+  const showShift = isShiftPressed || shiftPinned;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -93,48 +110,50 @@ export function AnalyticsView({
     const handleKeyUp = (e: KeyboardEvent) => {
       if (e.key === "Shift") setIsShiftPressed(false);
     };
+    const handleBlur = () => setIsShiftPressed(false);
 
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", handleBlur);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", handleBlur);
     };
   }, []);
 
-  const layout = useMemo(
-    () => {
-      const base = settings ? resolveKeyboardLayout(settings) : FALLBACK_KEYBOARD_LAYOUT;
-      if (!isShiftPressed) return base;
-      return {
-        ...base,
-        rows: base.rows.map(row => 
-          [...row].map(char => SHIFT_MAP[char] || char.toUpperCase()).join("")
-        )
-      };
-    },
-    [settings, isShiftPressed],
+  const layout = useMemo(() => {
+    const base = settings ? resolveKeyboardLayout(settings) : FALLBACK_KEYBOARD_LAYOUT;
+    if (!showShift) return base;
+    return {
+      ...base,
+      rows: base.rows.map((row) => [...row].map((char) => SHIFT_MAP[char] || char.toUpperCase()).join("")),
+    };
+  }, [settings, showShift]);
+
+  const profile = analytics?.profile ?? buildProfileProgress(0, 0, 100);
+  const nextReward = useMemo(
+    () => LEVEL_REWARDS.find((reward) => reward.level > profile.level) ?? null,
+    [profile.level],
   );
 
   const filteredSessionPoints = useMemo(() => {
     if (!analytics) return [];
     return analytics.sessionPoints
-      .filter(
-        (s) => (s.source as string) !== "reader" && (s.source as string) !== "read" && s.wordsTyped >= 5
-      )
+      .filter((s) => (s.source as string) !== "reader" && (s.source as string) !== "read" && s.wordsTyped >= 5)
       .sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
   }, [analytics]);
 
-  // Prepare graph points based on active toggles
-  const sessionPoints = useMemo(() => {
+  const sessionPoints = useMemo<ChartPointInput[]>(() => {
     if (!analytics) return [];
-    if (sessionMetric === "wpm") {
-      return analytics.latestDeepAnalytics?.macroWpm ?? [];
-    }
-    return analytics.latestDeepAnalytics?.macroAccuracy ?? [];
+    const raw =
+      sessionMetric === "wpm"
+        ? (analytics.latestDeepAnalytics?.macroWpm ?? [])
+        : (analytics.latestDeepAnalytics?.macroAccuracy ?? []);
+    return raw;
   }, [analytics, sessionMetric]);
 
-  const lifetimePoints = useMemo(() => {
+  const lifetimePoints = useMemo<ChartPointInput[]>(() => {
     if (!analytics) return [];
     const now = new Date();
     const filtered = analytics.history.filter((d) => {
@@ -145,89 +164,147 @@ export function AnalyticsView({
     });
 
     if (filtered.length === 0) return [];
-
-    // Keep the timeline stable even if the backend row order changes in the future.
     filtered.sort((a, b) => new Date(a.day).getTime() - new Date(b.day).getTime());
-
     const firstDate = new Date(filtered[0].day).getTime();
 
-    return filtered.map((d) => ({
-      at: (new Date(d.day).getTime() - firstDate) / (1000 * 3600 * 24),
-      value: lifetimeMetric === "wpm" ? d.wpm : lifetimeMetric === "accuracy" ? d.accuracy : d.wordsTyped,
-    }));
+    return filtered.map((d) => {
+      const parsed = new Date(`${d.day}T00:00:00`);
+      const formattedLabel = isNaN(parsed.getTime())
+        ? d.day
+        : parsed.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      return {
+        at: (new Date(d.day).getTime() - firstDate) / (1000 * 3600 * 24),
+        value: lifetimeMetric === "wpm" ? d.wpm : lifetimeMetric === "accuracy" ? d.accuracy : d.wordsTyped,
+        label: formattedLabel,
+      };
+    });
   }, [analytics, lifetimeMetric, timeRange]);
+
+  const filterTransitionRows = (rows: TransitionStat[]) =>
+    excludeSpaceTransitions ? rows.filter((row) => !row.combo.includes(" ")) : rows;
+
+  const xpIntoLevel = Math.max(0, profile.totalXp - profile.currentLevelXp);
+  const xpNeededForLevel = Math.max(1, profile.nextLevelXp - profile.currentLevelXp);
+
+  // Actionable Profile Header (always visible, even before first session!)
+  const profileCard = (
+    <Card
+      className={cn(
+        "relative overflow-hidden p-7 sm:p-8",
+        settings?.theme === "frosted-glass" ||
+          settings?.theme === "rainy-window" ||
+          settings?.theme === "nebula-drift" ||
+          settings?.theme === "satin-heart" ||
+          settings?.theme === "everfrost-silence"
+          ? "liquid-glass shadow-2xl"
+          : "border border-[var(--border)] bg-gradient-to-br from-[var(--accent-soft)] to-transparent shadow-2xl",
+      )}
+    >
+      <div className="grid gap-7 lg:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--text-muted)]">Profile</p>
+            <InfoTooltip content={SECTION_DESCRIPTIONS.profile} trigger="click">
+              <InfoIcon className="h-4 w-4" />
+            </InfoTooltip>
+            {nextReward && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-0.5 text-xs font-medium text-[var(--text)]">
+                <SparklesIcon size={12} className="text-[var(--accent)]" />
+                Next Unlock: Lvl {nextReward.level} · {nextReward.label.replace(" unlocked", "")}
+              </span>
+            )}
+          </div>
+
+          <h1 className="mt-3 text-4xl font-bold tracking-tight sm:text-5xl">
+            Level {profile.level} <span className="text-[var(--accent)]">·</span> {profile.title}
+          </h1>
+          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--text-muted)]">
+            Earn XP across books and practice tests. Your first 100 words every day receive a 2× Rested XP multiplier.
+          </p>
+
+          <div className="mt-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--text-muted)]">
+              <span>Progress to Level {profile.level + 1}</span>
+              <span className="tabular-nums text-[var(--text)]">
+                {xpIntoLevel.toLocaleString()} / {xpNeededForLevel.toLocaleString()} XP (
+                {Math.round(profile.progressToNextLevel * 100)}%)
+              </span>
+            </div>
+            <div className="mt-2.5 h-3.5 overflow-hidden rounded-full bg-[var(--panel-soft)] p-0.5">
+              <div
+                className="h-full rounded-full bg-[var(--accent)] transition-all duration-700"
+                style={{ width: `${Math.max(2, profile.progressToNextLevel * 100)}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="grid gap-3.5 sm:grid-cols-2">
+          <HeroMetric label="Total XP" value={profile.totalXp.toLocaleString()} />
+          <HeroMetric label="Streak" value={`${profile.streakDays}d`} />
+          <HeroMetric label="Rested Buffer" value={`${profile.restedWordsAvailable.toLocaleString()} words`} />
+          <HeroMetric label="Sessions" value={(analytics?.sessions ?? 0).toLocaleString()} />
+        </div>
+      </div>
+    </Card>
+  );
 
   if (!analytics || filteredSessionPoints.length === 0) {
     return (
-      <Card className="p-10">
-        <p className="text-sm text-[var(--text-muted)]">No typing sessions have been recorded yet.</p>
-      </Card>
+      <div className="space-y-6 pb-12">
+        {profileCard}
+        <Card className="flex flex-col items-center justify-center p-12 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+            <KeyboardIcon size={22} />
+          </div>
+          <h2 className="mt-4 text-2xl font-semibold">No Typing Sessions Yet</h2>
+          <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--text-muted)]">
+            Complete at least 5 words in a book chapter or take a quick timed practice test to unlock rolling speed curves, key accuracy heatmaps, and bigram transition insights.
+          </p>
+          {onOpenTab && (
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              <Button onClick={() => onOpenTab("type-test")} className="gap-2">
+                <KeyboardIcon size={15} />
+                Take a Practice Test
+              </Button>
+              <Button variant="secondary" onClick={() => onOpenTab("library")} className="gap-2">
+                <BookOpenIcon size={15} />
+                Open Library
+              </Button>
+            </div>
+          )}
+        </Card>
+      </div>
     );
   }
 
   const latestSession = filteredSessionPoints[0];
   const activeKey = selectedKey ?? analytics.aggregateConfusions[0]?.expected ?? null;
   const selectedDrifts = activeKey
-    ? analytics.aggregateConfusions.filter((pair) => pair.expected === activeKey).sort((left, right) => right.count - left.count).slice(0, 8)
+    ? analytics.aggregateConfusions
+        .filter((pair) => pair.expected === activeKey)
+        .sort((left, right) => right.count - left.count)
+        .slice(0, 8)
     : [];
+
+  const drillComboTargets = filterTransitionRows(analytics.aggregateTransitions.errorProne)
+    .slice(0, 6)
+    .map((item) => item.combo.trim().toLowerCase())
+    .filter(Boolean);
 
   return (
     <div className="space-y-6 pb-12">
-      {/* 1. Profile Section */}
-      <Card className={cn(
-        "relative overflow-hidden p-8",
-        settings?.theme === "frosted-glass" || settings?.theme === "rainy-window" || settings?.theme === "nebula-drift" || settings?.theme === "satin-heart" || settings?.theme === "everfrost-silence"
-          ? "liquid-glass shadow-2xl"
-          : "border-none bg-gradient-to-br from-[var(--accent-soft)] to-transparent shadow-2xl"
-      )}>
-        <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-[var(--accent)] opacity-5 blur-[100px]" />
+      {profileCard}
 
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
-          <div>
-            <div className="flex items-center gap-3">
-              <p className="text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">Profile</p>
-              <InfoTooltip content={SECTION_DESCRIPTIONS.profile} trigger="click">
-                <InfoIcon className="h-3.5 w-3.5" />
-              </InfoTooltip>
-            </div>
-            <h1 className="mt-4 text-5xl font-bold tracking-tight">
-              Level {analytics.profile.level} <span className="text-[var(--accent)]">·</span> {analytics.profile.title}
-            </h1>
-            <p className="mt-6 max-w-2xl text-base leading-relaxed text-[var(--text-muted)]">
-              Track your evolution and master your rhythm. Focus on reducing <span className="text-[var(--text)]">cadence drift</span> to reach the next tier.
-            </p>
-            <div className="mt-8">
-              <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                <span>Progress to Level {analytics.profile.level + 1}</span>
-                <span>{Math.round(analytics.profile.progressToNextLevel * 100)}%</span>
-              </div>
-              <div className="mt-3 h-4 overflow-hidden rounded-full bg-[var(--panel-soft)] p-1">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[color-mix(in_srgb,var(--accent)_75%,white)] shadow-[0_0_15px_color-mix(in_srgb,var(--accent)_35%,transparent)] transition-all duration-1000"
-                  style={{ width: `${analytics.profile.progressToNextLevel * 100}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <HeroMetric label="Total XP" value={analytics.profile.totalXp.toLocaleString()} />
-            <HeroMetric label="Streak" value={`${analytics.profile.streakDays}d`} />
-            <HeroMetric label="Rested Buffer" value={`${analytics.profile.restedWordsAvailable.toLocaleString()} words`} />
-            <HeroMetric label="Sessions" value={analytics.sessions.toLocaleString()} />
-          </div>
-        </div>
-      </Card>
-
-      {/* 2. Lifetime Totals (Moved & Horizontal) */}
-      <Card className="p-8">
-        <div className="flex items-center gap-3">
-          <p className="text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">Lifetime Totals</p>
+      {/* Lifetime Totals */}
+      <Card className="p-7 sm:p-8">
+        <div className="flex items-center gap-2.5">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--text-muted)]">Lifetime Totals</p>
           <InfoTooltip content={SECTION_DESCRIPTIONS.lifetime} trigger="click">
-            <InfoIcon className="h-3.5 w-3.5" />
+            <InfoIcon className="h-4 w-4" />
           </InfoTooltip>
         </div>
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-5 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
           <HeroMetric label="Average WPM" value={analytics.averageWpm.toFixed(1)} />
           <HeroMetric label="Average Accuracy" value={`${analytics.averageAccuracy.toFixed(1)}%`} />
           <HeroMetric label="Words Typed" value={analytics.totalWordsTyped.toLocaleString()} />
@@ -235,47 +312,54 @@ export function AnalyticsView({
         </div>
       </Card>
 
-      {/* Tab Selector */}
-      <div className={cn(
-        "flex flex-wrap gap-2 rounded-[28px] p-2",
-        settings?.theme === "frosted-glass" || settings?.theme === "rainy-window" || settings?.theme === "nebula-drift" || settings?.theme === "satin-heart" || settings?.theme === "everfrost-silence"
-          ? "liquid-glass-soft"
-          : "border border-[var(--border)] bg-[var(--panel-soft)] backdrop-blur-md"
-      )}>
-        <TabButton active={activeTab === "session"} onClick={() => setActiveTab("session")} label="Session Stats" />
-        <TabButton active={activeTab === "lifetime"} onClick={() => setActiveTab("lifetime")} label="Lifetime Stats" />
+      {/* Sub-navigation Tabs */}
+      <div
+        className={cn(
+          "inline-flex flex-wrap gap-1.5 rounded-full p-1.5",
+          settings?.theme === "frosted-glass" ||
+            settings?.theme === "rainy-window" ||
+            settings?.theme === "nebula-drift" ||
+            settings?.theme === "satin-heart" ||
+            settings?.theme === "everfrost-silence"
+            ? "liquid-glass-soft"
+            : "border border-[var(--border)] bg-[var(--panel-soft)]",
+        )}
+      >
+        <TabButton active={activeTab === "session"} onClick={() => setActiveTab("session")} label="Latest Session" />
+        <TabButton active={activeTab === "lifetime"} onClick={() => setActiveTab("lifetime")} label="Lifetime Trends" />
         <TabButton active={activeTab === "heatmap"} onClick={() => setActiveTab("heatmap")} label="Keyboard Heatmap" />
-        <TabButton active={activeTab === "recent"} onClick={() => setActiveTab("recent")} label="Recent Sessions" />
+        <TabButton active={activeTab === "recent"} onClick={() => setActiveTab("recent")} label="Session Log" />
       </div>
 
-      {/* 3. Session Stats Tab */}
+      {/* Latest Session Tab */}
       {activeTab === "session" && (
         <div className="grid gap-6 animate-fade-in xl:grid-cols-[minmax(0,1.25fr)_minmax(320px,0.75fr)]">
-          <Card className="p-8">
-            {/* Session Identification Header */}
+          <Card className="p-7 sm:p-8">
             {latestSession && (
-              <div className="mb-10 flex flex-wrap items-center gap-8 border-b border-[var(--border)] pb-8">
+              <div className="mb-7 flex flex-wrap items-center gap-6 border-b border-[var(--border)] pb-6">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--accent)]">Session Details</p>
-                  <h3 className="mt-2 text-2xl font-bold tracking-tight">{latestSession.title}</h3>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--accent)]">Latest Session</p>
+                  <h3 className="mt-1 text-xl font-bold tracking-tight">{latestSession.title}</h3>
                 </div>
-                <div className="hidden h-10 w-[1px] bg-[var(--border)] lg:block" />
+                <div className="hidden h-8 w-px bg-[var(--border)] lg:block" />
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--text-muted)]">Training Mode</p>
-                  <p className="mt-2 text-xs font-black uppercase tracking-[0.2em] text-[var(--text)]">
-                    {SOURCE_LABELS[latestSession.source] || latestSession.source.replace("-", " ")}
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">Mode</p>
+                  <p className="mt-1 text-xs font-bold uppercase tracking-wider text-[var(--text)]">
+                    {SOURCE_LABELS[latestSession.source] || latestSession.source}
                   </p>
                 </div>
-                <div className="hidden h-10 w-[1px] bg-[var(--border)] lg:block" />
+                <div className="hidden h-8 w-px bg-[var(--border)] lg:block" />
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--text-muted)]">Completed At</p>
-                  <p className="mt-2 text-sm font-semibold tabular-nums text-[var(--text)]">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                    Completed
+                  </p>
+                  <p className="mt-1 text-xs font-semibold tabular-nums text-[var(--text)]">
                     {new Date(latestSession.startTime).toLocaleDateString(undefined, {
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit'
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
                     })}
                   </p>
                 </div>
@@ -283,38 +367,55 @@ export function AnalyticsView({
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <h2 className="text-3xl font-bold tracking-tight">Rolling {sessionMetric === "wpm" ? "WPM" : "Accuracy"} progression</h2>
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-2xl font-bold tracking-tight">
+                  Rolling {sessionMetric === "wpm" ? "WPM" : "Accuracy"} Curve
+                </h2>
                 <InfoTooltip content={SECTION_DESCRIPTIONS.graph} trigger="click">
                   <InfoIcon className="h-4 w-4" />
                 </InfoTooltip>
               </div>
               <div className="flex gap-1 rounded-full bg-[var(--panel-soft)] p-1">
                 <ToggleButton active={sessionMetric === "wpm"} onClick={() => setSessionMetric("wpm")} label="WPM" />
-                <ToggleButton active={sessionMetric === "accuracy"} onClick={() => setSessionMetric("accuracy")} label="Accuracy" />
+                <ToggleButton
+                  active={sessionMetric === "accuracy"}
+                  onClick={() => setSessionMetric("accuracy")}
+                  label="Accuracy"
+                />
               </div>
             </div>
-            <div className="mt-12">
+            <div className="mt-8">
               <SessionGraph
                 points={sessionPoints}
                 unit={sessionMetric === "wpm" ? "WPM" : "%"}
-                xAxisLabel="Time (Seconds)"
+                xAxisLabel="Elapsed Time (Seconds)"
                 xAxisType="time"
               />
             </div>
           </Card>
 
-          <Card className="p-8">
-            <div className="flex items-center gap-3">
-              <p className="text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">Session Quality</p>
+          <Card className="p-7 sm:p-8">
+            <div className="flex items-center gap-2.5">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--text-muted)]">
+                Session Quality
+              </p>
               <InfoTooltip content={SECTION_DESCRIPTIONS.quality} trigger="click">
-                <InfoIcon className="h-3.5 w-3.5" />
+                <InfoIcon className="h-4 w-4" />
               </InfoTooltip>
             </div>
-            <div className="mt-8 grid gap-4">
-              <HeroMetric label="Rhythm Score" value={`${(analytics.latestDeepAnalytics?.rhythmScore ?? 0).toFixed(0)}%`} />
-              <HeroMetric label="Focus Score" value={`${(analytics.latestDeepAnalytics?.focusScore ?? 0).toFixed(0)}%`} />
-              <HeroMetric label="Consistency" value={(analytics.latestDeepAnalytics?.cadenceCv ?? 0).toFixed(2)} />
+            <div className="mt-6 grid gap-3.5">
+              <HeroMetric
+                label="Rhythm Score"
+                value={`${(analytics.latestDeepAnalytics?.rhythmScore ?? 0).toFixed(0)}%`}
+              />
+              <HeroMetric
+                label="Focus Score"
+                value={`${(analytics.latestDeepAnalytics?.focusScore ?? 0).toFixed(0)}%`}
+              />
+              <HeroMetric
+                label="Consistency"
+                value={(analytics.latestDeepAnalytics?.cadenceCv ?? 0).toFixed(2)}
+              />
               <HeroMetric
                 label="Active Typing"
                 value={formatDuration(analytics.latestDeepAnalytics?.activeTypingSeconds ?? 0)}
@@ -324,18 +425,18 @@ export function AnalyticsView({
         </div>
       )}
 
-      {/* 4. Lifetime Stats Tab */}
+      {/* Lifetime Trends Tab */}
       {activeTab === "lifetime" && (
         <div className="animate-fade-in">
-          <Card className="p-8">
+          <Card className="p-7 sm:p-8">
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <h2 className="text-3xl font-bold tracking-tight">Lifetime Trends</h2>
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-2xl font-bold tracking-tight">Lifetime Trends</h2>
                 <InfoTooltip content={SECTION_DESCRIPTIONS.lifetime} trigger="click">
                   <InfoIcon className="h-4 w-4" />
                 </InfoTooltip>
               </div>
-              <div className="flex flex-wrap items-center gap-4">
+              <div className="flex flex-wrap items-center gap-3">
                 <div className="flex gap-1 rounded-full bg-[var(--panel-soft)] p-1">
                   <ToggleButton active={timeRange === "7"} onClick={() => setTimeRange("7")} label="7d" />
                   <ToggleButton active={timeRange === "30"} onClick={() => setTimeRange("30")} label="30d" />
@@ -345,16 +446,24 @@ export function AnalyticsView({
                 </div>
                 <div className="flex gap-1 rounded-full bg-[var(--panel-soft)] p-1">
                   <ToggleButton active={lifetimeMetric === "wpm"} onClick={() => setLifetimeMetric("wpm")} label="WPM" />
-                  <ToggleButton active={lifetimeMetric === "accuracy"} onClick={() => setLifetimeMetric("accuracy")} label="Accuracy" />
-                  <ToggleButton active={lifetimeMetric === "words"} onClick={() => setLifetimeMetric("words")} label="Words" />
+                  <ToggleButton
+                    active={lifetimeMetric === "accuracy"}
+                    onClick={() => setLifetimeMetric("accuracy")}
+                    label="Accuracy"
+                  />
+                  <ToggleButton
+                    active={lifetimeMetric === "words"}
+                    onClick={() => setLifetimeMetric("words")}
+                    label="Words"
+                  />
                 </div>
               </div>
             </div>
-            <div className="mt-12">
+            <div className="mt-8">
               <SessionGraph
                 points={lifetimePoints}
                 unit={lifetimeMetric === "wpm" ? "WPM" : lifetimeMetric === "accuracy" ? "%" : "Words"}
-                xAxisLabel="Time (Days)"
+                xAxisLabel="Calendar Date"
                 xAxisType="day"
               />
             </div>
@@ -362,89 +471,127 @@ export function AnalyticsView({
         </div>
       )}
 
-      {/* 5. Keyboard Heatmap Tab */}
+      {/* Keyboard Heatmap Tab */}
       {activeTab === "heatmap" && (
         <div className="space-y-6 animate-fade-in">
-          <Card className="p-8">
+          <Card className="p-7 sm:p-8">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <div className="flex items-center gap-3">
-                  <p className="text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">Keyboard Heatmap</p>
-                  {isShiftPressed && (
-                    <span className="rounded-full bg-[var(--accent)] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-black animate-in fade-in zoom-in duration-200">
-                      Shift Mode
-                    </span>
-                  )}
+                <div className="flex items-center gap-2.5">
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--text-muted)]">
+                    Keyboard Heatmap
+                  </p>
                   <InfoTooltip content={SECTION_DESCRIPTIONS.heatmap} trigger="click">
-                    <InfoIcon className="h-3.5 w-3.5" />
+                    <InfoIcon className="h-4 w-4" />
                   </InfoTooltip>
                 </div>
-                <h2 className="mt-3 text-3xl font-bold">Directional drift by key</h2>
+                <h2 className="mt-2 text-2xl font-bold">
+                  {heatmapMode === "accuracy" ? "Key-by-key accuracy" : "Directional finger drift"}
+                </h2>
               </div>
-              <div className="flex items-center gap-4">
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {/* Discoverable Shift Layer Button */}
+                <button
+                  type="button"
+                  onClick={() => setShiftPinned((v) => !v)}
+                  title="Toggle uppercase & shifted symbols (or hold Shift)"
+                  className={cn(
+                    "inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition",
+                    showShift
+                      ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                      : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:text-[var(--text)]",
+                  )}
+                >
+                  <ShiftIcon size={13} />
+                  <span>Shift</span>
+                </button>
+
                 <div className="flex rounded-full border border-[var(--border)] bg-[var(--panel-soft)] p-1">
-                  <button
-                    type="button"
+                  <ToggleButton
+                    active={heatmapView === "keyboard"}
                     onClick={() => setHeatmapView("keyboard")}
-                    className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-all duration-200 ${heatmapView === "keyboard"
-                        ? "bg-[var(--accent)] text-black shadow-sm"
-                        : "text-[var(--text-muted)] hover:text-[var(--text)]"
-                      }`}
-                  >
-                    Keyboard
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setHeatmapView("list")}
-                    className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-all duration-200 ${heatmapView === "list"
-                        ? "bg-[var(--accent)] text-black shadow-sm"
-                        : "text-[var(--text-muted)] hover:text-[var(--text)]"
-                      }`}
-                  >
-                    List
-                  </button>
+                    label="Keyboard"
+                  />
+                  <ToggleButton active={heatmapView === "list"} onClick={() => setHeatmapView("list")} label="List" />
                 </div>
+
                 {heatmapView === "keyboard" ? (
                   <div className="flex rounded-full border border-[var(--border)] bg-[var(--panel-soft)] p-1">
-                    <button
-                      type="button"
-                      onClick={() => setHeatmapMode("drift")}
-                      className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-all duration-200 ${heatmapMode === "drift"
-                          ? "bg-[var(--accent)] text-black shadow-sm"
-                          : "text-[var(--text-muted)] hover:text-[var(--text)]"
-                        }`}
-                    >
-                      Drift
-                    </button>
-                    <button
-                      type="button"
+                    <ToggleButton
+                      active={heatmapMode === "accuracy"}
                       onClick={() => setHeatmapMode("accuracy")}
-                      className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-all duration-200 ${heatmapMode === "accuracy"
-                          ? "bg-[var(--accent)] text-black shadow-sm"
-                          : "text-[var(--text-muted)] hover:text-[var(--text)]"
-                        }`}
-                    >
-                      Accuracy
-                    </button>
+                      label="Accuracy"
+                    />
+                    <ToggleButton
+                      active={heatmapMode === "drift"}
+                      onClick={() => setHeatmapMode("drift")}
+                      label="Drift"
+                    />
                   </div>
                 ) : (
                   <div className="flex gap-1 rounded-full bg-[var(--panel-soft)] p-1">
-                    <ToggleButton active={keyAccuracySortOrder === "asc"} onClick={() => setKeyAccuracySortOrder("asc")} label="Lowest First" />
-                    <ToggleButton active={keyAccuracySortOrder === "desc"} onClick={() => setKeyAccuracySortOrder("desc")} label="Highest First" />
+                    <ToggleButton
+                      active={keyAccuracySortOrder === "asc"}
+                      onClick={() => setKeyAccuracySortOrder("asc")}
+                      label="Lowest First"
+                    />
+                    <ToggleButton
+                      active={keyAccuracySortOrder === "desc"}
+                      onClick={() => setKeyAccuracySortOrder("desc")}
+                      label="Highest First"
+                    />
                   </div>
                 )}
-                <div className={cn(
-                  "rounded-full px-5 py-2 text-xs font-semibold tracking-wide text-[var(--text-muted)]",
-                  settings?.theme === "frosted-glass" || settings?.theme === "rainy-window" || settings?.theme === "nebula-drift" || settings?.theme === "satin-heart" || settings?.theme === "everfrost-silence"
-                    ? "liquid-glass-soft"
-                    : "border border-[var(--border)] bg-[var(--panel-soft)] backdrop-blur-md"
-                )}>
+
+                <span className="rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-muted)]">
                   {layout.name}
-                </div>
+                </span>
               </div>
             </div>
-            <div className="mt-10 grid gap-10 xl:grid-cols-[minmax(0,1fr)_340px]">
-              <div className={`flex items-center ${heatmapView === "keyboard" ? 'justify-center overflow-x-auto' : 'items-start'} rounded-[32px] border border-[var(--border)] bg-[var(--panel-soft)] p-8 shadow-inner`}>
+
+            {/* Color Scale Legend */}
+            {heatmapView === "keyboard" && (
+              <div className="mt-5 flex flex-wrap items-center gap-4 text-xs text-[var(--text-muted)]">
+                <span className="font-semibold">Scale:</span>
+                {heatmapMode === "accuracy" ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded-full bg-[var(--success)]/55" /> ≥97% Strong
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded-full bg-amber-400/60" /> 92–97% Moderate
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded-full bg-[var(--danger)]/65" /> &lt;92% Needs Practice
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded-full border border-dashed border-[var(--border)]" /> Untested
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded-full bg-[var(--panel-soft)] border border-[var(--border)]" /> Low Drift
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded-full bg-amber-400/55" /> Moderate Drift
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-3 w-3 rounded-full bg-[var(--danger)]/75" /> Frequent Drift
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="mt-6 grid gap-8 xl:grid-cols-[minmax(0,1fr)_330px]">
+              <div
+                className={cn(
+                  "flex rounded-[28px] border border-[var(--border)] bg-[var(--panel-soft)] p-6 sm:p-8 shadow-inner",
+                  heatmapView === "keyboard" ? "items-center justify-center overflow-x-auto" : "items-start",
+                )}
+              >
                 {heatmapView === "keyboard" ? (
                   <KeyboardHeatmap
                     layout={layout}
@@ -455,12 +602,12 @@ export function AnalyticsView({
                     onSelectKey={setSelectedKey}
                   />
                 ) : (
-                  <div className="w-full grid gap-4 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6 max-h-[600px] overflow-y-auto pr-2 custom-scrollbar">
+                  <div className="grid max-h-[540px] w-full grid-cols-2 gap-3.5 overflow-y-auto pr-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6">
                     {[...(analytics.keyAccuracies || [])]
-                      .filter(acc => {
+                      .filter((acc) => {
                         if (acc.total === 0) return false;
                         const isShiftChar = SHIFTED_CHARS.has(acc.key) || (acc.key >= "A" && acc.key <= "Z");
-                        return isShiftPressed ? isShiftChar : !isShiftChar;
+                        return showShift ? isShiftChar : !isShiftChar;
                       })
                       .sort((a, b) => {
                         const accA = a.correct / a.total;
@@ -476,32 +623,46 @@ export function AnalyticsView({
                         return (
                           <button
                             key={acc.key}
+                            type="button"
                             onClick={() => setSelectedKey(acc.key)}
-                            className={`group flex flex-col items-center justify-center rounded-[20px] border p-4 transition-all hover:border-[var(--accent)] hover:bg-[var(--panel)] ${
-                              isSelected ? 'border-[var(--accent)] bg-[var(--panel-soft)] shadow-[0_0_20px_rgba(138,173,244,0.15)]' : 'border-[var(--border)] bg-[var(--panel-soft)]'
-                            }`}
+                            className={cn(
+                              "flex flex-col items-center justify-center rounded-2xl border p-4 transition-all hover:border-[var(--accent)]",
+                              isSelected
+                                ? "border-[var(--accent)] bg-[var(--panel)] ring-2 ring-[var(--accent)]/40"
+                                : "border-[var(--border)] bg-[var(--panel-soft)]",
+                            )}
                           >
-                            <span className={`text-2xl font-bold tracking-tighter transition-colors ${
-                              isSelected ? 'text-[var(--accent)]' : 'text-[var(--text)] group-hover:text-[var(--accent)]'
-                            }`}>
-                              {acc.key === " " ? "Space" : (acc.key === "\n" || acc.key === "\r" || acc.key === "\r\n") ? "Enter" : acc.key === "\t" ? "Tab" : acc.key.trim() === "" ? "Space" : acc.key}
+                            <span className="font-mono text-xl font-bold text-[var(--text)]">
+                              {acc.key === " "
+                                ? "Space"
+                                : acc.key === "\n" || acc.key === "\r" || acc.key === "\r\n"
+                                  ? "Enter"
+                                  : acc.key === "\t"
+                                    ? "Tab"
+                                    : acc.key.trim() === ""
+                                      ? "Space"
+                                      : acc.key}
                             </span>
                             <span
-                              className={`mt-2 text-sm font-bold tabular-nums ${
-                                accuracy < 90 ? "text-[var(--danger)]" : accuracy >= 96 ? "text-[var(--success)]" : "text-[var(--accent)]"
-                              }`}
+                              className={cn(
+                                "mt-1.5 text-sm font-bold tabular-nums",
+                                accuracy < 92
+                                  ? "text-[var(--danger)]"
+                                  : accuracy >= 97
+                                    ? "text-[var(--success)]"
+                                    : "text-amber-400",
+                              )}
                             >
                               {accuracy.toFixed(1)}%
                             </span>
-                            <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-                              {acc.total} attempts
-                            </p>
+                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">{acc.total} hits</p>
                           </button>
                         );
                       })}
                   </div>
                 )}
               </div>
+
               <DirectionalPanel
                 layout={layout}
                 selectedKey={activeKey}
@@ -512,64 +673,135 @@ export function AnalyticsView({
             </div>
           </Card>
 
+          <Card className="p-7 sm:p-8">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--text-muted)]">
+                  Bigram Transitions
+                </p>
+                <InfoTooltip content={SECTION_DESCRIPTIONS.transitions} trigger="click">
+                  <InfoIcon className="h-4 w-4" />
+                </InfoTooltip>
+              </div>
 
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setExcludeSpaceTransitions((v) => !v)}
+                  className={cn(
+                    "rounded-full border px-3.5 py-1.5 text-xs font-semibold transition",
+                    excludeSpaceTransitions
+                      ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                      : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)]",
+                  )}
+                >
+                  {excludeSpaceTransitions ? "✓ Excluding Spacebar" : "Including Spacebar"}
+                </button>
 
-          <Card className="p-8">
-            <div className="flex items-center gap-3">
-              <p className="text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">Transition Tables</p>
-              <InfoTooltip content={SECTION_DESCRIPTIONS.transitions} trigger="click">
-                <InfoIcon className="h-3.5 w-3.5" />
-              </InfoTooltip>
+                {onStartSmartDrill && (
+                  <Button
+                    onClick={() => onStartSmartDrill(drillComboTargets)}
+                    className="h-9 gap-1.5 px-4 text-xs font-semibold"
+                  >
+                    <SparklesIcon size={13} />
+                    Practice Drill List →
+                  </Button>
+                )}
+              </div>
             </div>
-            <div className="mt-8 grid gap-6 lg:grid-cols-3">
-              <TransitionTable title="Fastest" rows={analytics.aggregateTransitions.fastest} description={SECTION_DESCRIPTIONS.fastest} />
-              <TransitionTable title="Slowest" rows={analytics.aggregateTransitions.slowest} description={SECTION_DESCRIPTIONS.slowest} />
-              <TransitionTable title="Drill List" rows={analytics.aggregateTransitions.errorProne} showErrorRate description={SECTION_DESCRIPTIONS.drills} />
+
+            <div className="mt-6 grid gap-5 lg:grid-cols-3">
+              <TransitionTable
+                title="Fastest"
+                rows={filterTransitionRows(analytics.aggregateTransitions.fastest).slice(0, 6)}
+                description={SECTION_DESCRIPTIONS.fastest}
+              />
+              <TransitionTable
+                title="Slowest"
+                rows={filterTransitionRows(analytics.aggregateTransitions.slowest).slice(0, 6)}
+                description={SECTION_DESCRIPTIONS.slowest}
+              />
+              <TransitionTable
+                title="Drill List"
+                rows={filterTransitionRows(analytics.aggregateTransitions.errorProne).slice(0, 6)}
+                showErrorRate
+                description={SECTION_DESCRIPTIONS.drills}
+              />
             </div>
           </Card>
         </div>
       )}
 
-      {/* 6. Recent Sessions Tab */}
+      {/* Session Log Tab */}
       {activeTab === "recent" && (
-        <Card className="p-8 animate-fade-in">
-          <div className="flex items-center gap-3">
-            <p className="text-xs uppercase tracking-[0.3em] text-[var(--text-muted)]">Recent Sessions</p>
-            <InfoTooltip content={SECTION_DESCRIPTIONS.recent} trigger="click">
-              <InfoIcon className="h-3.5 w-3.5" />
-            </InfoTooltip>
+        <Card className="p-7 sm:p-8 animate-fade-in">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--text-muted)]">Session Log</p>
+              <InfoTooltip content={SECTION_DESCRIPTIONS.recent} trigger="click">
+                <InfoIcon className="h-4 w-4" />
+              </InfoTooltip>
+            </div>
+            <span className="text-xs text-[var(--text-muted)]">
+              Showing {Math.min(visibleSessionCount, filteredSessionPoints.length)} of {filteredSessionPoints.length}
+            </span>
           </div>
-          <div className="mt-8 overflow-hidden rounded-[24px] border border-[var(--border)] bg-[var(--panel-soft)]">
+
+          <div className="mt-6 overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)]">
             <table className="w-full border-collapse text-left">
-              <thead className="bg-[var(--panel-soft)] text-xs uppercase tracking-[0.22em] text-[var(--text-muted)]">
+              <thead className="border-b border-[var(--border)] bg-[var(--panel-soft)] text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 <tr>
-                  <th className="px-6 py-4 font-semibold">Date</th>
-                  <th className="px-6 py-4 font-semibold">Title</th>
-                  <th className="px-6 py-4 font-semibold">Mode</th>
-                  <th className="px-6 py-4 font-semibold">WPM</th>
-                  <th className="px-6 py-4 font-semibold">XP</th>
+                  <th className="px-5 py-3.5">Date</th>
+                  <th className="px-5 py-3.5">Source</th>
+                  <th className="px-5 py-3.5">Mode</th>
+                  <th className="px-5 py-3.5">Duration</th>
+                  <th className="px-5 py-3.5">WPM</th>
+                  <th className="px-5 py-3.5">Accuracy</th>
+                  <th className="px-5 py-3.5">XP</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border)]">
-                {filteredSessionPoints.slice(0, 10).map((session) => (
-                  <tr key={session.id} className="group transition-colors hover:bg-[var(--panel)]">
-                    <td className="px-6 py-4 text-sm tabular-nums">
-                      {(() => {
-                        const date = new Date(session.startTime);
-                        return isNaN(date.getTime()) ? "Invalid Date" : date.toLocaleDateString();
-                      })()}
-                    </td>
-                    <td className="px-6 py-4 text-sm font-medium text-[var(--text-muted)] group-hover:text-[var(--text)]">{session.title}</td>
-                    <td className="px-6 py-4 text-xs font-bold uppercase tracking-widest text-[var(--accent)] opacity-70">
-                      {SOURCE_LABELS[session.source] || session.source}
-                    </td>
-                    <td className="px-6 py-4 text-sm font-semibold tabular-nums">{session.wpm.toFixed(1)}</td>
-                    <td className="px-6 py-4 text-sm font-semibold tabular-nums text-[var(--success)]">+{session.xpGained.toLocaleString()}</td>
-                  </tr>
-                ))}
+              <tbody className="divide-y divide-[var(--border)] text-sm">
+                {filteredSessionPoints.slice(0, visibleSessionCount).map((session) => {
+                  const date = new Date(session.startTime);
+                  return (
+                    <tr key={session.id} className="transition-colors hover:bg-[var(--panel)]">
+                      <td className="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-[var(--text-muted)]">
+                        {isNaN(date.getTime())
+                          ? "—"
+                          : date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+                      </td>
+                      <td className="max-w-[260px] truncate px-5 py-3.5 font-medium text-[var(--text)]">
+                        {session.title}
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
+                        {SOURCE_LABELS[session.source] || session.source}
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-xs tabular-nums text-[var(--text-muted)]">
+                        {formatDuration(session.durationSeconds)}
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 font-semibold tabular-nums">
+                        {session.wpm.toFixed(1)}
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 tabular-nums text-[var(--text-muted)]">
+                        {session.accuracy.toFixed(1)}%
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 font-semibold tabular-nums text-[var(--success)]">
+                        +{session.xpGained.toLocaleString()}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
+
+          {visibleSessionCount < filteredSessionPoints.length && (
+            <div className="mt-5 flex justify-center">
+              <Button variant="secondary" onClick={() => setVisibleSessionCount((c) => c + 15)}>
+                Show More Sessions ({filteredSessionPoints.length - visibleSessionCount} remaining)
+              </Button>
+            </div>
+          )}
         </Card>
       )}
     </div>
@@ -579,11 +811,14 @@ export function AnalyticsView({
 function TabButton({ active, onClick, label }: { active: boolean; onClick: () => void; label: string }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`px-8 py-3 rounded-[20px] text-sm font-bold tracking-tight transition-all duration-300 ${active
-          ? "bg-[var(--accent)] text-black shadow-lg shadow-[var(--accent)]/20"
-          : "text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--panel)]"
-        }`}
+      className={cn(
+        "rounded-full px-5 py-2 text-xs font-semibold transition-all duration-200",
+        active
+          ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
+          : "text-[var(--text-muted)] hover:bg-[var(--panel)] hover:text-[var(--text)]",
+      )}
     >
       {label}
     </button>
@@ -593,29 +828,30 @@ function TabButton({ active, onClick, label }: { active: boolean; onClick: () =>
 function ToggleButton({ active, onClick, label }: { active: boolean; onClick: () => void; label: string }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all ${active
-          ? "bg-[var(--accent)] text-black"
-          : "text-[var(--text-muted)] hover:text-[var(--text)]"
-        }`}
+      className={cn(
+        "rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all",
+        active
+          ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+          : "text-[var(--text-muted)] hover:text-[var(--text)]",
+      )}
     >
       {label}
     </button>
   );
 }
 
-
 function HeroMetric({ label, value }: { label: string; value: string }) {
-  const description = METRIC_DESCRIPTIONS[label] || "Description not available.";
+  const description = METRIC_DESCRIPTIONS[label] || "Metric summary.";
 
   return (
-    <InfoTooltip content={description} trigger="hover" maxWidth="280px" className="w-full">
-      <div className="group relative w-full cursor-help overflow-hidden rounded-[24px] border border-[var(--border)] bg-[var(--panel-soft)] px-6 py-6 transition-all hover:border-[var(--accent)] hover:bg-[var(--panel)]">
-        <div className="absolute -right-4 -top-4 h-12 w-12 rounded-full bg-[var(--accent)] opacity-0 blur-xl transition-opacity group-hover:opacity-20" />
-        <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[var(--text-muted)] group-hover:text-[var(--accent)] transition-colors">
+    <InfoTooltip content={description} trigger="hover" maxWidth="260px" className="w-full">
+      <div className="group relative w-full cursor-help overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] px-5 py-4 transition-all hover:border-[var(--accent)] hover:bg-[var(--panel)]">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)] group-hover:text-[var(--accent)]">
           {label}
         </p>
-        <p className="mt-4 text-3xl font-bold tracking-tight">{value}</p>
+        <p className="mt-2.5 text-2xl font-bold tracking-tight tabular-nums sm:text-3xl">{value}</p>
       </div>
     </InfoTooltip>
   );
@@ -625,27 +861,36 @@ function SessionGraph({
   points,
   unit = "WPM",
   xAxisLabel = "Time (Seconds)",
-  xAxisType = "time"
+  xAxisType = "time",
 }: {
-  points: WpmSample[];
+  points: ChartPointInput[];
   unit?: string;
   xAxisLabel?: string;
   xAxisType?: "time" | "day";
 }) {
+  const uid = useId().replace(/:/g, "");
+  const lineGradId = `analytics-line-${uid}`;
+  const areaGradId = `analytics-area-${uid}`;
+  const glowId = `analytics-glow-${uid}`;
+
   const width = 940;
-  const height = 340;
-  const padding = { top: 30, right: 30, bottom: 50, left: 70 };
+  const height = 320;
+  const padding = { top: 26, right: 28, bottom: 48, left: 66 };
   const [hoveredPointIndex, setHoveredPointIndex] = useState<number | null>(null);
 
   if (points.length === 0) {
-    return <div className="flex h-[320px] items-center justify-center text-sm font-medium text-[var(--text-muted)]">No data available for this range.</div>;
+    return (
+      <div className="flex h-[280px] items-center justify-center text-sm font-medium text-[var(--text-muted)]">
+        No data available for this range.
+      </div>
+    );
   }
 
   const minAt = points[0]?.at ?? 0;
   const maxAt = points[points.length - 1]?.at ?? minAt + 1;
   const values = points.map((point) => point.value);
   const minValue = 0;
-  const maxValue = values.length > 0 ? Math.max(...values, unit === "%" ? 100 : 80) : (unit === "%" ? 100 : 80);
+  const maxValue = values.length > 0 ? Math.max(...values, unit === "%" ? 100 : 80) : unit === "%" ? 100 : 80;
 
   const chartPoints = points.map((point) => ({
     x: padding.left + ((point.at - minAt) / Math.max(maxAt - minAt, 0.0001)) * (width - padding.left - padding.right),
@@ -653,7 +898,7 @@ function SessionGraph({
       height -
       padding.bottom -
       ((point.value - minValue) / Math.max(maxValue - minValue, 1)) * (height - padding.top - padding.bottom),
-    raw: point
+    raw: point,
   }));
 
   const pointsToPath = (pts: { x: number; y: number }[]) => {
@@ -666,7 +911,6 @@ function SessionGraph({
     const rect = svg.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width) * width;
 
-    // Find closest point
     let closestIndex = 0;
     let minDistance = Math.abs(chartPoints[0].x - x);
 
@@ -684,29 +928,28 @@ function SessionGraph({
   const hoveredPoint = hoveredPointIndex !== null ? chartPoints[hoveredPointIndex] : null;
 
   return (
-    <div className="relative group/graph">
+    <div className="relative">
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="h-[340px] w-full overflow-visible cursor-crosshair"
+        className="h-[320px] w-full cursor-crosshair overflow-visible"
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoveredPointIndex(null)}
       >
         <defs>
-          <linearGradient id="lineGradient" x1="0" y1="0" x2="1" y2="0">
+          <linearGradient id={lineGradId} x1="0" y1="0" x2="1" y2="0">
             <stop offset="0%" stopColor="var(--accent)" />
             <stop offset="100%" stopColor="color-mix(in srgb, var(--accent) 75%, white)" />
           </linearGradient>
-          <linearGradient id="areaGradient" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.15" />
+          <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.18" />
             <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
           </linearGradient>
-          <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="4" result="blur" />
+          <filter id={glowId} x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="3.5" result="blur" />
             <feComposite in="SourceGraphic" in2="blur" operator="over" />
           </filter>
         </defs>
 
-        {/* Y-Axis Grid Lines & Numbers */}
         {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
           const y = height - padding.bottom - ratio * (height - padding.top - padding.bottom);
           const val = Math.round(minValue + ratio * (maxValue - minValue));
@@ -720,52 +963,52 @@ function SessionGraph({
                 stroke="var(--border)"
                 strokeDasharray="5 8"
                 strokeWidth="1"
-                opacity="0.3"
+                opacity="0.4"
               />
               <text
-                x={padding.left - 15}
+                x={padding.left - 14}
                 y={y}
                 textAnchor="end"
                 alignmentBaseline="middle"
-                className="fill-[var(--text-muted)] text-[10px] font-bold tabular-nums"
+                className="fill-[var(--text-muted)] text-[11px] font-semibold tabular-nums"
               >
-                {val}{ratio === 1 ? unit : ""}
+                {val}
+                {ratio === 1 ? ` ${unit}` : ""}
               </text>
             </g>
           );
         })}
 
-        {/* X-Axis Labels */}
         {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
           const x = padding.left + ratio * (width - padding.left - padding.right);
           let label = "";
           if (xAxisType === "time") {
             label = `${(((maxAt - minAt) * ratio) / 1000).toFixed(1)}s`;
           } else {
-            label = `${Math.round((maxAt - minAt) * ratio)}d`;
+            const idx = Math.min(points.length - 1, Math.round(ratio * (points.length - 1)));
+            label = points[idx]?.label ?? `Day ${Math.round((maxAt - minAt) * ratio)}`;
           }
 
           return (
             <text
               key={`x-${ratio}`}
               x={x}
-              y={height - padding.bottom + 25}
+              y={height - padding.bottom + 22}
               textAnchor="middle"
-              className="fill-[var(--text-muted)] text-[10px] font-bold tabular-nums"
+              className="fill-[var(--text-muted)] text-[11px] font-semibold tabular-nums"
             >
               {label}
             </text>
           );
         })}
 
-        {/* Axis Lines */}
         <line
           x1={padding.left}
           x2={padding.left}
           y1={padding.top}
           y2={height - padding.bottom}
           stroke="var(--border)"
-          strokeWidth="2"
+          strokeWidth="1.5"
           opacity="0.5"
         />
         <line
@@ -774,100 +1017,71 @@ function SessionGraph({
           y1={height - padding.bottom}
           y2={height - padding.bottom}
           stroke="var(--border)"
-          strokeWidth="2"
+          strokeWidth="1.5"
           opacity="0.5"
         />
 
-        {/* The Graph Area */}
         {chartPoints.length > 1 && (
           <path
             d={`${pointsToPath(chartPoints)} L ${chartPoints[chartPoints.length - 1].x},${height - padding.bottom} L ${chartPoints[0].x},${height - padding.bottom} Z`}
-            fill="url(#areaGradient)"
+            fill={`url(#${areaGradId})`}
           />
         )}
 
-        {/* The Graph Path */}
         {chartPoints.length > 1 ? (
           <path
             fill="none"
-            stroke="url(#lineGradient)"
-            strokeWidth="5"
+            stroke={`url(#${lineGradId})`}
+            strokeWidth="4"
             strokeLinecap="round"
             strokeLinejoin="round"
             d={pointsToPath(chartPoints)}
-            filter="url(#glow)"
+            filter={`url(#${glowId})`}
           />
         ) : chartPoints.length === 1 ? (
-          <circle cx={chartPoints[0].x} cy={chartPoints[0].y} r="5" fill="var(--accent)" filter="url(#glow)" />
+          <circle cx={chartPoints[0].x} cy={chartPoints[0].y} r="5" fill="var(--accent)" />
         ) : null}
 
-        {/* Hover Interaction Elements */}
         {hoveredPoint && (
-          <g className="animate-in fade-in duration-200">
-            {/* Vertical Guide Line */}
+          <g>
             <line
               x1={hoveredPoint.x}
               x2={hoveredPoint.x}
               y1={padding.top}
               y2={height - padding.bottom}
               stroke="var(--accent)"
-              strokeWidth="2"
+              strokeWidth="1.5"
               strokeDasharray="4 4"
-              opacity="0.5"
+              opacity="0.6"
             />
-
-            {/* Active Data Point */}
-            <circle
-              cx={hoveredPoint.x}
-              cy={hoveredPoint.y}
-              r="6"
-              fill="var(--accent)"
-              className="drop-shadow-[0_0_10px_var(--accent)]"
-            />
-            <circle
-              cx={hoveredPoint.x}
-              cy={hoveredPoint.y}
-              r="12"
-              fill="var(--accent)"
-              opacity="0.15"
-            />
-
-            {/* Hover Data Bubble */}
+            <circle cx={hoveredPoint.x} cy={hoveredPoint.y} r="5.5" fill="var(--accent)" />
+            <circle cx={hoveredPoint.x} cy={hoveredPoint.y} r="11" fill="var(--accent)" opacity="0.18" />
             <foreignObject
-              x={hoveredPoint.x > width - 150 ? hoveredPoint.x - 140 : hoveredPoint.x + 10}
-              y={hoveredPoint.y - 60}
-              width="130"
-              height="50"
+              x={hoveredPoint.x > width - 160 ? hoveredPoint.x - 150 : hoveredPoint.x + 12}
+              y={Math.max(8, hoveredPoint.y - 58)}
+              width="142"
+              height="54"
               className="pointer-events-none"
             >
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--panel-popout)] px-3 py-2 shadow-2xl backdrop-blur-xl">
-                <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">
-                  {xAxisType === "time" ? `${((hoveredPoint.raw.at - minAt) / 1000).toFixed(1)}s` : `Day ${Math.round(hoveredPoint.raw.at)}`}
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--panel-popout)] px-3 py-2 shadow-xl">
+                <p className="text-[11px] font-semibold text-[var(--text-muted)]">
+                  {xAxisType === "time"
+                    ? `${((hoveredPoint.raw.at - minAt) / 1000).toFixed(1)}s`
+                    : (hoveredPoint.raw.label ?? `Day ${Math.round(hoveredPoint.raw.at)}`)}
                 </p>
-                <p className="mt-0.5 text-lg font-bold tabular-nums text-[var(--accent)]">
-                  {hoveredPoint.raw.value.toFixed(1)}
-                  <span className="ml-1 text-xs text-[var(--text-muted)]">{unit}</span>
+                <p className="text-base font-bold tabular-nums text-[var(--accent)]">
+                  {hoveredPoint.raw.value.toFixed(1)} <span className="text-xs text-[var(--text-muted)]">{unit}</span>
                 </p>
               </div>
             </foreignObject>
           </g>
         )}
 
-        {/* Axis Titles */}
-        <text
-          x={padding.left - 60}
-          y={height / 2}
-          transform={`rotate(-90, ${padding.left - 60}, ${height / 2})`}
-          textAnchor="middle"
-          className="fill-[var(--text-muted)] text-[9px] font-bold uppercase tracking-[0.2em]"
-        >
-          {unit}
-        </text>
         <text
           x={width / 2}
-          y={height - 5}
+          y={height - 4}
           textAnchor="middle"
-          className="fill-[var(--text-muted)] text-[9px] font-bold uppercase tracking-[0.2em]"
+          className="fill-[var(--text-muted)] text-[11px] font-semibold uppercase tracking-[0.14em]"
         >
           {xAxisLabel}
         </text>
@@ -896,44 +1110,82 @@ function KeyboardHeatmap({
     counts.set(pair.expected, (counts.get(pair.expected) ?? 0) + pair.count);
   }
   const peak = Math.max(...counts.values(), 1);
-  const offsets = [0, 25, 42, 60];
+  const offsets = [0, 22, 38, 56];
 
   const accuracyMap = new Map<string, { correct: number; total: number }>();
-  if (keyAccuracies) {
-    for (const acc of keyAccuracies) {
-      accuracyMap.set(acc.key, { correct: acc.correct, total: acc.total });
-    }
+  for (const acc of keyAccuracies || []) {
+    accuracyMap.set(acc.key, { correct: acc.correct, total: acc.total });
   }
 
+  const resolveKeyStyle = (key: string) => {
+    const accObj = accuracyMap.get(key) || accuracyMap.get(key.toLowerCase());
+    const total = accObj?.total ?? 0;
+    const hasData = total > 0;
+    const accuracy = hasData ? (accObj!.correct / total) * 100 : 100;
+    const count = counts.get(key) ?? 0;
+
+    if (mode === "accuracy") {
+      if (!hasData) {
+        return { bg: "transparent", dashed: true, textClass: "text-[var(--text-muted)]/60" };
+      }
+      if (accuracy >= 97) {
+        return {
+          bg: "color-mix(in srgb, var(--success) 24%, var(--panel))",
+          dashed: false,
+          textClass: "text-[var(--text)]",
+        };
+      }
+      if (accuracy >= 92) {
+        return {
+          bg: "rgba(251, 191, 36, 0.24)",
+          dashed: false,
+          textClass: "text-[var(--text)]",
+        };
+      }
+      return {
+        bg: "color-mix(in srgb, var(--danger) 38%, var(--panel))",
+        dashed: false,
+        textClass: "text-[var(--text)]",
+      };
+    }
+
+    const driftRatio = count / peak;
+    if (count === 0) {
+      return { bg: "var(--panel)", dashed: false, textClass: "text-[var(--text-muted)]" };
+    }
+    if (driftRatio < 0.4) {
+      return { bg: "rgba(251, 191, 36, 0.24)", dashed: false, textClass: "text-[var(--text)]" };
+    }
+    return {
+      bg: `color-mix(in srgb, var(--danger) ${Math.round(35 + driftRatio * 45)}%, var(--panel))`,
+      dashed: false,
+      textClass: "text-[var(--text)]",
+    };
+  };
+
+  const spaceStyle = resolveKeyStyle(" ");
+  const isSpaceActive = selectedKey === " ";
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       {layout.rows.map((row, rowIndex) => (
-        <div key={`${row}-${rowIndex}`} className="flex gap-3" style={{ paddingLeft: `${offsets[rowIndex] ?? 0}px` }}>
+        <div key={`${row}-${rowIndex}`} className="flex gap-2.5" style={{ paddingLeft: `${offsets[rowIndex] ?? 0}px` }}>
           {[...row].map((key) => {
-            const accObj = accuracyMap.get(key) || accuracyMap.get(key.toLowerCase());
-            const total = accObj?.total ?? 0;
-            const hasData = total > 0;
-            const accuracy = hasData ? accObj!.correct / total : 1;
-
-            const count = counts.get(key) ?? 0;
-            const intensity = mode === "accuracy" ? (hasData ? 1 - accuracy : 0) : count / peak;
             const isActive = selectedKey === key;
-
-            const bg = isActive
-              ? "var(--accent)"
-              : `color-mix(in srgb, var(--accent) ${Math.round(intensity * 70)}%, rgba(255,255,255,0.03))`;
+            const style = resolveKeyStyle(key);
 
             return (
               <button
                 key={`${rowIndex}-${key}`}
                 type="button"
                 onClick={() => onSelectKey(key)}
-                className={`flex h-14 w-14 items-center justify-center rounded-[18px] border text-base font-bold transition-all duration-200 hover:scale-110 active:scale-95 ${isActive ? "z-10 border-[var(--accent)] text-[var(--text)] shadow-[0_0_20px_rgba(138,173,244,0.5)] scale-110" : "border-[var(--border)] text-[var(--text-muted)]"
-                  }`}
-                style={{
-                  background: bg,
-                  color: isActive ? "black" : undefined
-                }}
+                className={cn(
+                  "flex h-[52px] w-[52px] items-center justify-center rounded-2xl border font-mono text-sm font-bold transition-all duration-150 hover:scale-105",
+                  style.dashed ? "border-dashed border-[var(--border)]" : "border-[var(--border)]",
+                  style.textClass,
+                  isActive && "z-10 scale-105 border-[var(--accent)] ring-2 ring-[var(--accent)]",
+                )}
+                style={{ width: 52, height: 52, background: style.bg }}
               >
                 {key}
               </button>
@@ -941,10 +1193,26 @@ function KeyboardHeatmap({
           })}
         </div>
       ))}
+
+      {/* Spacebar Row */}
+      <div className="mt-1 flex justify-center">
+        <button
+          type="button"
+          onClick={() => onSelectKey(" ")}
+          className={cn(
+            "flex h-12 w-72 items-center justify-center rounded-2xl border text-xs font-semibold uppercase tracking-widest transition-all hover:scale-[1.02]",
+            spaceStyle.dashed ? "border-dashed border-[var(--border)]" : "border-[var(--border)]",
+            spaceStyle.textClass,
+            isSpaceActive && "border-[var(--accent)] ring-2 ring-[var(--accent)]",
+          )}
+          style={{ background: spaceStyle.bg }}
+        >
+          Space
+        </button>
+      </div>
     </div>
   );
 }
-
 
 function DirectionalPanel({
   layout,
@@ -961,39 +1229,57 @@ function DirectionalPanel({
 }) {
   const positions = useMemo(() => buildKeyPositions(layout), [layout]);
   const selectedPosition = selectedKey ? positions.get(selectedKey) : null;
+  const displayKeyLabel = selectedKey === " " ? "Space" : selectedKey;
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-[32px] border border-[var(--border)] bg-[var(--panel-soft)] p-6 backdrop-blur-sm">
-        <div className="flex items-center gap-2">
-          <p className="text-xs font-bold uppercase tracking-[0.24em] text-[var(--text-muted)]">
-            {mode === "accuracy" ? "Key Accuracy" : "Directional Vectors"}
-          </p>
-          <InfoTooltip content={mode === "accuracy" ? "The accuracy percentage for the selected key." : SECTION_DESCRIPTIONS.vectors} trigger="click">
-            <InfoIcon className="h-3 w-3" />
-          </InfoTooltip>
+    <div className="space-y-4">
+      <div className="rounded-[26px] border border-[var(--border)] bg-[var(--panel-soft)] p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)]">
+              {mode === "accuracy" ? "Selected Key" : "Drift Vectors"}
+            </p>
+            <InfoTooltip
+              content={
+                mode === "accuracy"
+                  ? "Exact accuracy percentage and hit count for the selected key."
+                  : SECTION_DESCRIPTIONS.vectors
+              }
+              trigger="click"
+            >
+              <InfoIcon className="h-3.5 w-3.5" />
+            </InfoTooltip>
+          </div>
+          {displayKeyLabel && (
+            <span className="rounded-lg border border-[var(--border)] bg-[var(--panel)] px-2.5 py-0.5 font-mono text-xs font-bold text-[var(--accent)]">
+              {displayKeyLabel}
+            </span>
+          )}
         </div>
-        <div className="relative mt-6 flex h-[180px] items-center justify-center rounded-2xl bg-[var(--panel-soft)] overflow-hidden">
+
+        <div className="relative mt-4 flex h-[168px] items-center justify-center overflow-hidden rounded-2xl bg-[var(--panel)]">
           {mode === "accuracy" ? (
             selectedKey ? (
               (() => {
-                const accObj = keyAccuracies?.find(a => a.key === selectedKey);
+                const accObj =
+                  keyAccuracies?.find((a) => a.key === selectedKey) ??
+                  keyAccuracies?.find((a) => a.key === selectedKey.toLowerCase());
                 const total = accObj?.total ?? 0;
-                const accuracy = total > 0 ? (accObj!.correct / total) * 100 : 100;
+                const accuracy = total > 0 ? (accObj!.correct / total) * 100 : null;
                 return (
-                  <div className="flex flex-col items-center gap-2 animate-fade-in">
-                    <span className="text-5xl font-black tracking-tight text-[var(--text)]">
-                      {accuracy.toFixed(1)}%
+                  <div className="flex flex-col items-center gap-1.5 animate-fade-in">
+                    <span className="text-4xl font-bold tabular-nums text-[var(--text)]">
+                      {accuracy !== null ? `${accuracy.toFixed(1)}%` : "Untested"}
                     </span>
-                    <span className="text-xs font-medium text-[var(--text-muted)]">
-                      {accObj?.correct ?? 0} / {total} correct attempts
+                    <span className="text-xs text-[var(--text-muted)]">
+                      {total > 0 ? `${accObj?.correct ?? 0} / ${total} correct hits` : "No keystrokes recorded yet"}
                     </span>
                   </div>
                 );
               })()
             ) : (
-              <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-xs font-medium leading-relaxed text-[var(--text-muted)] opacity-50">
-                Select a key from the heatmap to view accuracy.
+              <p className="px-6 text-center text-xs text-[var(--text-muted)]">
+                Select any key on the keyboard to inspect its accuracy.
               </p>
             )
           ) : (
@@ -1001,9 +1287,12 @@ function DirectionalPanel({
               <svg viewBox="0 0 220 160" className="h-full w-full">
                 {selectedPosition && (
                   <>
-                    <circle cx={selectedPosition.x} cy={selectedPosition.y} r="10" fill="var(--accent)" className="animate-pulse" />
+                    <circle cx={selectedPosition.x} cy={selectedPosition.y} r="9" fill="var(--accent)" />
                     {drifts.map((drift) => {
-                      const target = positions.get(drift.typed);
+                      const target =
+                        positions.get(drift.typed) ??
+                        positions.get(drift.typed.toLowerCase()) ??
+                        positions.get(drift.typed.toUpperCase());
                       if (!target) return null;
                       return (
                         <g key={`${drift.expected}-${drift.typed}`}>
@@ -1014,7 +1303,7 @@ function DirectionalPanel({
                             y2={target.y}
                             stroke="var(--accent)"
                             strokeWidth={Math.max(2, drift.count / 4)}
-                            opacity="0.6"
+                            opacity="0.65"
                             strokeLinecap="round"
                           />
                           <circle cx={target.x} cy={target.y} r="5" fill="var(--danger)" />
@@ -1025,8 +1314,8 @@ function DirectionalPanel({
                 )}
               </svg>
               {!selectedKey && (
-                <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-xs font-medium leading-relaxed text-[var(--text-muted)] opacity-50">
-                  Select a key from the heatmap to view drift vectors.
+                <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-xs text-[var(--text-muted)]">
+                  Select a key to inspect directional drift vectors.
                 </p>
               )}
             </>
@@ -1034,40 +1323,35 @@ function DirectionalPanel({
         </div>
       </div>
 
-
-      <div className="rounded-[32px] border border-[var(--border)] bg-[var(--panel-soft)] p-6 backdrop-blur-sm">
+      <div className="rounded-[26px] border border-[var(--border)] bg-[var(--panel-soft)] p-5">
         <div className="flex items-center gap-2">
-          <p className="text-xs font-bold uppercase tracking-[0.24em] text-[var(--text-muted)]">Top Misses</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)]">Top Substitutions</p>
           <InfoTooltip content={SECTION_DESCRIPTIONS.misses} trigger="click">
-            <InfoIcon className="h-3 w-3" />
+            <InfoIcon className="h-3.5 w-3.5" />
           </InfoTooltip>
         </div>
-        <div className="mt-6 space-y-3">
-          {Array.from({ length: 5 }).map((_, i) => {
-            const drift = selectedKey ? drifts[i] : null;
-            if (drift) {
-              return (
-                <div key={`${drift.expected}-${drift.typed}`} className="flex h-[48px] items-center justify-between rounded-[20px] border border-[var(--border)] bg-[var(--panel-soft)] px-5 text-sm font-medium transition-all">
-                  <span className="flex items-center gap-2">
-                    <span className="text-[var(--text-muted)]">{drift.expected}</span>
-                    <span className="text-[var(--accent)]">→</span>
-                    <span>{drift.typed}</span>
-                  </span>
-                  <span className="rounded-full bg-[var(--danger)]/10 px-3 py-1 text-[10px] font-bold text-[var(--danger)] leading-none flex items-center h-6">
-                    {drift.count}
-                  </span>
-                </div>
-              );
-            }
-            return (
-              <div key={`empty-${i}`} className="flex h-[48px] items-center justify-between rounded-[20px] border border-[var(--border)] bg-[var(--panel-soft)] px-5 text-sm font-medium opacity-30">
-                <span className="text-[var(--text-muted)] italic">
-                  {selectedKey ? "no drift recorded" : "select a key"}
+        <div className="mt-4 space-y-2.5">
+          {drifts.length > 0 ? (
+            drifts.slice(0, 5).map((drift) => (
+              <div
+                key={`${drift.expected}-${drift.typed}`}
+                className="flex h-11 items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--panel)] px-4 text-sm font-medium"
+              >
+                <span className="flex items-center gap-2 font-mono">
+                  <span className="text-[var(--text-muted)]">{drift.expected === " " ? "␣" : drift.expected}</span>
+                  <span className="text-[var(--accent)]">→</span>
+                  <span>{drift.typed === " " ? "␣" : drift.typed}</span>
                 </span>
-                <span className="text-[var(--text-muted)] opacity-50">—</span>
+                <span className="rounded-full bg-[var(--danger)]/15 px-2.5 py-0.5 text-xs font-bold tabular-nums text-[var(--danger)]">
+                  {drift.count}×
+                </span>
               </div>
-            );
-          })}
+            ))
+          ) : (
+            <div className="flex h-24 items-center justify-center rounded-2xl border border-dashed border-[var(--border)] text-xs text-[var(--text-muted)]">
+              {selectedKey ? "No recorded substitutions for this key." : "Select a key to view substitutions."}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -1086,32 +1370,48 @@ function TransitionTable({
   description: string;
 }) {
   return (
-    <div className="flex flex-col rounded-[32px] border border-[var(--border)] bg-[var(--panel-soft)] p-6">
+    <div className="flex flex-col rounded-[26px] border border-[var(--border)] bg-[var(--panel-soft)] p-5">
       <div className="flex items-center gap-2">
-        <p className="text-sm font-bold uppercase tracking-widest text-[var(--text-muted)]">{title}</p>
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-[var(--text-muted)]">{title}</p>
         <InfoTooltip content={description} trigger="click">
-          <InfoIcon className="h-3 w-3" />
+          <InfoIcon className="h-3.5 w-3.5" />
         </InfoTooltip>
       </div>
-      <div className="mt-6 flex-1 space-y-3">
+      <div className="mt-4 flex-1 space-y-2.5">
         {rows.length > 0 ? (
           rows.map((row) => (
-            <div key={row.combo} className="group flex items-center justify-between rounded-[20px] border border-[var(--border)] bg-[var(--panel-soft)] px-5 py-4 transition-all hover:bg-[var(--panel)]">
+            <div
+              key={row.combo}
+              className="flex items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--panel)] px-4 py-3"
+            >
               <div>
-                <span className="text-xl font-bold tracking-tighter text-[var(--text)]">{row.combo.replace(/ /g, "␣")}</span>
-                <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">{row.samples} samples</p>
+                <span className="font-mono text-base font-bold text-[var(--text)]">
+                  {row.combo.replace(/ /g, "␣")}
+                </span>
+                <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{row.samples} samples</p>
               </div>
               <div className="text-right">
-                <span className={`text-sm font-bold tabular-nums ${showErrorRate ? (row.errorRate > 0.1 ? 'text-[var(--danger)]' : 'text-[var(--success)]') : 'text-[var(--accent)]'}`}>
+                <span
+                  className={cn(
+                    "text-sm font-bold tabular-nums",
+                    showErrorRate
+                      ? row.errorRate > 0.1
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--success)]"
+                      : "text-[var(--accent)]",
+                  )}
+                >
                   {showErrorRate ? `${Math.round(row.errorRate * 100)}%` : `${row.averageMs.toFixed(0)}ms`}
                 </span>
-                <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-[var(--text-muted)]">{showErrorRate ? 'Error Rate' : 'Average'}</p>
+                <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                  {showErrorRate ? "Error Rate" : "Avg Speed"}
+                </p>
               </div>
             </div>
           ))
         ) : (
-          <div className="flex h-32 items-center justify-center text-xs font-medium text-[var(--text-muted)] opacity-50">
-            Awaiting more data...
+          <div className="flex h-28 items-center justify-center text-xs text-[var(--text-muted)]">
+            Awaiting more non-space bigram samples…
           </div>
         )}
       </div>
@@ -1126,9 +1426,10 @@ function buildKeyPositions(layout: KeyboardLayoutDefinition) {
     [...row].forEach((key, keyIndex) => {
       positions.set(key, {
         x: 25 + (offsets[rowIndex] ?? 0) + keyIndex * 13,
-        y: 35 + rowIndex * 30,
+        y: 30 + rowIndex * 28,
       });
     });
   });
+  positions.set(" ", { x: 110, y: 142 });
   return positions;
 }

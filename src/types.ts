@@ -77,8 +77,14 @@ export type TypeTestDuration = (typeof TYPE_TEST_DURATIONS)[number];
 /**
  * Difficulty levels for practice word banks.
  */
-export const PRACTICE_WORD_BANK_TYPES = ["easy", "medium", "hard"] as const;
+export const PRACTICE_WORD_BANK_TYPES = ["easy", "medium", "hard", "smart"] as const;
 export type PracticeWordBankType = (typeof PRACTICE_WORD_BANK_TYPES)[number];
+
+/**
+ * Visual & particle effects intensity levels.
+ */
+export const EFFECTS_INTENSITIES = ["full", "subtle", "off"] as const;
+export type EffectsIntensity = (typeof EFFECTS_INTENSITIES)[number];
 
 
 /**
@@ -223,6 +229,30 @@ export interface AppSettings {
   practiceWordBankType: PracticeWordBankType;
   errorColor: string;
   successColor: string;
+  effectsIntensity: EffectsIntensity;
+}
+
+/**
+ * Outcome metadata for a Versus bot race.
+ */
+export interface VersusRaceResult {
+  won: boolean;
+  tied?: boolean;
+  botWpm: number;
+  wordDelta: number;
+}
+
+/**
+ * Global toast notification item.
+ */
+export interface ToastItem {
+  id: string;
+  variant: "error" | "info" | "success" | "loading";
+  title: string;
+  description?: string;
+  actionLabel?: string;
+  onAction?: () => void;
+  durationMs?: number;
 }
 
 

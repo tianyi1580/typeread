@@ -87,7 +87,7 @@ export function Titlebar() {
 
         {/* App Title - Now also a drag target */}
         <div data-tauri-drag-region className="flex-1 flex h-full items-center justify-center">
-          <span data-tauri-drag-region className="text-[9px] font-bold uppercase tracking-[0.3em] text-[var(--text-muted)] opacity-60 group-hover:opacity-80 transition-opacity">
+          <span data-tauri-drag-region className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--text-muted)] opacity-70 group-hover:opacity-95 transition-opacity">
             TypeRead
           </span>
         </div>

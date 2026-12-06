@@ -1,31 +1,27 @@
 import { useEffect, useState } from "react";
 import { clamp } from "../lib/utils";
 import { Button } from "./ui/button";
-import { Card } from "./ui/card";
+import { Modal } from "./ui/modal";
+import { CloseIcon } from "./ui/icons";
 
-const MIN_BOT_CPM = 50;
-const MAX_BOT_CPM = 1000;
+const MIN_BOT_WPM = 10;
+const MAX_BOT_WPM = 200;
+const PRESET_WPMS = [40, 60, 80, 100, 120] as const;
 
-function clampBotCpm(value: number) {
-  return clamp(Math.round(value), MIN_BOT_CPM, MAX_BOT_CPM);
+function clampBotWpm(value: number) {
+  return clamp(Math.round(value), MIN_BOT_WPM, MAX_BOT_WPM);
 }
 
-/**
- * Properties for the VersusConfigModal component.
- */
 interface VersusConfigModalProps {
-  /** Whether the modal is open. */
   isOpen: boolean;
-  /** Callback to close the modal. */
   onClose: () => void;
-  /** Callback to start the race with the configured bot speed. */
+  /** Starts the race with the configured bot speed in CPM (WPM * 5). */
   onStart: (cpm: number) => void;
   /** Current configured bot speed in CPM. */
   currentCpm: number;
   /** User's average speed in WPM. */
   averageWpm: number;
 }
-
 
 export function VersusConfigModal({
   isOpen,
@@ -34,112 +30,116 @@ export function VersusConfigModal({
   currentCpm,
   averageWpm,
 }: VersusConfigModalProps) {
-  const [cpm, setCpm] = useState(() => clampBotCpm(currentCpm));
-  const averageCpm = clampBotCpm(averageWpm * 5);
+  const [wpm, setWpm] = useState(() => clampBotWpm(currentCpm / 5));
+  const userAverageWpm = clampBotWpm(averageWpm > 0 ? averageWpm : 60);
 
   useEffect(() => {
     if (isOpen) {
-      setCpm(clampBotCpm(currentCpm));
+      setWpm(clampBotWpm(currentCpm / 5));
     }
   }, [currentCpm, isOpen]);
 
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      } else if (event.key === "Enter") {
-        event.preventDefault();
-        onStart(clampBotCpm(cpm));
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose, onStart, cpm]);
-
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-      <div 
-        className="absolute inset-0 bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] backdrop-blur-md animate-in fade-in duration-300" 
-        onClick={onClose} 
-      />
-      
-      <Card
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="versus-config-title"
-        className="relative w-full max-w-md overflow-hidden rounded-[32px] border border-white/10 bg-[var(--panel-popout)] p-8 shadow-2xl animate-in zoom-in-95 duration-300"
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabelledBy="versus-config-title"
+      zIndexClassName="z-[100]"
+      panelClassName="w-full max-w-md p-7"
+    >
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Close Versus setup"
+        className="absolute right-5 top-5 rounded-full p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
       >
-        <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[var(--accent)] to-transparent opacity-50" />
-        
-        <div className="text-center">
-          <h2 id="versus-config-title" className="text-2xl font-bold tracking-tight">Configure Versus Bot</h2>
-          <p className="mt-2 text-sm text-[var(--text-muted)]">
-            Set the speed of the bot you'll be racing against.
+        <CloseIcon size={16} />
+      </button>
+
+      <div
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
+            event.preventDefault();
+            onStart(clampBotWpm(wpm) * 5);
+          }
+        }}
+      >
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--accent)]">Versus Mode</p>
+          <h2 id="versus-config-title" className="mt-1.5 text-2xl font-bold tracking-tight text-[var(--text)]">
+            Configure Pace Bot
+          </h2>
+          <p className="mt-1.5 text-sm text-[var(--text-muted)]">
+            Choose the target WPM of the bot you’ll race through this chapter.
           </p>
         </div>
 
-        <div className="mt-10 space-y-8">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-[var(--text-muted)] uppercase tracking-widest">Bot Speed</span>
-              <span className="text-2xl font-bold text-[var(--accent)]">{cpm} <span className="text-xs font-normal text-[var(--text-muted)]">CPM</span></span>
+        <div className="mt-7 space-y-6">
+          <div className="space-y-3">
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Bot Speed
+              </span>
+              <div className="text-right">
+                <span className="text-3xl font-bold tabular-nums text-[var(--accent)]">{wpm}</span>
+                <span className="ml-1.5 text-xs font-semibold text-[var(--text)]">WPM</span>
+                <span className="ml-2 text-xs tabular-nums text-[var(--text-muted)]">({wpm * 5} CPM)</span>
+              </div>
             </div>
-            
+
             <input
               type="range"
-              min={MIN_BOT_CPM.toString()}
-              max={MAX_BOT_CPM.toString()}
-              step="10"
-              value={cpm}
-              onChange={(e) => setCpm(clampBotCpm(Number(e.target.value)))}
-              aria-label="Bot CPM speed"
-              className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[var(--panel-soft)] accent-[var(--accent)]"
+              min={MIN_BOT_WPM}
+              max={MAX_BOT_WPM}
+              step={5}
+              value={wpm}
+              onChange={(e) => setWpm(clampBotWpm(Number(e.target.value)))}
+              aria-label="Bot WPM speed"
+              className="h-2 w-full cursor-pointer appearance-none rounded-full bg-[var(--panel-soft)] accent-[var(--accent)]"
             />
-            
-            <div className="flex justify-between text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
-              <span>{MIN_BOT_CPM} CPM</span>
-              <span>{MAX_BOT_CPM} CPM</span>
+
+            <div className="flex justify-between text-[11px] font-medium text-[var(--text-muted)]">
+              <span>{MIN_BOT_WPM} WPM</span>
+              <span>{MAX_BOT_WPM} WPM</span>
             </div>
           </div>
 
-          <div className="flex flex-col gap-3">
-            <Button 
-              variant="secondary" 
-              className="w-full rounded-2xl border-[var(--border)] bg-[var(--panel-soft)] py-6 hover:bg-[var(--panel)]"
-              onClick={() => setCpm(averageCpm)}
-            >
-              <div className="flex w-full items-center justify-between px-2">
-                <span className="text-sm">Use My Average Speed</span>
-                <span className="font-bold text-[var(--accent)]">{averageCpm} CPM</span>
-              </div>
-            </Button>
+          <div className="flex flex-wrap gap-2">
+            {PRESET_WPMS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setWpm(preset)}
+                className={`flex-1 rounded-full border py-1.5 text-xs font-semibold tabular-nums transition ${
+                  wpm === preset
+                    ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                    : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)]"
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
           </div>
+
+          <Button
+            variant="secondary"
+            className="h-11 w-full justify-between rounded-2xl px-4"
+            onClick={() => setWpm(userAverageWpm)}
+          >
+            <span className="text-xs font-medium">Match My Average Speed</span>
+            <span className="text-xs font-bold tabular-nums text-[var(--accent)]">{userAverageWpm} WPM</span>
+          </Button>
         </div>
 
-        <div className="mt-10 flex gap-3">
-          <Button 
-            variant="ghost" 
-            className="flex-1 rounded-2xl py-6 text-[var(--text-muted)]" 
-            onClick={onClose}
-          >
+        <div className="mt-7 flex items-center justify-end gap-2.5">
+          <Button variant="ghost" className="h-10 px-5" onClick={onClose}>
             Cancel
           </Button>
-          <Button 
-            className="flex-1 rounded-2xl bg-[var(--accent)] py-6 font-bold text-black hover:opacity-90"
-            onClick={() => onStart(clampBotCpm(cpm))}
-          >
+          <Button className="h-10 px-6 font-semibold" onClick={() => onStart(clampBotWpm(wpm) * 5)}>
             Start Race
           </Button>
         </div>
-      </Card>
-    </div>
+      </div>
+    </Modal>
   );
 }

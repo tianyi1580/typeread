@@ -1,0 +1,432 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Modal } from "./ui/modal";
+import {
+  BookOpenIcon,
+  ChartIcon,
+  KeyboardIcon,
+  SearchIcon,
+  SettingsIcon,
+  SparklesIcon,
+  TrophyIcon,
+  UploadIcon,
+  CloseIcon,
+} from "./ui/icons";
+import { themeMap } from "../theme";
+import { cn } from "../lib/utils";
+import type { ActiveTab, AppSettings, BookRecord, ParsedBook, ProfileProgress, ThemeName } from "../types";
+
+interface CommandItem {
+  id: string;
+  group: string;
+  label: string;
+  subtitle?: string;
+  shortcut?: string;
+  icon: React.ReactNode;
+  keywords?: string;
+  onSelect: () => void;
+}
+
+interface CommandPaletteProps {
+  isOpen: boolean;
+  onClose: () => void;
+  books: BookRecord[];
+  currentBook: ParsedBook | null;
+  activeTab: ActiveTab;
+  settings: AppSettings;
+  profile: ProfileProgress | null;
+  desktopReady: boolean;
+  onNavigateTab: (tab: ActiveTab) => void;
+  onOpenBook: (bookId: number) => void;
+  onSelectChapter: (chapterIndex: number) => void;
+  onOpenSettings: () => void;
+  onImportBooks: () => void;
+  onStartSmartDrill: () => void;
+  onSettingsChange: (settings: AppSettings) => void;
+}
+
+export function CommandPalette({
+  isOpen,
+  onClose,
+  books,
+  currentBook,
+  activeTab,
+  settings,
+  profile,
+  desktopReady,
+  onNavigateTab,
+  onOpenBook,
+  onSelectChapter,
+  onOpenSettings,
+  onImportBooks,
+  onStartSmartDrill,
+  onSettingsChange,
+}: CommandPaletteProps) {
+  const [query, setQuery] = useState("");
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setQuery("");
+      setSelectedIndex(0);
+      window.setTimeout(() => inputRef.current?.focus(), 15);
+    }
+  }, [isOpen]);
+
+  const unlocks = profile?.unlocks;
+
+  const items = useMemo<CommandItem[]>(() => {
+    const list: CommandItem[] = [
+      {
+        id: "nav-library",
+        group: "Navigation",
+        label: "Go to Library",
+        subtitle: "Browse, search, and resume books",
+        shortcut: "⌘1",
+        icon: <BookOpenIcon size={16} />,
+        keywords: "books home collection",
+        onSelect: () => onNavigateTab("library"),
+      },
+      {
+        id: "nav-practice",
+        group: "Navigation",
+        label: "Go to Practice & Type Test",
+        subtitle: "Timed typing runs and weak-key drills",
+        shortcut: "⌘2",
+        icon: <KeyboardIcon size={16} />,
+        keywords: "test practice wpm speed",
+        onSelect: () => onNavigateTab("type-test"),
+      },
+      {
+        id: "nav-smart-drill",
+        group: "Navigation",
+        label: "Start Smart Weak-Key Drill",
+        subtitle: "Practice your most missed keys and slowest transitions",
+        icon: <SparklesIcon size={16} />,
+        keywords: "drill weak keys mistakes heatmap",
+        onSelect: () => onStartSmartDrill(),
+      },
+      {
+        id: "nav-analytics",
+        group: "Navigation",
+        label: "Go to Profile & Analytics",
+        subtitle: "View XP, rank, rolling graphs, and keyboard heatmap",
+        shortcut: "⌘3",
+        icon: <ChartIcon size={16} />,
+        keywords: "stats profile level xp heatmap",
+        onSelect: () => onNavigateTab("analytics"),
+      },
+      {
+        id: "nav-achievements",
+        group: "Navigation",
+        label: "Go to Achievements",
+        subtitle: "Check speed, volume, and endurance milestones",
+        shortcut: "⌘4",
+        icon: <TrophyIcon size={16} />,
+        keywords: "awards badges milestones",
+        onSelect: () => onNavigateTab("achievements"),
+      },
+      {
+        id: "action-settings",
+        group: "Actions",
+        label: "Open Settings",
+        subtitle: "Themes, fonts, ignored characters, and backups",
+        shortcut: "⌘,",
+        icon: <SettingsIcon size={16} />,
+        keywords: "preferences appearance font layout",
+        onSelect: () => onOpenSettings(),
+      },
+    ];
+
+    if (desktopReady) {
+      list.push({
+        id: "action-import",
+        group: "Actions",
+        label: "Import Books…",
+        subtitle: "Add EPUB, Markdown, TXT, or PDF files",
+        shortcut: "⌘O",
+        icon: <UploadIcon size={16} />,
+        keywords: "upload add epub pdf txt md",
+        onSelect: () => onImportBooks(),
+      });
+    }
+
+    if (currentBook) {
+      list.push(
+        {
+          id: "mode-type",
+          group: "Reader Mode",
+          label: `Type "${currentBook.title}"`,
+          subtitle: "Switch active book to Typing mode",
+          icon: <KeyboardIcon size={16} />,
+          keywords: "reader type mode",
+          onSelect: () => {
+            onSettingsChange({ ...settings, interactionMode: "type" });
+            onNavigateTab("reader");
+          },
+        },
+        {
+          id: "mode-read",
+          group: "Reader Mode",
+          label: `Read "${currentBook.title}"`,
+          subtitle: "Switch active book to clean Reading mode",
+          icon: <BookOpenIcon size={16} />,
+          keywords: "reader read mode",
+          onSelect: () => {
+            onSettingsChange({ ...settings, interactionMode: "read" });
+            onNavigateTab("reader");
+          },
+        },
+      );
+
+      if (activeTab === "reader") {
+        currentBook.chapters.forEach((ch, index) => {
+          list.push({
+            id: `chapter-${ch.id}-${index}`,
+            group: `Chapters · ${currentBook.title}`,
+            label: `${index + 1}. ${ch.title}`,
+            subtitle: "Jump to chapter",
+            icon: <BookOpenIcon size={16} />,
+            keywords: `chapter ${index + 1} ${ch.title}`,
+            onSelect: () => onSelectChapter(index),
+          });
+        });
+      }
+    }
+
+    books.forEach((book) => {
+      const pct = Math.round(Math.max(0, Math.min(1, book.typeProgress || 0)) * 100);
+      list.push({
+        id: `book-${book.id}`,
+        group: "Books",
+        label: book.title,
+        subtitle: `${book.author ? `${book.author} · ` : ""}${pct}% typed`,
+        icon: <BookOpenIcon size={16} />,
+        keywords: `${book.title} ${book.author ?? ""} ${book.format}`,
+        onSelect: () => onOpenBook(book.id),
+      });
+    });
+
+    (Object.entries(themeMap) as Array<[ThemeName, (typeof themeMap)[ThemeName]]>).forEach(([key, def]) => {
+      const locked =
+        (key === "dracula" && !unlocks?.draculaTheme) ||
+        (key === "nord" && !unlocks?.nordTheme) ||
+        (key === "rosewood" && !unlocks?.rosewoodTheme) ||
+        (key === "mocha-blush" && !unlocks?.mochaBlushTheme);
+      if (locked) return;
+
+      list.push({
+        id: `theme-${key}`,
+        group: "Themes",
+        label: `Theme: ${def.name}`,
+        subtitle: settings.theme === key ? "Currently active" : "Apply color theme",
+        icon: (
+          <span
+            className="inline-block h-3.5 w-3.5 rounded-full border border-white/20"
+            style={{ backgroundColor: def.accent }}
+          />
+        ),
+        keywords: `theme color ${def.name}`,
+        onSelect: () => onSettingsChange({ ...settings, theme: key }),
+      });
+    });
+
+    (["full", "subtle", "off"] as const).forEach((level) => {
+      list.push({
+        id: `effects-${level}`,
+        group: "Visual Effects",
+        label: `Effects Intensity: ${level.charAt(0).toUpperCase() + level.slice(1)}`,
+        subtitle: settings.effectsIntensity === level ? "Currently active" : "Adjust background & keystroke particles",
+        icon: <SparklesIcon size={16} />,
+        keywords: `effects motion particles ${level} animation`,
+        onSelect: () => onSettingsChange({ ...settings, effectsIntensity: level }),
+      });
+    });
+
+    return list;
+  }, [
+    activeTab,
+    books,
+    currentBook,
+    desktopReady,
+    onImportBooks,
+    onNavigateTab,
+    onOpenBook,
+    onOpenSettings,
+    onSelectChapter,
+    onSettingsChange,
+    onStartSmartDrill,
+    settings,
+    unlocks,
+  ]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      let bookCount = 0;
+      let chapterCount = 0;
+      return items.filter((item) => {
+        if (item.id.startsWith("book-")) {
+          bookCount += 1;
+          return bookCount <= 6;
+        }
+        if (item.id.startsWith("chapter-")) {
+          chapterCount += 1;
+          return chapterCount <= 6;
+        }
+        return true;
+      });
+    }
+    const terms = q.split(/\s+/);
+    return items.filter((item) => {
+      const haystack = `${item.label} ${item.subtitle ?? ""} ${item.group} ${item.keywords ?? ""}`.toLowerCase();
+      return terms.every((term) => haystack.includes(term));
+    });
+  }, [items, query]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query]);
+
+  useEffect(() => {
+    const container = listRef.current;
+    if (!container) return;
+    const activeEl = container.querySelector<HTMLElement>(`[data-cmd-index="${selectedIndex}"]`);
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [selectedIndex]);
+
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (filtered.length > 0) {
+        setSelectedIndex((prev) => (prev + 1) % filtered.length);
+      }
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (filtered.length > 0) {
+        setSelectedIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
+      }
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const target = filtered[selectedIndex];
+      if (target) {
+        target.onSelect();
+        onClose();
+      }
+    }
+  };
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="Command Palette"
+      zIndexClassName="z-[110]"
+      panelClassName="w-full max-w-xl overflow-hidden rounded-[28px] p-0"
+    >
+      <div onKeyDown={handleKeyDown} className="flex flex-col">
+        <div className="flex items-center gap-3 border-b border-[var(--border)] px-5 py-4">
+          <SearchIcon size={18} className="shrink-0 text-[var(--text-muted)]" />
+          <input
+            ref={inputRef}
+            data-autofocus
+            type="text"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Jump to a book, screen, chapter, or theme…"
+            className="w-full bg-transparent text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-muted)]"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label="Clear command search"
+              className="rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
+            >
+              <CloseIcon size={14} />
+            </button>
+          )}
+          <kbd className="hidden rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] sm:inline-block">
+            Esc
+          </kbd>
+        </div>
+
+        <div ref={listRef} className="max-h-[380px] overflow-y-auto p-2">
+          {filtered.length === 0 ? (
+            <div className="py-12 text-center text-sm text-[var(--text-muted)]">
+              No matching commands or books for “{query}”.
+            </div>
+          ) : (
+            filtered.map((item, idx) => {
+              const prevGroup = idx > 0 ? filtered[idx - 1].group : null;
+              const showGroup = item.group !== prevGroup;
+              const isSelected = idx === selectedIndex;
+
+              return (
+                <React.Fragment key={item.id}>
+                  {showGroup && (
+                    <div className="px-3 pb-1.5 pt-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                      {item.group}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    data-cmd-index={idx}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={() => {
+                      item.onSelect();
+                      onClose();
+                    }}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-colors",
+                      isSelected
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                        : "text-[var(--text)] hover:bg-[var(--panel-soft)]",
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className={cn("shrink-0", isSelected ? "text-[var(--accent-fg)]" : "text-[var(--text-muted)]")}>
+                        {item.icon}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">{item.label}</p>
+                        {item.subtitle && (
+                          <p
+                            className={cn(
+                              "truncate text-xs",
+                              isSelected ? "text-[var(--accent-fg)]/80" : "text-[var(--text-muted)]",
+                            )}
+                          >
+                            {item.subtitle}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {item.shortcut && (
+                      <kbd
+                        className={cn(
+                          "shrink-0 rounded-lg border px-2 py-0.5 text-[11px] font-medium",
+                          isSelected
+                            ? "border-[var(--accent-fg)]/25 bg-[var(--accent-fg)]/10 text-[var(--accent-fg)]"
+                            : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)]",
+                        )}
+                      >
+                        {item.shortcut}
+                      </kbd>
+                    )}
+                  </button>
+                </React.Fragment>
+              );
+            })
+          )}
+        </div>
+
+        <div className="flex items-center justify-between border-t border-[var(--border)] px-5 py-2.5 text-[11px] text-[var(--text-muted)]">
+          <span>↑↓ to navigate · ↵ to select</span>
+          <span>⌘K anywhere</span>
+        </div>
+      </div>
+    </Modal>
+  );
+}

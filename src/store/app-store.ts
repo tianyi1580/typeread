@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import {
   APP_FONTS,
+  EFFECTS_INTENSITIES,
   INTERACTION_MODES,
   KEYBOARD_LAYOUT_IDS,
   PRACTICE_WORD_BANK_TYPES,
@@ -9,7 +10,7 @@ import {
   THEME_NAMES,
   TYPE_TEST_DURATIONS,
 } from "../types";
-import type { ActiveTab, AnalyticsSummary, AppSettings, BookRecord, InteractionMode, ParsedBook, ReaderMode } from "../types";
+import type { ActiveTab, AnalyticsSummary, AppSettings, BookRecord, InteractionMode, ParsedBook, ReaderMode, ToastItem } from "../types";
 
 /**
  * Global application state managed by Zustand.
@@ -39,6 +40,10 @@ interface AppState {
   chapterReadProgress: Record<string, number>;
   /** Whether the desktop environment is ready. */
   desktopReady: boolean;
+  /** Active toast notifications. */
+  toasts: ToastItem[];
+  /** Optional custom keys/bigrams passed from Analytics into Practice Smart Drill. */
+  practiceDrillKeys: string[] | null;
   setDesktopReady: (ready: boolean) => void;
   setActiveTab: (tab: AppState["activeTab"]) => void;
   setBooks: (books: BookRecord[]) => void;
@@ -52,6 +57,9 @@ interface AppState {
   setChapterProgress: (bookId: number, chapterIndex: number, index: number) => void;
   setChapterReadProgress: (bookId: number, chapterIndex: number, index: number) => void;
   clearChapterProgress: () => void;
+  pushToast: (toast: Omit<ToastItem, "id"> & { id?: string }) => string;
+  dismissToast: (id: string) => void;
+  setPracticeDrillKeys: (keys: string[] | null) => void;
 }
 
 
@@ -75,6 +83,7 @@ export const defaultSettings: AppSettings = {
   practiceWordBankType: "easy",
   errorColor: "#ed8796",
   successColor: "#a6da95",
+  effectsIntensity: "full",
 };
 
 function isOneOf<T extends string | number>(value: unknown, allowedValues: readonly T[]): value is T {
@@ -99,6 +108,9 @@ function normalizeAppSettings(settings: AppSettings): AppSettings {
     practiceWordBankType: isOneOf(s.practiceWordBankType, PRACTICE_WORD_BANK_TYPES)
       ? s.practiceWordBankType
       : defaultSettings.practiceWordBankType,
+    effectsIntensity: isOneOf(s.effectsIntensity, EFFECTS_INTENSITIES)
+      ? s.effectsIntensity
+      : defaultSettings.effectsIntensity,
 
     // Numeric bounds and types
     baseFontSize: typeof s.baseFontSize === "number" && s.baseFontSize >= 8 && s.baseFontSize <= 72
@@ -147,6 +159,8 @@ export const useAppStore = create<AppState>((set) => ({
   chapterProgress: {},
   chapterReadProgress: {},
   desktopReady: false,
+  toasts: [],
+  practiceDrillKeys: null,
   setDesktopReady: (desktopReady) => set({ desktopReady }),
   setActiveTab: (activeTab) => set({ activeTab }),
   setBooks: (books) => set({ books }),
@@ -199,4 +213,16 @@ export const useAppStore = create<AppState>((set) => ({
       },
     })),
   clearChapterProgress: () => set({ chapterProgress: {}, chapterReadProgress: {} }),
+  pushToast: (toast) => {
+    const id = toast.id ?? `toast-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    set((state) => ({
+      toasts: [...state.toasts.filter((item) => item.id !== id).slice(-3), { ...toast, id }],
+    }));
+    return id;
+  },
+  dismissToast: (id) =>
+    set((state) => ({
+      toasts: state.toasts.filter((item) => item.id !== id),
+    })),
+  setPracticeDrillKeys: (practiceDrillKeys) => set({ practiceDrillKeys }),
 }));

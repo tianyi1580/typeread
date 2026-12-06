@@ -3,6 +3,7 @@ import { cn } from "../lib/utils";
 import type { InteractionMode, TokenizedWord, TypingSnapshot, WordTypingState } from "../types";
 import { normalizeForCompare } from "../utils/typing";
 import { useAppStore } from "../store/app-store";
+import { useEffectiveEffects } from "../hooks/useEffectiveEffects";
 
 function getScrollContainer(el: HTMLElement | null): HTMLElement | null {
   let container: HTMLElement | null = el?.parentElement || null;
@@ -39,10 +40,10 @@ interface TypingLayerProps {
     ignoredCharacters?: ReadonlySet<string>;
   };
   /** Callback when a word is clicked. */
-  onWordClick?: (wordIndex: number) => void;
+  onWordClick?: (wordIndex: number, event: React.MouseEvent<HTMLSpanElement>) => void;
   /** Current interaction mode. */
   interactionMode?: InteractionMode;
-  /** Enable smooth caret animations. */
+  /** Enable smooth caret animations (requires Level 5 unlock). */
   smoothCaret?: boolean;
   /** Index of the bot's cursor in versus mode. */
   botCursorIndex?: number | null;
@@ -64,12 +65,16 @@ export function TypingLayer({
   botCursorIndex = null,
 }: TypingLayerProps) {
   const theme = useAppStore((state) => state.settings.theme);
+  const effectiveEffects = useEffectiveEffects();
   const isPremiumTheme =
     theme === "nebula-drift" ||
     theme === "rainy-window" ||
     theme === "satin-heart" ||
     theme === "everfrost-silence";
-  const effectiveSmoothCaret = smoothCaret || isPremiumTheme;
+  // Enforce Level 5 Smooth Caret gating consistently across all themes
+  const effectiveSmoothCaret = Boolean(smoothCaret);
+  const enableParticleTrails = effectiveSmoothCaret && isPremiumTheme && effectiveEffects !== "off";
+  const isSubtleEffects = effectiveEffects === "subtle";
 
   const currentWordRef = useRef<HTMLSpanElement | null>(null);
   const WINDOW_SIZE = 300;
@@ -224,7 +229,8 @@ export function TypingLayer({
 
       // Compute Typewriter Layout Transform without triggering reflows
       if (!noScroll && !visibleRange && interactionMode !== "read" && parentHeightRef.current > 0) {
-        const targetY = (parentHeightRef.current / 2) - newTop - (newHeight / 2);
+        const rawTargetY = (parentHeightRef.current / 2) - newTop - (newHeight / 2);
+        const targetY = Math.min(0, rawTargetY);
 
         // We only want to apply the transition if it's a normal typing progression
         const isManualJump = lastWordIndex.current === -1 || indexJump;
@@ -284,33 +290,35 @@ export function TypingLayer({
       // Update the ref after the DOM so the next React render is in sync
       caretPosRef.current = { top: newTop, left: newLeft, height: newHeight, opacity: 1 };
 
-      // Particle emission logic
+      // Particle emission logic (only when smooth caret & effects are active)
       const isNebula = theme === "nebula-drift";
       const isRainy = theme === "rainy-window";
 
-      if ((isNebula || isRainy || isSilk || isSnow) && dist > 0.1 && dist < 2000) {
+      if (enableParticleTrails && (isNebula || isRainy || isSilk || isSnow) && dist > 0.1 && dist < 2000) {
         const baseSize = Math.max(1, newHeight * 0.06);
 
         if (isSnow) {
-          // --- Keystroke Squeeze Stomp ---
-          isStretchingRef.current = true;
-          if (caretRef.current) {
-            caretRef.current.style.transform = `translate3d(${newLeft - 0.5}px, ${newTop + (newHeight * 0.1)}px, 0) scaleY(1.25) scaleX(0.75)`;
-            caretRef.current.style.transition = "transform 35ms ease-out, height 35ms ease-out";
-          }
-          if (stompTimeoutRef.current) clearTimeout(stompTimeoutRef.current);
-          stompTimeoutRef.current = setTimeout(() => {
-            isStretchingRef.current = false;
+          if (!isSubtleEffects) {
+            // --- Keystroke Squeeze Stomp ---
+            isStretchingRef.current = true;
             if (caretRef.current) {
-              const p = caretPosRef.current;
-              caretRef.current.style.transform = `translate3d(${p.left - 0.5}px, ${p.top + (p.height * 0.1)}px, 0) scaleY(1) scaleX(1)`;
-              caretRef.current.style.transition = isJumpingRef.current ? "none" : "all 75ms ease-out";
+              caretRef.current.style.transform = `translate3d(${newLeft - 0.5}px, ${newTop + (newHeight * 0.1)}px, 0) scaleY(1.25) scaleX(0.75)`;
+              caretRef.current.style.transition = "transform 35ms ease-out, height 35ms ease-out";
             }
-            stompTimeoutRef.current = null;
-          }, 75);
+            if (stompTimeoutRef.current) clearTimeout(stompTimeoutRef.current);
+            stompTimeoutRef.current = setTimeout(() => {
+              isStretchingRef.current = false;
+              if (caretRef.current) {
+                const p = caretPosRef.current;
+                caretRef.current.style.transform = `translate3d(${p.left - 0.5}px, ${p.top + (p.height * 0.1)}px, 0) scaleY(1) scaleX(1)`;
+                caretRef.current.style.transition = isJumpingRef.current ? "none" : "all 75ms ease-out";
+              }
+              stompTimeoutRef.current = null;
+            }, 75);
+          }
 
           // --- Crystal Flurry Particle Generation ---
-          const count = dist > 15 ? 4 : 2;
+          const count = isSubtleEffects ? 1 : (dist > 15 ? 4 : 2);
           const stompDir = dx < 0 ? 1 : -1;
 
           for (let i = 0; i < count; i++) {
@@ -358,7 +366,7 @@ export function TypingLayer({
           }
         } else if (isRainy && dist > 0.1) {
           const isJumpStomp = dist > 12;
-          if (isJumpStomp) {
+          if (isJumpStomp && !isSubtleEffects) {
             isStretchingRef.current = true;
             if (caretRef.current) {
               // PRESERVE the position while applying the scale
@@ -380,7 +388,7 @@ export function TypingLayer({
 
           const stompDir = dx < 0 ? 1 : -1;
           const startXOffset = dx < 0 ? 4 : 0;
-          const count = isJumpStomp ? 8 : 3;
+          const count = isSubtleEffects ? (isJumpStomp ? 3 : 1) : (isJumpStomp ? 8 : 3);
 
           for (let i = 0; i < count; i++) {
             const p = getInactiveParticle(particlePool.current, nextParticleIdx);
@@ -440,7 +448,7 @@ export function TypingLayer({
     };
 
     updateCaretAndEmit();
-  }, [snapshot.currentWordIndex, snapshot.words[snapshot.currentWordIndex]?.typed.length, interactionMode, theme, windowStart, noScroll, visibleRange]);
+  }, [snapshot.currentWordIndex, snapshot.words[snapshot.currentWordIndex]?.typed.length, interactionMode, theme, windowStart, noScroll, visibleRange, enableParticleTrails, isSubtleEffects]);
 
   // Stable resize handler to prevent listener churn on every keystroke
   useEffect(() => {
@@ -486,11 +494,11 @@ export function TypingLayer({
           paddingBottom: noScroll ? undefined : "50vh",
         }}
         className={cn(
-          "relative overflow-hidden whitespace-pre-wrap text-[var(--text)] will-change-transform",
+          "font-reader relative overflow-hidden whitespace-pre-wrap text-[var(--text)] will-change-transform",
           className,
         )}
       >
-        {effectiveSmoothCaret && (
+        {effectiveSmoothCaret && interactionMode !== "read" && (
           <div
             ref={caretRef}
             className={cn(
@@ -548,7 +556,7 @@ export function TypingLayer({
           </span>
         )}
       </div>
-      {isPremiumTheme && (
+      {enableParticleTrails && (
         <CaretTrail ref={caretTrailRef} particles={particlePool.current} textContainerRef={containerRef} />
       )}
     </>
@@ -592,40 +600,41 @@ const Word = memo(
       isUpcoming: boolean;
       opacity: number;
       compareOptions?: { ignoredCharacters?: ReadonlySet<string> };
-      onClick?: (index: number) => void;
+      onClick?: (index: number, event: React.MouseEvent<HTMLSpanElement>) => void;
       interactionMode?: InteractionMode;
       smoothCaret?: boolean;
       botCursorIndex?: number | null;
     }
   >(({ index, token, state, isCurrent, isCompleted, isUpcoming, opacity, compareOptions, onClick, interactionMode, smoothCaret, botCursorIndex }, ref) => {
     const botInThisWord = botCursorIndex !== null && botCursorIndex !== undefined && botCursorIndex >= token.start && botCursorIndex <= token.end;
+    const hasNewline = token.separator.includes("\n");
 
     if (interactionMode === "read") {
       return (
         <span
           data-word-index={index}
-          className={cn("text-[var(--text-read)] transition hover:text-[var(--accent)]", onClick && "cursor-pointer")}
-          onClick={onClick ? () => onClick(index) : undefined}
+          className={cn("text-[var(--text-read)] transition", onClick && "hover:text-[var(--text)]")}
+          onClick={onClick ? (e) => onClick(index, e) : undefined}
         >
           {token.word + token.separator}
         </span>
       );
     }
 
-    if (isUpcoming && !botInThisWord) {
+    if (isUpcoming && !botInThisWord && !hasNewline) {
       return (
         <span
           data-word-index={index}
           className={cn("text-[var(--text-muted)] transition hover:text-[var(--text)]", onClick && "cursor-text")}
           style={{ opacity }}
-          onClick={onClick ? () => onClick(index) : undefined}
+          onClick={onClick ? (e) => onClick(index, e) : undefined}
         >
           {token.word + token.separator}
         </span>
       );
     }
 
-    if (isCompleted && !botInThisWord) {
+    if (isCompleted && !botInThisWord && !hasNewline) {
       const isPerfect = state
         ? normalizeForCompare(state.typed, compareOptions?.ignoredCharacters) ===
         normalizeForCompare(token.word + token.separator, compareOptions?.ignoredCharacters)
@@ -637,7 +646,7 @@ const Word = memo(
             data-word-index={index}
             className={cn("text-[var(--success)] transition hover:opacity-70", onClick && "cursor-text")}
             style={{ opacity }}
-            onClick={onClick ? () => onClick(index) : undefined}
+            onClick={onClick ? (e) => onClick(index, e) : undefined}
           >
             {token.word + token.separator}
           </span>
@@ -651,7 +660,7 @@ const Word = memo(
         data-word-index={index}
         className={cn("transition duration-300", onClick && "cursor-text")}
         style={{ opacity }}
-        onClick={onClick ? () => onClick(index) : undefined}
+        onClick={onClick ? (e) => onClick(index, e) : undefined}
       >
         {renderWordParts(
           token.word + token.separator,
@@ -976,9 +985,19 @@ function renderWordParts(
     // Inline class resolution — avoids expensive twMerge parsing per character.
     // "relative" is prepended directly since there are no Tailwind conflicts to resolve.
     let charClass: string;
+    let isMistypedSpace = false;
+    let isMistypedNewline = false;
     if (typedChar !== undefined) {
       const correct = normalizeForCompare(typedChar, ignoredCharacters) === normalizeForCompare(expectedChar, ignoredCharacters);
-      charClass = correct ? "relative text-[var(--success)]" : "relative text-[var(--danger)] underline decoration-[var(--danger)]/60";
+      if (correct) {
+        charClass = "relative text-[var(--success)]";
+      } else {
+        isMistypedSpace = expectedChar === " ";
+        isMistypedNewline = expectedChar === "\n";
+        charClass = isMistypedSpace
+          ? "relative rounded-[3px] bg-[var(--danger)]/30 text-[var(--danger)]"
+          : "relative text-[var(--danger)] underline decoration-[var(--danger)]/75 decoration-2 underline-offset-4";
+      }
     } else if (skipped) {
       charClass = "relative text-[var(--text-muted)]/60 line-through";
     } else if (completed) {
@@ -997,9 +1016,31 @@ function renderWordParts(
           />
         )}
         {index === botIdx && (
+          <span className="pointer-events-none absolute -left-[1px] top-[8%] z-50 h-[84%] w-[2.5px] rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] transition-all duration-100">
+            <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 rounded bg-amber-400 px-1 py-0 text-[8px] font-bold leading-tight text-zinc-950 shadow-sm">
+              BOT
+            </span>
+          </span>
+        )}
+        {isMistypedSpace && (
+          <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[0.75em] font-bold text-[var(--danger)] select-none" aria-hidden="true">
+            ·
+          </span>
+        )}
+        {expectedChar === "\n" && (
           <span
-            className="absolute -left-[0.5px] top-[10%] z-50 h-[80%] w-[2px] bg-[#00ffff] opacity-90 shadow-[0_0_8px_#00ffff] transition-all duration-100"
-          />
+            className={cn(
+              "pointer-events-none select-none text-[0.75em] font-sans",
+              isMistypedNewline
+                ? "rounded-[3px] bg-[var(--danger)]/25 px-0.5 font-bold text-[var(--danger)]"
+                : current && index === cursorIndex
+                  ? "text-[var(--accent)] opacity-85"
+                  : "opacity-35",
+            )}
+            aria-hidden="true"
+          >
+            ↵
+          </span>
         )}
         {expectedChar}
       </span>
@@ -1015,9 +1056,7 @@ function renderWordParts(
           />
         )}
         {botIdx === expectedChars.length && (
-          <span
-            className="absolute -left-[0.5px] top-[10%] z-50 h-[80%] w-[2px] bg-[#00ffff] opacity-90 shadow-[0_0_8px_#00ffff] transition-all duration-100"
-          />
+          <span className="pointer-events-none absolute -left-[1px] top-[8%] z-50 h-[84%] w-[2.5px] rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] transition-all duration-100" />
         )}
       </span>
     );
@@ -1025,7 +1064,7 @@ function renderWordParts(
     output.push(
       <span key="bot-cursor-end" className="relative">
         <span
-          className="absolute -left-[0.5px] top-[10%] z-50 h-[80%] w-[2px] bg-[#00ffff] opacity-90 shadow-[0_0_8px_#00ffff] transition-all duration-100"
+          className="pointer-events-none absolute -left-[1px] top-[8%] z-50 h-[84%] w-[2.5px] rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] transition-all duration-100"
         />
       </span>
     );

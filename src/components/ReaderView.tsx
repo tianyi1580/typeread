@@ -1,9 +1,12 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useBufferedKeystrokeTransport } from "../hooks/useBufferedKeystrokeTransport";
+import { useEffectiveEffects } from "../hooks/useEffectiveEffects";
 import { resolveKeyboardLayout } from "../lib/keyboard-layouts";
-import { cn, formatPercent } from "../lib/utils";
+import { clamp, cn, formatPercent } from "../lib/utils";
 import { paginateText } from "../utils/pagination";
+import { themeMap } from "../theme";
+import { useAppStore } from "../store/app-store";
 import {
   applyTypingInput,
   computeLiveMetricsFromAccumulator,
@@ -23,80 +26,67 @@ import {
 import type {
   ActiveTab,
   AnalyticsSummary,
+  AppFont,
   AppSettings,
+  EffectsIntensity,
   InteractionMode,
   KeystrokeEvent,
   LiveMetrics,
   ParsedBook,
   ProcessKeystrokeBatchInput,
   ProcessKeystrokeBatchResult,
+  ReadFont,
   ReaderMode,
   SessionSummaryResponse,
+  ThemeName,
   TypingSnapshot,
+  VersusRaceResult,
 } from "../types";
 import { SessionSummaryModal } from "./SessionSummaryModal";
 import { TypingLayer } from "./TypingLayer";
 import { Button } from "./ui/button";
+import {
+  CapsLockIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CommandIcon,
+  MenuIcon,
+  TypeAaIcon,
+} from "./ui/icons";
 import { VersusConfigModal } from "./VersusConfigModal";
 import { CelestialParticles } from "./NebulaBackground";
 import { RainParticles } from "./RainyWindowBackground";
 import { SatinHeartParticles } from "./SatinHeartBackground";
 import { EverfrostParticles } from "./EverfrostBackground";
 
-/**
- * Properties for the ReaderView component.
- */
 interface ReaderViewProps {
-  /** The book being read/typed. */
   book: ParsedBook;
-  /** Index of the active chapter. */
   chapterIndex: number;
-  /** Current display mode (spread or scroll). */
   readerMode: ReaderMode;
-  /** Current interaction mode (read, type, versus). */
   interactionMode: InteractionMode;
-  /** Current application settings. */
   settings: AppSettings;
-  /** User's analytics summary. */
   analytics: AnalyticsSummary | null;
-  /** Whether the desktop environment is ready. */
   desktopReady: boolean;
-  /** Whether the book is currently loading. */
   loadingBook: boolean;
-  /** Callback to return to the library view. */
   onBackToLibrary: () => void;
-  /** Callback when the chapter is changed. */
   onChapterChange: (index: number) => void;
-  /** Callback when the interaction mode is changed. */
   onInteractionModeChange: (mode: InteractionMode) => void;
-  /** Callback when settings are modified. */
   onSettingsChange: (settings: AppSettings) => void;
-  /** Callback to open settings. */
   onOpenSettings: () => void;
-  /** Whether the side menu is open. */
+  onOpenCommandPalette?: () => void;
   menuOpen: boolean;
-  /** Callback to toggle the side menu. */
   onToggleMenu: () => void;
-  /** Callback to close the side menu. */
   onCloseMenu: () => void;
-  /** Callback to open a specific tab in the menu. */
   onOpenTab: (tab: ActiveTab) => void;
-  /** Callback to save typing progress. */
   onProgress: (bookId: number, currentIndex: number, currentChapter: number, progress?: number) => Promise<void>;
-  /** Callback to save reading progress. */
   onReadProgress: (bookId: number, readIndex: number, readChapter: number, progress?: number) => Promise<void>;
-  /** API function to process a batch of keystrokes. */
   onProcessBatch: (payload: ProcessKeystrokeBatchInput) => Promise<ProcessKeystrokeBatchResult>;
-  /** Callback to report errors. */
   onError: (message: string) => void;
-  /** Map of per-chapter typing cursor offsets. */
   chapterProgressMap: Record<string, number>;
-  /** Map of per-chapter reading cursor offsets. */
   chapterReadProgressMap: Record<string, number>;
-  /** Whether typing interaction is disabled (e.g. when settings are open). */
   disabled?: boolean;
 }
-
 
 const EMPTY_METRICS: LiveMetrics = {
   wpm: 0,
@@ -110,15 +100,15 @@ const EMPTY_METRICS: LiveMetrics = {
 };
 
 const READER_CHROME_TRANSITION = {
-  duration: 0.4,
+  duration: 0.35,
   ease: [0.23, 1, 0.32, 1],
 } as const;
 
 const READER_CHROME_SURFACE_CLASS =
-  "border border-white/20 bg-gradient-to-b from-white/10 to-white/2 shadow-[0_8px_32px_rgba(0,0,0,0.15)] transform-gpu";
+  "border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-popout)_84%,transparent)] shadow-[0_8px_32px_rgba(0,0,0,0.22)] backdrop-blur-2xl transform-gpu";
 
 const READER_CHROME_BUTTON_CLASS =
-  "pointer-events-auto flex items-center justify-center rounded-full font-medium text-[var(--text)] transition-colors duration-300 hover:border-[var(--accent)] hover:from-white/15 hover:to-white/5 hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed";
+  "pointer-events-auto flex items-center justify-center rounded-full font-medium text-[var(--text)] transition-colors duration-200 hover:border-[var(--accent)] hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed";
 
 function findPageIndexForCursor(ranges: Array<{ start: number; end: number }>, cursorIndex: number) {
   if (ranges.length === 0) return -1;
@@ -132,7 +122,6 @@ function findPageIndexForCursor(ranges: Array<{ start: number; end: number }>, c
 export function ReaderView({
   book,
   chapterIndex,
-  readerMode,
   interactionMode,
   settings,
   analytics,
@@ -143,6 +132,7 @@ export function ReaderView({
   onInteractionModeChange,
   onSettingsChange,
   onOpenSettings,
+  onOpenCommandPalette,
   menuOpen,
   onToggleMenu,
   onCloseMenu,
@@ -155,20 +145,29 @@ export function ReaderView({
   chapterReadProgressMap,
   disabled,
 }: ReaderViewProps) {
+  const pushToast = useAppStore((state) => state.pushToast);
+  const effectiveEffects = useEffectiveEffects();
+
   const chapter = book.chapters[chapterIndex];
   const normalizedText = useMemo(() => normalizeTypingText(chapter.text), [chapter.text]);
   const tokens = useMemo(() => tokenizeText(normalizedText), [normalizedText]);
-  const ignoredCharacterSet = useMemo(() => parseIgnoredCharacterSet(settings.ignoredCharacters), [settings.ignoredCharacters]);
+  const ignoredCharacterSet = useMemo(
+    () => parseIgnoredCharacterSet(settings.ignoredCharacters),
+    [settings.ignoredCharacters],
+  );
   const keyboardLayout = useMemo(() => resolveKeyboardLayout(settings), [settings]);
 
   const chapterLayoutOffsets = useMemo(() => {
     const starts: number[] = [];
+    const lengths: number[] = [];
     let cumulative = 0;
     for (const ch of book.chapters) {
       starts.push(cumulative);
-      cumulative += normalizeTypingText(ch.text).length;
+      const len = normalizeTypingText(ch.text).length;
+      lengths.push(len);
+      cumulative += len;
     }
-    return { starts, total: Math.max(1, cumulative) };
+    return { starts, lengths, total: Math.max(1, cumulative) };
   }, [book.chapters]);
 
   const resumeCursorIndex = useMemo(() => {
@@ -191,7 +190,15 @@ export function ReaderView({
       return book.currentIndex;
     }
     return 0;
-  }, [book.id, book.readChapter, book.readIndex, book.currentChapter, book.currentIndex, chapterIndex, chapterReadProgressMap]);
+  }, [
+    book.id,
+    book.readChapter,
+    book.readIndex,
+    book.currentChapter,
+    book.currentIndex,
+    chapterIndex,
+    chapterReadProgressMap,
+  ]);
 
   const [snapshot, setSnapshot] = useState<TypingSnapshot>(() =>
     createTypingSnapshot(tokens, resumeCursorIndex, ignoredCharacterSet),
@@ -199,20 +206,25 @@ export function ReaderView({
   const [metrics, setMetrics] = useState<LiveMetrics>(EMPTY_METRICS);
   const [sessionStartAt, setSessionStartAt] = useState<number | null>(null);
   const [lastInputAt, setLastInputAt] = useState<number | null>(null);
+  const [isPaused, setIsPaused] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [mouseActive, setMouseActive] = useState<boolean>(true);
   const [clock, setClock] = useState(Date.now());
   const [pageIndex, setPageIndex] = useState(0);
   const [summary, setSummary] = useState<SessionSummaryResponse | null>(null);
+  const [versusResult, setVersusResult] = useState<VersusRaceResult | null>(null);
   const [botCursorIndex, setBotCursorIndex] = useState(0);
   const [versusConfigOpen, setVersusConfigOpen] = useState(false);
   const [pendingNav, setPendingNav] = useState<(() => void) | null>(null);
   const [chapterMenuOpen, setChapterMenuOpen] = useState(false);
+  const [aaMenuOpen, setAaMenuOpen] = useState(false);
 
   const snapshotRef = useRef(snapshot);
   const eventsRef = useRef<KeystrokeEvent[]>([]);
   const metricsAccRef = useRef(createMetricsAccumulator());
   const sessionStartRef = useRef<number | null>(sessionStartAt);
   const lastInputRef = useRef<number | null>(lastInputAt);
+  const isPausedRef = useRef(isPaused);
   const mouseActiveRef = useRef(true);
   const mouseHideTimeoutRef = useRef<number | null>(null);
   const hasDirtyTypingProgressRef = useRef(false);
@@ -235,13 +247,17 @@ export function ReaderView({
   const botPausedRef = useRef(false);
   const isAutoAdvancingRef = useRef(false);
   const chapterMenuRef = useRef<HTMLDivElement>(null);
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const [scrollReadIndex, setScrollReadIndex] = useState<number | null>(null);
+  const aaMenuRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [isHoveringHud, setIsHoveringHud] = useState(false);
+  const [availableHeight, setAvailableHeight] = useState(0);
+  const [availableWidth, setAvailableWidth] = useState(0);
 
   snapshotRef.current = snapshot;
   sessionStartRef.current = sessionStartAt;
   lastInputRef.current = lastInputAt;
+  isPausedRef.current = isPaused;
   onProgressRef.current = onProgress;
   onReadProgressRef.current = onReadProgress;
 
@@ -288,11 +304,6 @@ export function ReaderView({
     onError,
   });
 
-  const containerRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [availableHeight, setAvailableHeight] = useState(0);
-  const [availableWidth, setAvailableWidth] = useState(0);
-
   useEffect(() => {
     if (!containerRef.current) {
       return;
@@ -307,51 +318,51 @@ export function ReaderView({
     return () => observer.disconnect();
   }, []);
 
-  const { maxLines, lineHeightPx, charsPerLine } = useMemo(() => {
+  // Measure constrained to optimal reading/typing width (max 68ch per page in 2-Page Spread)
+  const { maxLines, lineHeightPx, charsPerLine, maxMeasurePx } = useMemo(() => {
     const fontSize = settings.baseFontSize;
     const lineHeight = settings.lineHeight;
     const lineHeightPx = Math.round(fontSize * lineHeight);
 
     // Internal overhead accounts for:
-    // 1. ReaderView top/bottom padding: pt-12 (48px) + pb-4 (16px) = 64px
-    // 2. SpreadPage top/bottom padding: pt-6 (24px) + pb-0 (0px) = 24px
-    // 3. SpreadPage title: approx 14px height + mb-3 (12px) = 26px
-    // Total vertical overhead: 64 (grid) + 24 (page pt) + 26 (title) = 114px
-    // We'll use 120px to be safe in read mode, and 160px in type mode.
-    const verticalOverhead = interactionMode === "read" ? 110 : 160;
+    // 1. ReaderView top/bottom clearance for floating HUDs: pt-[76px] + pb-[72px] = 148px
+    // 2. SpreadPage top padding + header label: pt-6 (24px) + 16px + mb-3 (12px) + bottom breathing room (20px) = 72px
+    const verticalOverhead = 220;
     const measuredHeight = availableHeight || (typeof window !== "undefined" ? window.innerHeight : 800);
     const usableHeight = measuredHeight - verticalOverhead;
     const maxLines = Math.max(5, Math.floor(usableHeight / lineHeightPx));
 
-    // Horizontal overhead:
-    // 1. ReaderView side padding: px-4 or px-6 (max 24px each side) = 48px total
-    // 2. Grid gap: gap-6 = 24px
-    // 3. SpreadPage side padding: px-6 = 24px each side = 48px total
-    // Per page horizontal overhead: (48 + 24 + 48*2) / 2 = 84px
-    // Horizontal overhead: approx 64px per page
-    const horizontalOverhead = 64;
-    const usableWidth = (availableWidth || (typeof window !== "undefined" ? window.innerWidth : 1200)) / 2 - horizontalOverhead;
-
-    // Use a narrower multiplier for proportional reading fonts to allow more characters per line.
+    // Horizontal overhead accounts for side arrow clearance (px-16 / md:px-20), grid gap-6, and SpreadPage px-7
+    const horizontalOverhead = 148;
+    const rawPageWidth = (availableWidth || (typeof window !== "undefined" ? window.innerWidth : 1200)) / 2 - horizontalOverhead;
     const multiplier = interactionMode === "read" ? 0.52 : 0.68;
-    const charsPerLine = Math.max(20, Math.floor(usableWidth / (fontSize * multiplier)));
+    const maxMeasurePx = Math.round(fontSize * multiplier * 68);
+    const constrainedWidth = Math.min(Math.max(240, rawPageWidth), maxMeasurePx);
+    const charsPerLine = Math.min(70, Math.max(20, Math.floor(constrainedWidth / (fontSize * multiplier))));
 
     return {
       maxLines,
       lineHeightPx,
       charsPerLine,
+      maxMeasurePx,
     };
   }, [settings.baseFontSize, settings.lineHeight, availableHeight, availableWidth, interactionMode]);
 
-  const pageRanges = useMemo(() => paginateText(normalizedText, maxLines, charsPerLine, tokens), [normalizedText, maxLines, charsPerLine, tokens]);
-  const pages = useMemo(() => pageRanges.map((range) => normalizedText.substring(range.start, range.end)), [normalizedText, pageRanges]);
+  const pageRanges = useMemo(
+    () => paginateText(normalizedText, maxLines, charsPerLine, tokens),
+    [normalizedText, maxLines, charsPerLine, tokens],
+  );
+  const pages = useMemo(
+    () => pageRanges.map((range) => normalizedText.substring(range.start, range.end)),
+    [normalizedText, pageRanges],
+  );
 
   useEffect(() => {
-    if (!sessionStartAt || summary) return;
+    if (!sessionStartAt || summary || isPaused) return;
     setMetrics(
       computeLiveMetricsFromAccumulator(metricsAccRef.current, sessionStartAt, clock, snapshotRef.current, tokens),
     );
-  }, [clock, sessionStartAt, summary, tokens]);
+  }, [clock, isPaused, sessionStartAt, summary, tokens]);
 
   useEffect(() => {
     flushPendingProgressSaves();
@@ -361,6 +372,8 @@ export function ReaderView({
     snapshotRef.current = nextSnapshot;
     hasDirtyTypingProgressRef.current = wasAutoAdvance;
     hasDirtyReadProgressRef.current = false;
+    setIsPaused(false);
+    isPausedRef.current = false;
 
     if (!wasAutoAdvance) {
       eventsRef.current = [];
@@ -373,16 +386,16 @@ export function ReaderView({
       setSessionStartAt(null);
       sessionStartRef.current = null;
       setSummary(null);
+      setVersusResult(null);
       setBotCursorIndex(0);
       botCursorRef.current = 0;
       transport.resetTransport();
     }
     isAutoAdvancingRef.current = false;
 
-    const initialTarget = interactionMode === "read" ? resumeReadIndex : (wasAutoAdvance ? 0 : resumeCursorIndex);
+    const initialTarget = interactionMode === "read" ? resumeReadIndex : wasAutoAdvance ? 0 : resumeCursorIndex;
     const activePage = findPageIndexForCursor(pageRanges, initialTarget);
     setPageIndex(activePage >= 0 ? activePage - (activePage % 2) : 0);
-    setScrollReadIndex(null);
   }, [tokens]);
 
   useEffect(() => {
@@ -401,13 +414,13 @@ export function ReaderView({
       mouseHideTimeoutRef.current = window.setTimeout(() => {
         mouseActiveRef.current = false;
         setMouseActive(false);
-      }, 1600);
+      }, 1800);
     };
 
     scheduleHide();
 
     const interval = window.setInterval(() => {
-      if (sessionStartRef.current !== null) {
+      if (sessionStartRef.current !== null && !isPausedRef.current) {
         setClock(Date.now());
       }
     }, 1000);
@@ -436,14 +449,10 @@ export function ReaderView({
     };
   }, []);
 
-  // Auto-pause is now handled implicitly by calculateActiveDuration in liveMetrics.
-  // The session no longer flushes on inactivity, it only 'pauses' the clock.
-
   useEffect(() => {
     const handleBeforeUnload = () => {
       void flushSession(false);
     };
-
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, []);
@@ -458,7 +467,7 @@ export function ReaderView({
   }, [interactionMode, sessionStartAt, snapshot.currentWordIndex, tokens]);
 
   useEffect(() => {
-    if (interactionMode !== "versus" || !sessionStartAt) {
+    if (interactionMode !== "versus" || !sessionStartAt || isPaused) {
       return;
     }
 
@@ -481,12 +490,10 @@ export function ReaderView({
       if (!botPausedRef.current) {
         const cps = (settings.versusBotCpm || 200) / 60;
         const next = Math.min(botCursorRef.current + cps * delta, normalizedText.length);
-
         const prevFloor = Math.floor(botCursorRef.current);
         const nextFloor = Math.floor(next);
 
         botCursorRef.current = next;
-
         if (nextFloor !== prevFloor) {
           setBotCursorIndex(next);
         }
@@ -501,31 +508,146 @@ export function ReaderView({
 
     frameId = window.requestAnimationFrame(animate);
     return () => window.cancelAnimationFrame(frameId);
-  }, [interactionMode, normalizedText.length, sessionStartAt, settings.versusBotCpm, tokens]);
+  }, [interactionMode, isPaused, normalizedText.length, sessionStartAt, settings.versusBotCpm, tokens]);
+
+  const flushSession = useCallback(
+    async (revealSummary: boolean): Promise<SessionSummaryResponse | undefined> => {
+      const startAt = sessionStartRef.current;
+      if (!startAt) {
+        return undefined;
+      }
+
+      const botWordAtEnd = wordIndexFromTextIndex(tokens, botCursorRef.current);
+      const userWordAtEnd = snapshotRef.current.currentWordIndex;
+      const wordDelta = userWordAtEnd - botWordAtEnd;
+
+      const result = finalizeMetrics(eventsRef.current, startAt, Date.now());
+      setSessionStartAt(null);
+      sessionStartRef.current = null;
+      setLastInputAt(null);
+      lastInputRef.current = null;
+      setIsPaused(false);
+      isPausedRef.current = false;
+      eventsRef.current = [];
+      metricsAccRef.current = createMetricsAccumulator();
+
+      if (result.wordsTyped < 5) {
+        transport.resetTransport();
+        return undefined;
+      }
+
+      const saved = await transport.flushPending({
+        bookId: book.id,
+        source: interactionMode === "versus" ? "versus" : "book",
+        sourceLabel:
+          interactionMode === "versus"
+            ? `Versus · ${book.title} · ${chapter.title}`
+            : `${book.title} · ${chapter.title}`,
+        startTime: new Date(startAt).toISOString(),
+        endTime: new Date(result.effectiveEndTimeMs).toISOString(),
+        wordsTyped: result.wordsTyped,
+        charsTyped: result.charsTyped,
+        errors: result.errors,
+        wpm: result.wpm,
+        accuracy: result.accuracy,
+        durationSeconds: Math.round(result.durationSeconds),
+      });
+
+      if (revealSummary && saved) {
+        if (interactionMode === "versus") {
+          setVersusResult({
+            won: wordDelta > 0,
+            tied: wordDelta === 0,
+            botWpm: Math.round((settings.versusBotCpm || 200) / 5),
+            wordDelta,
+          });
+        } else {
+          setVersusResult(null);
+        }
+        setSummary(saved);
+      }
+      return saved;
+    },
+    [book.id, book.title, chapter.title, interactionMode, settings.versusBotCpm, tokens, transport],
+  );
 
   useEffect(() => {
-    if (interactionMode === "read" || disabled) {
+    if (disabled) {
+      return;
+    }
+
+    const syncCaps = (event: KeyboardEvent) => {
+      if (typeof event.getModifierState === "function") {
+        setCapsLockOn(event.getModifierState("CapsLock"));
+      }
+    };
+
+    window.addEventListener("keyup", syncCaps);
+    return () => window.removeEventListener("keyup", syncCaps);
+  }, [disabled]);
+
+  useEffect(() => {
+    if (interactionMode === "read" || disabled || summary || versusConfigOpen) {
       return;
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (typeof event.getModifierState === "function") {
+        setCapsLockOn(event.getModifierState("CapsLock"));
+      }
+
       const isMac = navigator.userAgent.toLowerCase().includes("mac");
       const isWordDeletion =
         event.key === "Backspace" && (isMac ? event.metaKey || event.altKey : event.ctrlKey);
 
       const target = event.target as HTMLElement;
-      if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable) {
+      if (
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
+        target?.isContentEditable
+      ) {
         return;
       }
 
       if (event.key === "Escape") {
-        event.preventDefault();
-        void flushSession(true);
+        if (chapterMenuOpen) {
+          event.preventDefault();
+          setChapterMenuOpen(false);
+          return;
+        }
+        if (aaMenuOpen) {
+          event.preventDefault();
+          setAaMenuOpen(false);
+          return;
+        }
+        if (menuOpen) {
+          event.preventDefault();
+          onCloseMenu();
+          return;
+        }
+
+        if (sessionStartRef.current !== null) {
+          event.preventDefault();
+          if (!isPausedRef.current) {
+            setIsPaused(true);
+            isPausedRef.current = true;
+            setMouseActive(true);
+            mouseActiveRef.current = true;
+          } else {
+            void flushSession(true);
+          }
+        }
         return;
       }
 
       // If chapter is already finished, any character key press moves to the next chapter immediately.
-      if (currentProgress(snapshotRef.current, tokens) === 1 && event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
+      if (
+        currentProgress(snapshotRef.current, tokens) === 1 &&
+        event.key.length === 1 &&
+        !event.ctrlKey &&
+        !event.metaKey
+      ) {
         if (chapterIndex < book.chapters.length - 1) {
           event.preventDefault();
           isAutoAdvancingRef.current = true;
@@ -556,6 +678,14 @@ export function ReaderView({
       }
 
       event.preventDefault();
+      if (isPausedRef.current) {
+        setIsPaused(false);
+        isPausedRef.current = false;
+      }
+      if (chapterMenuOpen) setChapterMenuOpen(false);
+      if (aaMenuOpen) setAaMenuOpen(false);
+      if (menuOpen) onCloseMenu();
+
       const now = Date.now();
       let activeStart = sessionStartRef.current;
       if (!activeStart) {
@@ -573,11 +703,18 @@ export function ReaderView({
         ...nextSnapshot.words[nextSnapshot.currentWordIndex],
       };
 
-      const result = applyTypingInput(nextSnapshot, tokens, { key: event.key, ctrlKey: isWordDeletion }, now, chapterIndex, {
-        tabToSkip: settings.tabToSkip,
-        ignoredCharacterSet,
-        layoutId: keyboardLayout.id,
-      });
+      const result = applyTypingInput(
+        nextSnapshot,
+        tokens,
+        { key: event.key, ctrlKey: isWordDeletion },
+        now,
+        chapterIndex,
+        {
+          tabToSkip: settings.tabToSkip,
+          ignoredCharacterSet,
+          layoutId: keyboardLayout.id,
+        },
+      );
 
       hasDirtyTypingProgressRef.current = true;
       setSnapshot(result.snapshot);
@@ -597,11 +734,31 @@ export function ReaderView({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [book.chapters.length, chapterIndex, disabled, ignoredCharacterSet, interactionMode, keyboardLayout.id, onChapterChange, settings.tabToSkip, tokens, transport]);
+  }, [
+    aaMenuOpen,
+    book.chapters.length,
+    chapterIndex,
+    chapterMenuOpen,
+    disabled,
+    flushSession,
+    ignoredCharacterSet,
+    interactionMode,
+    keyboardLayout.id,
+    menuOpen,
+    onChapterChange,
+    onCloseMenu,
+    settings.tabToSkip,
+    summary,
+    tokens,
+    transport,
+    versusConfigOpen,
+  ]);
 
   useEffect(() => {
     const handleNav = (event: KeyboardEvent) => {
-      if (readerMode !== "spread") {
+      if (disabled || summary || versusConfigOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT") {
         return;
       }
       if (event.metaKey || event.ctrlKey || event.altKey) {
@@ -622,7 +779,7 @@ export function ReaderView({
 
     window.addEventListener("keydown", handleNav);
     return () => window.removeEventListener("keydown", handleNav);
-  }, [pages.length, readerMode]);
+  }, [disabled, pages.length, summary, versusConfigOpen]);
 
   useEffect(() => {
     if (!hasDirtyTypingProgressRef.current) {
@@ -661,12 +818,8 @@ export function ReaderView({
 
     let readIndex = 0;
     if (interactionMode === "read") {
-      if (readerMode === "spread") {
-        const endSpreadRange = pageRanges[Math.min(pageIndex + 1, pageRanges.length - 1)];
-        readIndex = endSpreadRange?.end ?? pageRanges[pageIndex]?.start ?? 0;
-      } else {
-        readIndex = scrollReadIndex ?? resumeReadIndex;
-      }
+      const endSpreadRange = pageRanges[Math.min(pageIndex + 1, pageRanges.length - 1)];
+      readIndex = endSpreadRange?.end ?? pageRanges[pageIndex]?.start ?? 0;
     } else {
       readIndex = currentCursorIndex(snapshot, tokens);
     }
@@ -696,35 +849,17 @@ export function ReaderView({
     }, 1000);
 
     return () => window.clearTimeout(timer);
-  }, [book.id, book.readProgress, chapterIndex, chapterLayoutOffsets, interactionMode, pageIndex, pageRanges, readerMode, resumeReadIndex, scrollReadIndex, snapshot, tokens]);
-
-  const handleScroll = useCallback(() => {
-    if (readerMode !== "scroll" || !scrollContainerRef.current) return;
-
-    const container = scrollContainerRef.current;
-    const scrollTop = container.scrollTop;
-
-    // Find the word element closest to the top of the container
-    // We can use the container's children (which is the TypingLayer's div)
-    const layer = container.firstElementChild as HTMLElement;
-    if (!layer) return;
-
-    const words = Array.from(layer.children) as HTMLElement[];
-    // Find the first word whose bottom is below the top of the container
-    const topWord = words.find((word) => word.hasAttribute("data-word-index") && word.offsetTop + word.offsetHeight > scrollTop);
-
-    if (topWord) {
-      const indexAttr = topWord.getAttribute("data-word-index");
-      if (indexAttr) {
-        const wordIndex = parseInt(indexAttr, 10);
-        if (!isNaN(wordIndex)) {
-          const textIndex = tokens[wordIndex]?.start ?? 0;
-          hasDirtyReadProgressRef.current = true;
-          setScrollReadIndex((current) => (current === textIndex ? current : textIndex));
-        }
-      }
-    }
-  }, [readerMode, tokens]);
+  }, [
+    book.id,
+    book.readProgress,
+    chapterIndex,
+    chapterLayoutOffsets,
+    interactionMode,
+    pageIndex,
+    pageRanges,
+    snapshot,
+    tokens,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -732,28 +867,15 @@ export function ReaderView({
     };
   }, [book.id, chapter.id]);
 
+  // Outside click handlers for HUD popovers
   useEffect(() => {
-    if (readerMode === "spread") {
-      window.scrollTo(0, 0);
-    }
-  }, [readerMode]);
-
-  useEffect(() => {
-    if (!menuOpen) {
-      return;
-    }
-
+    if (!menuOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         onCloseMenu();
       }
     };
-
-    // Use a small timeout to avoid immediate closure if the click that opened the menu bubbles up
-    const timeout = setTimeout(() => {
-      document.addEventListener("click", handleClickOutside);
-    }, 0);
-
+    const timeout = setTimeout(() => document.addEventListener("click", handleClickOutside), 0);
     return () => {
       clearTimeout(timeout);
       document.removeEventListener("click", handleClickOutside);
@@ -761,20 +883,13 @@ export function ReaderView({
   }, [menuOpen, onCloseMenu]);
 
   useEffect(() => {
-    if (!chapterMenuOpen) {
-      return;
-    }
-
+    if (!chapterMenuOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
       if (chapterMenuRef.current && !chapterMenuRef.current.contains(event.target as Node)) {
         setChapterMenuOpen(false);
       }
     };
-
-    const timeout = setTimeout(() => {
-      document.addEventListener("click", handleClickOutside);
-    }, 0);
-
+    const timeout = setTimeout(() => document.addEventListener("click", handleClickOutside), 0);
     return () => {
       clearTimeout(timeout);
       document.removeEventListener("click", handleClickOutside);
@@ -782,8 +897,20 @@ export function ReaderView({
   }, [chapterMenuOpen]);
 
   useEffect(() => {
-    // Only auto-snap the page if the user is in typing mode or versus mode.
-    // In read mode, we let the user navigate freely with arrows/buttons.
+    if (!aaMenuOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (aaMenuRef.current && !aaMenuRef.current.contains(event.target as Node)) {
+        setAaMenuOpen(false);
+      }
+    };
+    const timeout = setTimeout(() => document.addEventListener("click", handleClickOutside), 0);
+    return () => {
+      clearTimeout(timeout);
+      document.removeEventListener("click", handleClickOutside);
+    };
+  }, [aaMenuOpen]);
+
+  useEffect(() => {
     if (interactionMode === "read") {
       return;
     }
@@ -797,336 +924,361 @@ export function ReaderView({
     }
   }, [pageRanges, snapshot, tokens, interactionMode, pageIndex]);
 
-  const flushSession = useCallback(async (revealSummary: boolean): Promise<SessionSummaryResponse | undefined> => {
-    const startAt = sessionStartRef.current;
-    if (!startAt) {
-      return undefined;
-    }
-
-    const result = finalizeMetrics(eventsRef.current, startAt, Date.now());
-    setSessionStartAt(null);
-    sessionStartRef.current = null;
-    setLastInputAt(null);
-    lastInputRef.current = null;
-    eventsRef.current = [];
-    metricsAccRef.current = createMetricsAccumulator();
-
-    // Only save if meaningful work was done.
-    if (result.wordsTyped < 5) {
-      transport.resetTransport();
-      return undefined;
-    }
-
-    const saved = await transport.flushPending({
-      bookId: book.id,
-      source: interactionMode === "versus" ? "versus" : "book",
-      sourceLabel: interactionMode === "versus"
-        ? `Versus · ${book.title} · ${chapter.title}`
-        : `${book.title} · ${chapter.title}`,
-      startTime: new Date(startAt).toISOString(),
-      endTime: new Date(result.effectiveEndTimeMs).toISOString(),
-      wordsTyped: result.wordsTyped,
-      charsTyped: result.charsTyped,
-      errors: result.errors,
-      wpm: result.wpm,
-      accuracy: result.accuracy,
-      durationSeconds: Math.round(result.durationSeconds),
-    });
-
-    if (revealSummary && saved) {
-      setSummary(saved);
-    }
-    return saved;
-  }, [book.id, book.title, chapter.title, interactionMode, transport]);
-
-  const navigate = useCallback(async (action: () => void) => {
-    const startAt = sessionStartRef.current;
-    if (startAt) {
-      // Create a snapshot of current progress to check word count
-      const result = finalizeMetrics(eventsRef.current, startAt, Date.now());
-      if (result.wordsTyped >= 5) {
-        setPendingNav(() => action);
-        const saved = await flushSession(true);
-        if (!saved) {
-          setPendingNav(null);
-          action();
+  const navigate = useCallback(
+    async (action: () => void) => {
+      const startAt = sessionStartRef.current;
+      if (startAt) {
+        const result = finalizeMetrics(eventsRef.current, startAt, Date.now());
+        if (result.wordsTyped >= 5) {
+          setPendingNav(() => action);
+          const saved = await flushSession(true);
+          if (!saved) {
+            setPendingNav(null);
+            action();
+          }
+          return;
         }
+      }
+      action();
+    },
+    [flushSession],
+  );
+
+  const jumpToWord = useCallback(
+    (wordIndex: number) => {
+      void flushSession(false);
+      hasDirtyTypingProgressRef.current = true;
+      const nextSnapshot = createSnapshotFromWordStart(tokens, wordIndex, ignoredCharacterSet);
+      setSnapshot(nextSnapshot);
+      snapshotRef.current = nextSnapshot;
+      const progress = currentProgress(nextSnapshot, tokens);
+      setMetrics({ ...EMPTY_METRICS, progress, chapterProgress: progress });
+    },
+    [flushSession, ignoredCharacterSet, tokens],
+  );
+
+  const handleWordSelect = useCallback(
+    (wordIndex: number, event: React.MouseEvent<HTMLSpanElement>) => {
+      // In Read mode, protect against accidental clicks mutating mode or cursor unless Alt/Option is held
+      if (interactionMode === "read") {
+        if (!event.altKey) {
+          return;
+        }
+        onSettingsChange({ ...settings, interactionMode: "type" });
+      }
+
+      const previousWordIndex = snapshotRef.current.currentWordIndex;
+      if (previousWordIndex === wordIndex && interactionMode !== "read") {
         return;
       }
-    }
-    action();
-  }, [flushSession]);
 
-  const handleWordSelect = useCallback((wordIndex: number) => {
-    if (interactionMode === "read") {
-      onSettingsChange({ ...settings, interactionMode: "type" });
-    }
+      jumpToWord(wordIndex);
 
-    void flushSession(false);
-    hasDirtyTypingProgressRef.current = true;
-    const nextSnapshot = createSnapshotFromWordStart(tokens, wordIndex, ignoredCharacterSet);
-    setSnapshot(nextSnapshot);
-    snapshotRef.current = nextSnapshot;
-    const progress = currentProgress(nextSnapshot, tokens);
-    setMetrics({ ...EMPTY_METRICS, progress, chapterProgress: progress });
-  }, [flushSession, ignoredCharacterSet, interactionMode, onSettingsChange, settings, tokens]);
+      if (Math.abs(wordIndex - previousWordIndex) > 1) {
+        pushToast({
+          id: "reader-word-jump",
+          variant: "info",
+          title: `Moved cursor to word ${wordIndex + 1}`,
+          actionLabel: "Undo Jump",
+          onAction: () => jumpToWord(previousWordIndex),
+          durationMs: 6000,
+        });
+      }
+    },
+    [interactionMode, jumpToWord, onSettingsChange, pushToast, settings],
+  );
 
   function handleChapterJump(nextIndex: number) {
     void flushSession(false);
     onChapterChange(nextIndex);
   }
 
-  const headerVisible = mouseActive || isHoveringHud;
-  const readerFontClass = "font-[var(--font-main)]";
+  // Context-aware HUD visibility: stay visible when idle, paused, popover open, or focusMode disabled
+  const anyPopoverOpen = menuOpen || chapterMenuOpen || aaMenuOpen;
+  const shouldAutoHideHud =
+    (interactionMode === "read" ? settings.focusMode : Boolean(sessionStartAt) && !isPaused && settings.focusMode) &&
+    !anyPopoverOpen;
+  const headerVisible = !shouldAutoHideHud || mouseActive || isHoveringHud;
+
   const visibleLeft = pageRanges[pageIndex];
   const visibleRight = pageRanges[pageIndex + 1];
   const compareOptions = useMemo(() => ({ ignoredCharacters: ignoredCharacterSet }), [ignoredCharacterSet]);
-  const panelMaxWidth = readerMode === "spread" ? "max-w-[1600px]" : "max-w-[1360px]";
-  const pageMaxWidth = readerMode === "spread" ? "max-w-[1600px]" : "max-w-5xl";
+  const panelMaxWidth = "max-w-[1600px]";
+
+  const botWordIndex = interactionMode === "versus" ? wordIndexFromTextIndex(tokens, botCursorIndex) : 0;
+  const versusWordDelta = snapshot.currentWordIndex - botWordIndex;
 
   return (
     <>
       <div
         className={cn(
-          "relative flex flex-col backdrop-blur-2xl",
+          "relative flex h-full min-h-0 flex-1 flex-col overflow-hidden backdrop-blur-2xl",
           settings.theme === "frosted-glass"
             ? "bg-transparent"
             : cn(
                 "rounded-[34px] border border-white/5 shadow-panel",
-                settings.theme === "nebula-drift" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence"
+                settings.theme === "nebula-drift" ||
+                  settings.theme === "satin-heart" ||
+                  settings.theme === "everfrost-silence"
                   ? "bg-[color-mix(in_srgb,var(--panel)_18%,transparent)]"
                   : "bg-[color-mix(in_srgb,var(--panel)_40%,transparent)]",
               ),
-          "h-full flex-1 min-h-0 overflow-hidden",
-          readerFontClass,
         )}
       >
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_36%)]" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_36%)]" />
 
-        {/* Foreground Celestial Particles for Nebula Drift Theme */}
-        {settings.theme === "nebula-drift" && (
-          <div className="absolute inset-0 z-0 pointer-events-none">
-            <CelestialParticles count={70} size={2} opacity={0.65} speed={120} twinkle />
+        {/* Theme Ambient Particles (scaled by effectiveEffects) */}
+        {effectiveEffects !== "off" && settings.theme === "nebula-drift" && (
+          <div className="pointer-events-none absolute inset-0 z-0">
+            <CelestialParticles
+              count={effectiveEffects === "subtle" ? 28 : 70}
+              size={2}
+              opacity={effectiveEffects === "subtle" ? 0.45 : 0.65}
+              speed={120}
+              twinkle
+            />
           </div>
         )}
 
-        {/* Persisted Rain for Rainy Window Theme */}
-        {settings.theme === "rainy-window" && (
+        {effectiveEffects !== "off" && settings.theme === "rainy-window" && (
           <RainParticles
-            density={0.2}
-            splatDensity={0.2}
+            density={effectiveEffects === "subtle" ? 0.08 : 0.2}
+            splatDensity={effectiveEffects === "subtle" ? 0.08 : 0.2}
             speed={0.7}
             bgOpacity={0.6}
             midOpacity={0.5}
             fgOpacity={0.4}
+            showLightning={false}
             className="z-0"
           />
         )}
 
-        {/* Subtle Heart Swarm for Satin Heart Theme */}
-        {settings.theme === "satin-heart" && (
-          <div className="absolute inset-0 z-0 pointer-events-none">
-            <SatinHeartParticles isSubtle opacity={0.9} />
+        {effectiveEffects !== "off" && settings.theme === "satin-heart" && (
+          <div className="pointer-events-none absolute inset-0 z-0">
+            <SatinHeartParticles isSubtle opacity={effectiveEffects === "subtle" ? 0.5 : 0.9} />
           </div>
         )}
 
-        {/* Subtle Crystal Snowfall for Everfrost Silence Theme */}
-        {settings.theme === "everfrost-silence" && (
-          <div className="absolute inset-0 z-0 pointer-events-none">
-            <EverfrostParticles isSubtle opacity={0.55} />
+        {effectiveEffects !== "off" && settings.theme === "everfrost-silence" && (
+          <div className="pointer-events-none absolute inset-0 z-0">
+            <EverfrostParticles isSubtle opacity={effectiveEffects === "subtle" ? 0.32 : 0.55} />
           </div>
         )}
 
-
+        {/* Top Floating Reader Chrome */}
         <AnimatePresence>
           {headerVisible && (
             <motion.div
-              initial={{ y: -20, opacity: 0 }}
-              animate={{ y: 0, z: 0, opacity: 1 }}
-              exit={{ y: -20, opacity: 0 }}
+              initial={{ y: -16, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: -16, opacity: 0 }}
               transition={READER_CHROME_TRANSITION}
               onMouseEnter={() => setIsHoveringHud(true)}
               onMouseLeave={() => setIsHoveringHud(false)}
               className={cn(
-                "fixed left-4 right-4 top-12 z-40 mx-auto flex items-center justify-between gap-4 rounded-full px-4 py-3 md:left-6 md:right-6 pointer-events-auto transform-gpu",
+                "pointer-events-auto absolute left-4 right-4 top-3 z-40 mx-auto flex items-center justify-between gap-3 rounded-full px-3.5 py-2 md:left-6 md:right-6 transform-gpu",
                 panelMaxWidth,
                 settings.theme === "frosted-glass"
-                  ? "border border-[var(--border)] bg-[rgba(26,26,28,0.72)] shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_8px_28px_rgba(0,0,0,0.42)] backdrop-blur-2xl"
-                  : "border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_95%,transparent)] shadow-[0_8px_32px_rgba(0,0,0,0.3)] backdrop-blur-3xl",
+                  ? "border border-[var(--border)] bg-[rgba(26,26,28,0.78)] shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_8px_28px_rgba(0,0,0,0.42)] backdrop-blur-2xl"
+                  : "border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-popout)_94%,transparent)] shadow-[0_8px_32px_rgba(0,0,0,0.3)] backdrop-blur-3xl",
               )}
             >
-              <div className="flex flex-1 items-center justify-start gap-4">
-                <Button variant="ghost" className="rounded-full px-3 py-2" onClick={() => navigate(onBackToLibrary)}>
-                  &lt; Library
+              {/* Left: Back + Mode Switcher + Versus */}
+              <div className="flex flex-1 items-center justify-start gap-2.5">
+                <Button
+                  variant="ghost"
+                  className="h-9 gap-1.5 rounded-full px-3 text-xs font-semibold text-[var(--text)]"
+                  onClick={() => void navigate(onBackToLibrary)}
+                >
+                  <ChevronLeftIcon size={15} />
+                  <span>Library</span>
                 </Button>
 
-                <div className="inline-flex rounded-full border border-white/5 bg-white/[0.03] p-1">
-                  <ModePill active={interactionMode === "read"} onClick={() => onSettingsChange({ ...settings, interactionMode: "read" })}>
+                <div className="inline-flex rounded-full border border-[var(--border)] bg-[var(--panel-soft)] p-0.5">
+                  <ModePill
+                    active={interactionMode === "read"}
+                    onClick={() => onSettingsChange({ ...settings, interactionMode: "read" })}
+                  >
                     Read
                   </ModePill>
-                  <ModePill active={interactionMode !== "read"} onClick={() => onSettingsChange({ ...settings, interactionMode: "type" })}>
+                  <ModePill
+                    active={interactionMode === "type"}
+                    onClick={() => onSettingsChange({ ...settings, interactionMode: "type" })}
+                  >
                     Type
                   </ModePill>
+                  <ModePill
+                    active={interactionMode === "versus"}
+                    onClick={() => {
+                      if (interactionMode === "versus") {
+                        onSettingsChange({ ...settings, interactionMode: "type" });
+                      } else {
+                        setVersusConfigOpen(true);
+                      }
+                    }}
+                  >
+                    Versus
+                  </ModePill>
                 </div>
-
-                <button
-                  type="button"
-                  disabled={interactionMode === "read"}
-                  onClick={() => {
-                    if (interactionMode === "versus") {
-                      onSettingsChange({ ...settings, interactionMode: "type" });
-                    } else {
-                      setVersusConfigOpen(true);
-                    }
-                  }}
-                  className={cn(
-                    "rounded-full border border-[var(--border)] px-4 py-2 text-sm font-medium transition duration-300",
-                    interactionMode === "versus"
-                      ? "bg-[var(--accent)] text-black border-[var(--accent)] shadow-[0_0_15px_var(--accent-soft)]"
-                      : "bg-white/[0.03] text-[var(--text)] hover:border-[var(--accent)] hover:bg-white/[0.08]",
-                    interactionMode === "read" ? "opacity-30 cursor-not-allowed" : "cursor-pointer"
-                  )}
-                >
-                  Versus
-                </button>
               </div>
 
+              {/* Center: Book & Chapter Picker */}
               <div className="relative min-w-0 flex-1 text-center">
-                <p className="truncate text-sm font-medium">{book.title}</p>
+                <p className="truncate text-xs font-semibold text-[var(--text)]">{book.title}</p>
                 <button
                   type="button"
-                  onClick={() => setChapterMenuOpen(!chapterMenuOpen)}
-                  className="mx-auto flex items-center gap-1.5 truncate text-xs uppercase tracking-[0.24em] text-[var(--text-muted)] transition hover:text-[var(--text)]"
+                  onClick={() => {
+                    setAaMenuOpen(false);
+                    onCloseMenu();
+                    setChapterMenuOpen((cur) => !cur);
+                  }}
+                  aria-expanded={chapterMenuOpen}
+                  className="mx-auto mt-0.5 inline-flex max-w-full items-center gap-1 truncate text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)] transition hover:text-[var(--text)]"
                 >
-                  {chapter.title}
-                  <span className="text-[10px] opacity-60">▼</span>
+                  <span className="truncate">{chapter.title}</span>
+                  <ChevronDownIcon size={12} className="shrink-0 opacity-75" />
                 </button>
 
                 {chapterMenuOpen && (
                   <div
                     ref={chapterMenuRef}
-                    className="no-scrollbar absolute left-1/2 top-full z-50 mt-4 max-h-[360px] w-[280px] -translate-x-1/2 overflow-y-auto rounded-[28px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_95%,transparent)] p-2 shadow-2xl backdrop-blur-3xl transform-gpu"
+                    className="no-scrollbar absolute left-1/2 top-full z-50 mt-3 max-h-[360px] w-[300px] -translate-x-1/2 overflow-y-auto rounded-[24px] border border-[var(--border)] bg-[var(--panel-popout)] p-2 shadow-2xl backdrop-blur-3xl"
                   >
-                    <div className="px-3 py-2 text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">
-                      Chapters
+                    <div className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                      Chapters ({book.chapters.length})
                     </div>
-                    {book.chapters.map((ch, idx) => (
-                      <button
-                        key={ch.id}
-                        type="button"
-                        onClick={() => {
-                          handleChapterJump(idx);
-                          setChapterMenuOpen(false);
-                        }}
-                        className={cn(
-                          "flex w-full items-center rounded-[20px] px-4 py-3 text-left text-sm transition",
-                          idx === chapterIndex
-                            ? "bg-[var(--accent-soft)] font-semibold text-[var(--text)]"
-                            : "text-[var(--text-muted)] hover:bg-[var(--panel)] hover:text-[var(--text)]",
-                        )}
-                      >
-                        <span className="mr-3 tabular-nums opacity-40">{idx + 1}</span>
-                        <span className="truncate">{ch.title}</span>
+                    {book.chapters.map((ch, idx) => {
+                      const chLen = Math.max(1, chapterLayoutOffsets.lengths[idx] ?? ch.text.length);
+                      const cachedCursor = chapterProgressMap[`${book.id}-${idx}`];
+                      let progress = 0;
+                      if (idx === chapterIndex) {
+                        const currentIdx = currentCursorIndex(snapshot, tokens);
+                        progress = currentIdx / Math.max(1, normalizedText.length);
+                      } else if (cachedCursor !== undefined) {
+                        progress = cachedCursor / chLen;
+                      } else if (idx < book.currentChapter) {
+                        progress = 1;
+                      } else if (idx === book.currentChapter) {
+                        progress = book.currentIndex / chLen;
+                      }
 
-                        {(() => {
-                          let progress = 0;
-                          if (idx < book.currentChapter) {
-                            progress = 1;
-                          } else if (idx === book.currentChapter) {
-                            progress = book.currentIndex / Math.max(1, ch.text.length);
-                          }
-
-                          // If this is the chapter currently being viewed/typed in, show live progress
-                          if (idx === chapterIndex) {
-                            const currentIdx = currentCursorIndex(snapshot, tokens);
-                            progress = currentIdx / Math.max(1, normalizedText.length);
-                          }
-
-                          if (progress <= 0) return null;
-
-                          return (
-                            <div className="ml-auto flex items-center gap-2 pl-4">
-                              <div className="h-1 w-10 overflow-hidden rounded-full bg-[var(--panel-soft)]">
-                                <div
-                                  className="h-full bg-[var(--accent)] transition-all duration-300"
-                                  style={{ width: `${Math.min(1, progress) * 100}%` }}
-                                />
-                              </div>
-                              <span className="min-w-[28px] text-right text-[10px] tabular-nums opacity-40">
-                                {Math.round(Math.min(1, progress) * 100)}%
-                              </span>
-                            </div>
-                          );
-                        })()}
-                      </button>
-                    ))}
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() => {
+                            handleChapterJump(idx);
+                            setChapterMenuOpen(false);
+                          }}
+                          className={cn(
+                            "flex w-full items-center rounded-2xl px-3.5 py-2.5 text-left text-xs transition",
+                            idx === chapterIndex
+                              ? "bg-[var(--accent-soft)] font-semibold text-[var(--text)]"
+                              : "text-[var(--text-muted)] hover:bg-[var(--panel)] hover:text-[var(--text)]",
+                          )}
+                        >
+                          <span className="mr-2.5 tabular-nums opacity-50">{idx + 1}.</span>
+                          <span className="truncate">{ch.title}</span>
+                          {progress > 0 && (
+                            <span className="ml-auto pl-3 text-[11px] tabular-nums text-[var(--accent)]">
+                              {Math.round(Math.min(1, progress) * 100)}%
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
 
+              {/* Right: Quick Aa Popover + End Session + Command Palette + Menu */}
               <div className="flex flex-1 items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => void flushSession(true)}
-                  disabled={!sessionStartAt}
-                  className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-[var(--text)] transition duration-300 hover:border-[var(--accent)] hover:bg-white/[0.08] disabled:opacity-40"
-                >
-                  End Session
-                </button>
-                <div className="relative">
+                {sessionStartAt && (
                   <button
                     type="button"
-                    onClick={onToggleMenu}
-                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--panel-soft)] text-lg text-[var(--text)] transition hover:border-[var(--accent)]"
+                    onClick={() => void flushSession(true)}
+                    className="h-9 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 text-xs font-semibold text-[var(--text)] transition hover:border-[var(--accent)]"
                   >
-                    ≡
+                    End Session
+                  </button>
+                )}
+
+                {/* Inline Aa Reader Appearance Popover (2-Page Spread settings) */}
+                <div className="relative" ref={aaMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChapterMenuOpen(false);
+                      onCloseMenu();
+                      setAaMenuOpen((cur) => !cur);
+                    }}
+                    aria-label="Reader typography & theme"
+                    aria-expanded={aaMenuOpen}
+                    title="Typography & Theme"
+                    className={cn(
+                      "inline-flex h-9 w-9 items-center justify-center rounded-full border transition",
+                      aaMenuOpen
+                        ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                        : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text)] hover:border-[var(--accent)]",
+                    )}
+                  >
+                    <TypeAaIcon size={16} />
+                  </button>
+
+                  {aaMenuOpen && (
+                    <ReaderAppearancePopover
+                      settings={settings}
+                      interactionMode={interactionMode}
+                      unlocks={analytics?.profile.unlocks}
+                      onChange={onSettingsChange}
+                      onOpenAllSettings={() => {
+                        setAaMenuOpen(false);
+                        onOpenSettings();
+                      }}
+                    />
+                  )}
+                </div>
+
+                {onOpenCommandPalette && (
+                  <button
+                    type="button"
+                    onClick={onOpenCommandPalette}
+                    title="Command Palette (⌘K)"
+                    className="hidden h-9 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)] sm:inline-flex"
+                  >
+                    <CommandIcon size={13} />
+                    <span>K</span>
+                  </button>
+                )}
+
+                <div className="relative" ref={menuRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChapterMenuOpen(false);
+                      setAaMenuOpen(false);
+                      onToggleMenu();
+                    }}
+                    aria-label="Open navigation menu"
+                    aria-expanded={menuOpen}
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text)] transition hover:border-[var(--accent)]"
+                  >
+                    <MenuIcon size={16} />
                   </button>
                   {menuOpen && (
-                    <div
-                      ref={menuRef}
-                      className="absolute right-0 top-12 z-50 min-w-[240px] rounded-[24px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_95%,transparent)] p-2 shadow-2xl backdrop-blur-3xl transform-gpu"
-                    >
+                    <div className="absolute right-0 top-11 z-50 min-w-[220px] rounded-[22px] border border-[var(--border)] bg-[var(--panel-popout)] p-1.5 shadow-2xl backdrop-blur-3xl">
+                      <MenuButton onClick={() => void navigate(() => onOpenTab("library"))}>Library</MenuButton>
+                      <MenuButton onClick={() => void navigate(() => onOpenTab("type-test"))}>Practice & Type Test</MenuButton>
+                      <MenuButton onClick={() => void navigate(() => onOpenTab("analytics"))}>Profile & Analytics</MenuButton>
+                      <MenuButton onClick={() => void navigate(() => onOpenTab("achievements"))}>Achievements</MenuButton>
+                      <div className="my-1 h-px bg-[var(--border)]" />
                       <MenuButton
                         onClick={() => {
-                          navigate(() => onOpenTab("library"));
-                        }}
-                      >
-                        Library
-                      </MenuButton>
-                      <MenuButton
-                        onClick={() => {
-                          navigate(() => onOpenTab("analytics"));
-                        }}
-                      >
-                        Profile & Analytics
-                      </MenuButton>
-                      <MenuButton
-                        onClick={() => {
-                          navigate(() => onOpenTab("achievements"));
-                        }}
-                      >
-                        Achievements
-                      </MenuButton>
-                      <MenuButton
-                        onClick={() => {
-                          navigate(() => onOpenTab("shop"));
-                        }}
-                      >
-                        Shop
-                      </MenuButton>
-                      <MenuButton
-                        onClick={() => {
-                          navigate(() => onOpenTab("type-test"));
-                        }}
-                      >
-                        Type Test
-                      </MenuButton>
-                      <MenuButton
-                        onClick={() => {
+                          onCloseMenu();
                           onOpenSettings();
                         }}
                       >
-                        Settings
+                        All Settings…
                       </MenuButton>
                     </div>
                   )}
@@ -1136,14 +1288,39 @@ export function ReaderView({
           )}
         </AnimatePresence>
 
+        {/* Floating Caps Lock & Pause Indicators */}
+        <div className="pointer-events-none absolute inset-x-0 top-[68px] z-30 flex flex-col items-center gap-2">
+          {interactionMode !== "read" && capsLockOn && (
+            <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/20 px-4 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-xl animate-fade-in">
+              <CapsLockIcon size={14} />
+              <span>Caps Lock is ON</span>
+            </div>
+          )}
+          {isPaused && sessionStartAt && (
+            <div className="pointer-events-auto inline-flex items-center gap-3 rounded-full border border-[var(--accent)]/40 bg-[var(--panel-popout)] px-4 py-1.5 text-xs font-medium text-[var(--text)] shadow-xl backdrop-blur-xl animate-fade-in">
+              <span className="font-semibold text-[var(--accent)]">Paused</span>
+              <span className="text-[var(--text-muted)]">Type any key to resume · Press Esc again to finish</span>
+              <button
+                type="button"
+                onClick={() => void flushSession(true)}
+                className="rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-fg)]"
+              >
+                Finish
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Spread Page Navigation Arrows */}
         <AnimatePresence>
-          {headerVisible && readerMode === "spread" && (
+          {headerVisible && (
             <>
               <motion.button
                 type="button"
-                initial={{ x: -20, y: "-50%", opacity: 0 }}
-                animate={{ x: 0, y: "-50%", z: 0, opacity: pageIndex === 0 ? 0.2 : 1 }}
-                exit={{ x: -20, y: "-50%", opacity: 0 }}
+                aria-label="Previous spread"
+                initial={{ x: -16, y: "-50%", opacity: 0 }}
+                animate={{ x: 0, y: "-50%", opacity: pageIndex === 0 ? 0.25 : 1 }}
+                exit={{ x: -16, y: "-50%", opacity: 0 }}
                 transition={READER_CHROME_TRANSITION}
                 onMouseEnter={() => setIsHoveringHud(true)}
                 onMouseLeave={() => setIsHoveringHud(false)}
@@ -1153,19 +1330,20 @@ export function ReaderView({
                 }}
                 disabled={pageIndex === 0}
                 className={cn(
-                  "fixed left-4 top-1/2 z-50 md:left-8 group h-14 w-14",
+                  "absolute left-3 top-1/2 z-40 h-11 w-11 md:left-4 group",
                   READER_CHROME_SURFACE_CLASS,
                   READER_CHROME_BUTTON_CLASS,
                 )}
               >
-                <span className="text-2xl transition group-hover:-translate-x-0.5">‹</span>
+                <ChevronLeftIcon size={20} className="transition group-hover:-translate-x-0.5" />
               </motion.button>
 
               <motion.button
                 type="button"
-                initial={{ x: 20, y: "-50%", opacity: 0 }}
-                animate={{ x: 0, y: "-50%", z: 0, opacity: pageIndex >= pages.length - 2 ? 0.2 : 1 }}
-                exit={{ x: 20, y: "-50%", opacity: 0 }}
+                aria-label="Next spread"
+                initial={{ x: 16, y: "-50%", opacity: 0 }}
+                animate={{ x: 0, y: "-50%", opacity: pageIndex >= pages.length - 2 ? 0.25 : 1 }}
+                exit={{ x: 16, y: "-50%", opacity: 0 }}
                 transition={READER_CHROME_TRANSITION}
                 onMouseEnter={() => setIsHoveringHud(true)}
                 onMouseLeave={() => setIsHoveringHud(false)}
@@ -1175,139 +1353,124 @@ export function ReaderView({
                 }}
                 disabled={pageIndex >= pages.length - 2}
                 className={cn(
-                  "fixed right-4 top-1/2 z-50 md:right-8 group h-14 w-14",
+                  "absolute right-3 top-1/2 z-40 h-11 w-11 md:right-4 group",
                   READER_CHROME_SURFACE_CLASS,
                   READER_CHROME_BUTTON_CLASS,
                 )}
               >
-                <span className="text-2xl transition group-hover:translate-x-0.5">›</span>
+                <ChevronRightIcon size={20} className="transition group-hover:translate-x-0.5" />
               </motion.button>
             </>
           )}
         </AnimatePresence>
 
-        <div
-          ref={containerRef}
-          className={cn(
-            "relative mx-auto flex-1 w-full overflow-hidden flex flex-col",
-            panelMaxWidth
-          )}
-        >
+        {/* 2-Page Spread Reading & Typing Canvas */}
+        <div ref={containerRef} className={cn("relative mx-auto flex w-full flex-1 flex-col overflow-hidden", panelMaxWidth)}>
+          {loadingBook && <p className="px-6 pt-3 text-xs text-[var(--text-muted)]">Loading book…</p>}
 
-          {loadingBook && <p className="mb-4 text-sm text-[var(--text-muted)]">Loading book…</p>}
-
-          {readerMode === "scroll" ? (
-            <div className={cn(
-              "mx-auto flex-1 w-full max-w-5xl overflow-hidden flex flex-col px-4 md:px-6 pt-16 transition-all duration-500",
-              interactionMode === "read" ? "pb-12" : "pb-24",
-              readerFontClass
-            )}>
-              <div
-                ref={scrollContainerRef}
-                onScroll={handleScroll}
-                className={cn(
-                  "flex-1 no-scrollbar rounded-[36px] px-6 py-8 md:px-10 md:py-12",
-                  interactionMode === "read" ? "overflow-y-auto" : "overflow-hidden",
-                  settings.theme === "frosted-glass"
-                    ? "frosted-reading-surface"
-                    : settings.theme === "rainy-window" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence"
-                      ? "liquid-glass-soft"
-                      : cn(
-                        "border border-[var(--border)]",
-                        settings.theme === "nebula-drift"
-                          ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
-                          : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]"
-                      )
-                )}
-                style={{ fontSize: `${settings.baseFontSize}px`, lineHeight: settings.lineHeight }}
-              >
+          <div
+            className="grid h-full w-full gap-6 px-16 pt-[76px] pb-[72px] transition-all duration-300 md:px-20 lg:grid-cols-2"
+          >
+            <SpreadPage
+              title={`Page ${pageIndex + 1} of ${Math.max(1, pages.length)}`}
+              style={settings}
+              maxLines={maxLines}
+              lineHeightPx={lineHeightPx}
+              maxMeasurePx={maxMeasurePx}
+            >
+              {visibleLeft && (
                 <TypingLayer
-                  key="scroll-layer"
+                  key={`spread-left-${pageIndex}`}
                   tokens={tokens}
                   snapshot={snapshot}
                   chapterText={normalizedText}
+                  visibleRange={visibleLeft}
+                  noScroll={true}
+                  faded={false}
                   interactionMode={interactionMode}
-                  smoothCaret={settings.smoothCaret && analytics?.profile.unlocks.smoothCaret}
+                  smoothCaret={Boolean(settings.smoothCaret && analytics?.profile.unlocks.smoothCaret)}
                   botCursorIndex={interactionMode === "versus" ? botCursorIndex : null}
                   compareOptions={compareOptions}
                   onWordClick={handleWordSelect}
                 />
-              </div>
-            </div>
-          ) : (
-            <div className={cn(
-              "grid h-full w-full gap-6 lg:grid-cols-2 px-4 md:px-6 transition-all duration-500",
-              interactionMode === "read" ? "pt-4 pb-4" : "pt-14 pb-10"
-            )}>
-              <SpreadPage title={`Page ${pageIndex + 1}`} style={settings} maxLines={maxLines} lineHeightPx={lineHeightPx}>
-                {visibleLeft && (
-                  <TypingLayer
-                    key={`spread-left-${pageIndex}`}
-                    tokens={tokens}
-                    snapshot={snapshot}
-                    chapterText={normalizedText}
-                    visibleRange={visibleLeft}
-                    noScroll={true}
-                    faded={false}
-                    interactionMode={interactionMode}
-                    smoothCaret={settings.smoothCaret && analytics?.profile.unlocks.smoothCaret}
-                    botCursorIndex={interactionMode === "versus" ? botCursorIndex : null}
-                    compareOptions={compareOptions}
-                    onWordClick={handleWordSelect}
-                  />
-                )}
-              </SpreadPage>
+              )}
+            </SpreadPage>
 
-              <SpreadPage title={`Page ${pageIndex + 2}`} style={settings} maxLines={maxLines} lineHeightPx={lineHeightPx}>
-                {visibleRight && (
-                  <TypingLayer
-                    key={`spread-right-${pageIndex}`}
-                    tokens={tokens}
-                    snapshot={snapshot}
-                    chapterText={normalizedText}
-                    visibleRange={visibleRight}
-                    noScroll={true}
-                    faded={false}
-                    interactionMode={interactionMode}
-                    smoothCaret={settings.smoothCaret && analytics?.profile.unlocks.smoothCaret}
-                    botCursorIndex={interactionMode === "versus" ? botCursorIndex : null}
-                    compareOptions={compareOptions}
-                    onWordClick={handleWordSelect}
-                  />
-                )}
-              </SpreadPage>
-            </div>
-          )}
+            <SpreadPage
+              title={pageIndex + 2 <= pages.length ? `Page ${pageIndex + 2} of ${pages.length}` : ""}
+              style={settings}
+              maxLines={maxLines}
+              lineHeightPx={lineHeightPx}
+              maxMeasurePx={maxMeasurePx}
+            >
+              {visibleRight && (
+                <TypingLayer
+                  key={`spread-right-${pageIndex}`}
+                  tokens={tokens}
+                  snapshot={snapshot}
+                  chapterText={normalizedText}
+                  visibleRange={visibleRight}
+                  noScroll={true}
+                  faded={false}
+                  interactionMode={interactionMode}
+                  smoothCaret={Boolean(settings.smoothCaret && analytics?.profile.unlocks.smoothCaret)}
+                  botCursorIndex={interactionMode === "versus" ? botCursorIndex : null}
+                  compareOptions={compareOptions}
+                  onWordClick={handleWordSelect}
+                />
+              )}
+            </SpreadPage>
+          </div>
         </div>
 
+        {/* Bottom HUD Tracker & Chapter Navigation */}
         <AnimatePresence>
           {(headerVisible || interactionMode !== "read") && (
             <motion.div
-              initial={{ y: 20, opacity: 0 }}
-              animate={{ y: 0, z: 0, opacity: 1 }}
-              exit={{ y: 20, opacity: 0 }}
+              initial={{ y: 16, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 16, opacity: 0 }}
               transition={READER_CHROME_TRANSITION}
-              className="pointer-events-none fixed inset-x-0 bottom-6 z-40 px-4 md:px-6"
+              className="pointer-events-none absolute inset-x-0 bottom-4 z-40 px-16 md:px-20"
             >
-              {/* Stack the tracker above the chapter buttons on narrow widths so the floating chrome settles into the same layout it animates toward. */}
-              <div className={cn(
-                "mx-auto grid grid-cols-2 items-center gap-3 sm:grid-cols-[1fr_auto_1fr] sm:gap-6",
-                pageMaxWidth
-              )}>
-                {interactionMode !== "read" && (
+              <div className={cn("mx-auto grid grid-cols-2 items-center gap-3 sm:grid-cols-[1fr_auto_1fr] sm:gap-6", panelMaxWidth)}>
+                {interactionMode !== "read" ? (
                   <motion.div
                     initial={false}
-                    animate={{ opacity: 1 }}
+                    animate={{ opacity: shouldAutoHideHud && !mouseActive && !isHoveringHud ? 0.72 : 1 }}
                     transition={READER_CHROME_TRANSITION}
                     onMouseEnter={() => setIsHoveringHud(true)}
                     onMouseLeave={() => setIsHoveringHud(false)}
                     className={cn(
-                      "pointer-events-auto relative col-span-2 justify-self-center overflow-hidden rounded-full px-5 py-2.5 text-sm font-medium text-[var(--text)] sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:px-6",
+                      "pointer-events-auto relative col-span-2 justify-self-center overflow-hidden rounded-full px-5 py-2 text-xs font-semibold tabular-nums text-[var(--text)] sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:px-6",
                       READER_CHROME_SURFACE_CLASS,
                     )}
                   >
-                    <div className="truncate text-center">
-                      {Math.round(metrics.wpm)} WPM • {formatPercent(metrics.accuracy)} Acc
+                    <div className="flex items-center justify-center gap-2.5 truncate">
+                      <span>{Math.round(metrics.wpm)} WPM</span>
+                      <span className="opacity-40">·</span>
+                      <span>{formatPercent(metrics.accuracy)} Acc</span>
+                      {interactionMode === "versus" && (
+                        <>
+                          <span className="opacity-40">·</span>
+                          <span
+                            className={cn(
+                              "font-bold",
+                              versusWordDelta > 0
+                                ? "text-[var(--success)]"
+                                : versusWordDelta < 0
+                                  ? "text-[var(--danger)]"
+                                  : "text-[var(--text-muted)]",
+                            )}
+                          >
+                            {versusWordDelta > 0
+                              ? `+${versusWordDelta}w ahead`
+                              : versusWordDelta < 0
+                                ? `${Math.abs(versusWordDelta)}w behind`
+                                : "Tied"}
+                          </span>
+                        </>
+                      )}
                     </div>
                     <div className="absolute inset-x-0 bottom-0 h-[2px] overflow-hidden rounded-b-full bg-[var(--panel-soft)]">
                       <div
@@ -1316,44 +1479,50 @@ export function ReaderView({
                       />
                     </div>
                   </motion.div>
+                ) : (
+                  <div className="pointer-events-auto col-span-2 justify-self-center rounded-full px-4 py-1.5 text-xs font-medium text-[var(--text-muted)] sm:col-span-1 sm:col-start-2 sm:row-start-1">
+                    Alt + Click any word to start typing from there
+                  </div>
                 )}
 
                 <motion.button
                   type="button"
                   initial={false}
-                  animate={{ opacity: headerVisible ? (chapterIndex === 0 ? 0.5 : 1) : 0 }}
+                  animate={{ opacity: headerVisible ? (chapterIndex === 0 ? 0.45 : 1) : 0 }}
                   transition={READER_CHROME_TRANSITION}
                   onMouseEnter={() => setIsHoveringHud(true)}
                   onMouseLeave={() => setIsHoveringHud(false)}
                   className={cn(
-                    "justify-self-start w-44 whitespace-nowrap px-5 py-2 text-sm sm:col-start-1 sm:row-start-1 sm:px-6",
+                    "justify-self-start whitespace-nowrap px-4 py-2 text-xs sm:col-start-1 sm:row-start-1",
                     READER_CHROME_SURFACE_CLASS,
                     READER_CHROME_BUTTON_CLASS,
-                    !headerVisible && "pointer-events-none"
+                    !headerVisible && "pointer-events-none",
                   )}
                   onClick={() => handleChapterJump(Math.max(chapterIndex - 1, 0))}
                   disabled={chapterIndex === 0}
                 >
+                  <ChevronLeftIcon size={14} className="mr-1" />
                   Previous Chapter
                 </motion.button>
 
                 <motion.button
                   type="button"
                   initial={false}
-                  animate={{ opacity: headerVisible ? (chapterIndex >= book.chapters.length - 1 ? 0.5 : 1) : 0 }}
+                  animate={{ opacity: headerVisible ? (chapterIndex >= book.chapters.length - 1 ? 0.45 : 1) : 0 }}
                   transition={READER_CHROME_TRANSITION}
                   onMouseEnter={() => setIsHoveringHud(true)}
                   onMouseLeave={() => setIsHoveringHud(false)}
                   className={cn(
-                    "justify-self-end w-44 whitespace-nowrap px-5 py-2 text-sm sm:col-start-3 sm:row-start-1 sm:px-6",
+                    "justify-self-end whitespace-nowrap px-4 py-2 text-xs sm:col-start-3 sm:row-start-1",
                     READER_CHROME_SURFACE_CLASS,
                     READER_CHROME_BUTTON_CLASS,
-                    !headerVisible && "pointer-events-none"
+                    !headerVisible && "pointer-events-none",
                   )}
                   onClick={() => handleChapterJump(Math.min(chapterIndex + 1, book.chapters.length - 1))}
                   disabled={chapterIndex >= book.chapters.length - 1}
                 >
                   Next Chapter
+                  <ChevronRightIcon size={14} className="ml-1" />
                 </motion.button>
               </div>
             </motion.div>
@@ -1363,8 +1532,10 @@ export function ReaderView({
 
       <SessionSummaryModal
         summary={summary}
+        versusResult={versusResult}
         onClose={() => {
           setSummary(null);
+          setVersusResult(null);
           if (pendingNav) {
             pendingNav();
             setPendingNav(null);
@@ -1389,6 +1560,200 @@ export function ReaderView({
   );
 }
 
+function ReaderAppearancePopover({
+  settings,
+  interactionMode,
+  unlocks,
+  onChange,
+  onOpenAllSettings,
+}: {
+  settings: AppSettings;
+  interactionMode: InteractionMode;
+  unlocks?: AnalyticsSummary["profile"]["unlocks"];
+  onChange: (next: AppSettings) => void;
+  onOpenAllSettings: () => void;
+}) {
+  const isRead = interactionMode === "read";
+  const themes = Object.entries(themeMap) as Array<[ThemeName, (typeof themeMap)[ThemeName]]>;
+
+  return (
+    <div className="absolute right-0 top-11 z-50 w-[310px] space-y-4 rounded-[24px] border border-[var(--border)] bg-[var(--panel-popout)] p-4 shadow-2xl backdrop-blur-3xl">
+      {/* Font Size */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-semibold text-[var(--text-muted)]">Font Size</span>
+          <span className="font-semibold tabular-nums text-[var(--text)]">{settings.baseFontSize}px</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onChange({ ...settings, baseFontSize: clamp(settings.baseFontSize - 1, 14, 24) })}
+            className="flex h-8 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--panel-soft)] text-xs font-bold hover:border-[var(--accent)]"
+          >
+            A−
+          </button>
+          <input
+            type="range"
+            min={14}
+            max={24}
+            step={1}
+            value={settings.baseFontSize}
+            onChange={(e) => onChange({ ...settings, baseFontSize: clamp(Number(e.target.value), 14, 24) })}
+            aria-label="Font size"
+            className="h-1.5 flex-1 cursor-pointer accent-[var(--accent)]"
+          />
+          <button
+            type="button"
+            onClick={() => onChange({ ...settings, baseFontSize: clamp(settings.baseFontSize + 1, 14, 24) })}
+            className="flex h-8 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--panel-soft)] text-xs font-bold hover:border-[var(--accent)]"
+          >
+            A+
+          </button>
+        </div>
+      </div>
+
+      {/* Line Spacing */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-semibold text-[var(--text-muted)]">Line Spacing</span>
+          <span className="font-semibold tabular-nums text-[var(--text)]">{settings.lineHeight.toFixed(2)}</span>
+        </div>
+        <input
+          type="range"
+          min={1.2}
+          max={2}
+          step={0.05}
+          value={settings.lineHeight}
+          onChange={(e) => onChange({ ...settings, lineHeight: clamp(Number(e.target.value), 1.2, 2) })}
+          aria-label="Line spacing"
+          className="h-1.5 w-full cursor-pointer accent-[var(--accent)]"
+        />
+      </div>
+
+      {/* Typeface */}
+      <div className="space-y-1.5">
+        <span className="text-xs font-semibold text-[var(--text-muted)]">
+          {isRead ? "Reading Font" : "Typing Font"}
+        </span>
+        {isRead ? (
+          <div className="grid grid-cols-3 gap-1.5">
+            {([
+              ["atkinson", "Atkinson"],
+              ["lexend", "Lexend"],
+              ["inter", "Inter"],
+            ] as Array<[ReadFont, string]>).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => onChange({ ...settings, readFont: val })}
+                className={cn(
+                  "rounded-xl border py-1.5 text-xs font-medium transition",
+                  settings.readFont === val
+                    ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                    : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:text-[var(--text)]",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-1.5">
+            {([
+              ["jetbrains-mono", "JetBrains", false],
+              ["fira-code", "Fira Code", !unlocks?.premiumTypography],
+              ["geist-mono", "Geist", false],
+            ] as Array<[AppFont, string, boolean]>).map(([val, label, locked]) => (
+              <button
+                key={val}
+                type="button"
+                disabled={locked}
+                title={locked ? "Unlocks at Level 15" : label}
+                onClick={() => onChange({ ...settings, font: val })}
+                className={cn(
+                  "rounded-xl border py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-45",
+                  settings.font === val
+                    ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                    : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:text-[var(--text)]",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Effects Intensity */}
+      <div className="space-y-1.5">
+        <span className="text-xs font-semibold text-[var(--text-muted)]">Effects Intensity</span>
+        <div className="grid grid-cols-3 gap-1.5">
+          {(["full", "subtle", "off"] as EffectsIntensity[]).map((level) => (
+            <button
+              key={level}
+              type="button"
+              onClick={() => onChange({ ...settings, effectsIntensity: level })}
+              className={cn(
+                "rounded-xl border py-1.5 text-xs font-medium capitalize transition",
+                settings.effectsIntensity === level
+                  ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                  : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:text-[var(--text)]",
+              )}
+            >
+              {level}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Quick Theme Swatches */}
+      <div className="space-y-1.5">
+        <span className="text-xs font-semibold text-[var(--text-muted)]">Theme</span>
+        <div className="flex flex-wrap gap-2">
+          {themes.map(([key, def]) => {
+            const locked =
+              (key === "dracula" && !unlocks?.draculaTheme) ||
+              (key === "nord" && !unlocks?.nordTheme) ||
+              (key === "rosewood" && !unlocks?.rosewoodTheme) ||
+              (key === "mocha-blush" && !unlocks?.mochaBlushTheme);
+            if (locked) return null;
+            const active = settings.theme === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                title={def.name}
+                aria-label={def.name}
+                onClick={() => onChange({ ...settings, theme: key })}
+                className={cn(
+                  "h-7 w-7 rounded-full border transition hover:scale-110",
+                  active ? "ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--panel-popout)]" : "border-white/20",
+                )}
+                style={{ backgroundColor: def.background }}
+              >
+                <span
+                  className="mx-auto block h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: def.accent }}
+                />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="border-t border-[var(--border)] pt-2.5 text-right">
+        <button
+          type="button"
+          onClick={onOpenAllSettings}
+          className="text-xs font-semibold text-[var(--accent)] transition hover:underline"
+        >
+          More Typography & Typing Settings →
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ModePill({
   active,
   children,
@@ -1402,7 +1767,12 @@ function ModePill({
     <button
       type="button"
       onClick={onClick}
-      className={cn("rounded-full px-4 py-2 text-sm transition", active ? "bg-[var(--accent)] text-black" : "text-[var(--text-muted)]")}
+      className={cn(
+        "rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
+        active
+          ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
+          : "text-[var(--text-muted)] hover:text-[var(--text)]",
+      )}
     >
       {children}
     </button>
@@ -1414,41 +1784,49 @@ function SpreadPage({
   style,
   maxLines,
   lineHeightPx,
+  maxMeasurePx,
   children,
 }: {
   title: string;
   style: AppSettings;
   maxLines: number;
   lineHeightPx: number;
+  maxMeasurePx: number;
   children: ReactNode;
 }) {
   return (
     <div
       className={cn(
-        "flex h-full flex-col overflow-hidden rounded-[34px] px-6 pb-0 pt-6 font-[var(--font-main)]",
+        "font-reader flex h-full flex-col overflow-hidden rounded-[34px] px-7 pb-0 pt-6",
         style.theme === "frosted-glass"
           ? "frosted-reading-surface"
-          : style.theme === "rainy-window" || style.theme === "satin-heart" || style.theme === "everfrost-silence"
+          : style.theme === "rainy-window" ||
+              style.theme === "satin-heart" ||
+              style.theme === "everfrost-silence"
             ? "liquid-glass-soft"
             : cn(
-              "border border-[var(--border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]",
-              (style.theme === "nebula-drift")
-                ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
-                : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]"
-            )
+                "border border-[var(--border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]",
+                style.theme === "nebula-drift"
+                  ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
+                  : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]",
+              ),
       )}
       style={{ fontSize: `${style.baseFontSize}px`, lineHeight: `${lineHeightPx}px` }}
     >
-      <p className="mb-3 shrink-0 text-[10px] font-black uppercase tracking-[0.24em] text-[var(--text-muted)] opacity-80">{title}</p>
-      <div
-        className="overflow-hidden whitespace-pre-wrap"
-        style={{
-          height: `${maxLines * lineHeightPx}px`,
-        }}
-      >
-        {children}
+      <div className="mx-auto flex h-full w-full flex-col" style={{ maxWidth: `${maxMeasurePx}px` }}>
+        <p className="mb-3 min-h-[16px] shrink-0 font-sans text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)] opacity-80">
+          {title}
+        </p>
+        <div
+          className="overflow-hidden whitespace-pre-wrap"
+          style={{
+            height: `${maxLines * lineHeightPx}px`,
+          }}
+        >
+          {children}
+        </div>
+        <div className="flex-1" />
       </div>
-      <div className="flex-1" />
     </div>
   );
 }
@@ -1458,7 +1836,7 @@ function MenuButton({ children, onClick }: { children: ReactNode; onClick: () =>
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center rounded-[18px] px-4 py-3 text-left text-sm text-[var(--text)] transition hover:bg-[var(--accent-soft)]"
+      className="flex w-full items-center rounded-2xl px-3.5 py-2.5 text-left text-xs font-medium text-[var(--text)] transition hover:bg-[var(--accent-soft)]"
     >
       {children}
     </button>

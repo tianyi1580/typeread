@@ -15,6 +15,7 @@ export interface ThemeDefinition {
   textMuted: string;
   textRead: string;
   accent: string;
+  accentForeground: string;
   accentSoft: string;
   success: string;
   danger: string;
@@ -34,6 +35,7 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     textMuted: "#a1a1aa",
     textRead: "#d4d4d8",
     accent: "#e4e4e7",
+    accentForeground: "#09090b",
     accentSoft: "rgba(255, 255, 255, 0.10)",
     success: "#86efac",
     danger: "#fca5a5",
@@ -50,6 +52,7 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     textMuted: "#a5adce",
     textRead: "#b8c0e0",
     accent: "#8aadf4",
+    accentForeground: "#09090b",
     accentSoft: "rgba(138, 173, 244, 0.16)",
     success: "#a6da95",
     danger: "#ed8796",
@@ -66,6 +69,7 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     textMuted: "#bdae93",
     textRead: "#d5c4a1",
     accent: "#fabd2f",
+    accentForeground: "#141617",
     accentSoft: "rgba(250, 189, 47, 0.14)",
     success: "#b8bb26",
     danger: "#fb4934",
@@ -77,14 +81,15 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     panel: "rgba(255, 250, 241, 0.92)",
     panelSoft: "rgba(241, 228, 198, 0.74)",
     panelPopout: "rgba(255, 250, 241, 0.98)",
-    border: "rgba(111, 78, 55, 0.12)",
-    text: "#3d2c1f",
-    textMuted: "#71543c",
-    textRead: "#524233",
-    accent: "#b36a33",
-    accentSoft: "rgba(179, 106, 51, 0.12)",
-    success: "#5a7d4d",
-    danger: "#aa3d2b",
+    border: "rgba(111, 78, 55, 0.14)",
+    text: "#352519",
+    textMuted: "#6b4f38",
+    textRead: "#4a3829",
+    accent: "#9e5722",
+    accentForeground: "#ffffff",
+    accentSoft: "rgba(158, 87, 34, 0.12)",
+    success: "#3f6a34",
+    danger: "#a63422",
     shadow: "rgba(120, 88, 54, 0.18)",
   },
   "solarized-light": {
@@ -93,14 +98,15 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     panel: "rgba(255, 251, 239, 0.94)",
     panelSoft: "rgba(238, 232, 213, 0.72)",
     panelPopout: "rgba(255, 251, 239, 0.98)",
-    border: "rgba(38, 139, 210, 0.14)",
-    text: "#586e75",
-    textMuted: "#657b83",
-    textRead: "#657b83",
-    accent: "#268bd2",
-    accentSoft: "rgba(38, 139, 210, 0.1)",
-    success: "#859900",
-    danger: "#dc322f",
+    border: "rgba(38, 139, 210, 0.16)",
+    text: "#073642",
+    textMuted: "#586e75",
+    textRead: "#2b444b",
+    accent: "#1d70b8",
+    accentForeground: "#ffffff",
+    accentSoft: "rgba(29, 112, 184, 0.11)",
+    success: "#4d6b00",
+    danger: "#c92a2a",
     shadow: "rgba(88, 110, 117, 0.16)",
   },
   dracula: {
@@ -114,6 +120,7 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     textMuted: "#b9b6d3",
     textRead: "#d1d1cc",
     accent: "#ffb86c",
+    accentForeground: "#111218",
     accentSoft: "rgba(255, 184, 108, 0.15)",
     success: "#50fa7b",
     danger: "#ff5555",
@@ -130,9 +137,10 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     textMuted: "#aab9cb",
     textRead: "#d8dee9",
     accent: "#88c0d0",
+    accentForeground: "#0b1118",
     accentSoft: "rgba(136, 192, 208, 0.14)",
     success: "#a3be8c",
-    danger: "#bf616a",
+    danger: "#ef6b73",
     shadow: "rgba(6, 10, 16, 0.42)",
   },
   rosewood: {
@@ -143,9 +151,10 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     panelPopout: "rgba(54, 43, 43, 0.98)",
     border: "rgba(255, 183, 197, 0.15)",
     text: "#fce4ec",
-    textMuted: "#b39393",
-    textRead: "#d8b4bc",
+    textMuted: "#c8a9a9",
+    textRead: "#e2c0c7",
     accent: "#ffb1b1",
+    accentForeground: "#1f1616",
     accentSoft: "rgba(255, 177, 177, 0.18)",
     success: "#a8e6cf",
     danger: "#ff8b94",
@@ -157,44 +166,47 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     panel: "rgba(93, 64, 55, 0.88)",
     panelSoft: "rgba(121, 85, 72, 0.72)",
     panelPopout: "rgba(93, 64, 55, 0.98)",
-    border: "rgba(244, 143, 177, 0.16)",
-    text: "#f8bbd0",
-    textMuted: "#ba6b6c",
-    textRead: "#d8a6b1",
+    border: "rgba(244, 143, 177, 0.18)",
+    text: "#fde4ec",
+    textMuted: "#e0b8bc",
+    textRead: "#f0cbd3",
     accent: "#f48fb1",
+    accentForeground: "#231411",
     accentSoft: "rgba(244, 143, 177, 0.18)",
-    success: "#81c784",
-    danger: "#e57373",
+    success: "#a5d6a7",
+    danger: "#ff8a80",
     shadow: "rgba(38, 28, 25, 0.45)",
   },
   "nebula-drift": {
     name: "Nebula Drift",
     background: "#0a0b1e",
-    panel: "rgba(15, 17, 45, 0.45)",
-    panelSoft: "rgba(25, 28, 65, 0.12)",
+    panel: "rgba(15, 17, 45, 0.52)",
+    panelSoft: "rgba(25, 28, 65, 0.22)",
     panelPopout: "rgba(15, 17, 45, 0.96)",
-    border: "rgba(192, 132, 252, 0.02)",
+    border: "rgba(192, 132, 252, 0.12)",
     text: "#e0e0ff",
-    textMuted: "#94a3b8",
-    textRead: "#b0b0d0",
+    textMuted: "#9ca8c2",
+    textRead: "#c4c4e4",
     accent: "#c084fc",
+    accentForeground: "#0d091c",
     accentSoft: "rgba(192, 132, 252, 0.15)",
-    success: "#6366f1",
+    success: "#34d399",
     danger: "#f87171",
     shadow: "rgba(0, 0, 0, 0.5)",
   },
   "rainy-window": {
     name: "Rainy Window",
     background: "#1e293b",
-    panel: "rgba(36, 39, 58, 0.45)",
-    panelSoft: "rgba(54, 58, 79, 0.12)",
+    panel: "rgba(36, 39, 58, 0.52)",
+    panelSoft: "rgba(54, 58, 79, 0.22)",
     panelPopout: "rgba(36, 39, 58, 0.96)",
-    border: "rgba(102, 153, 155, 0.12)",
-    text: "#f1f5f9cd",
-    textMuted: "#94a3b8c6",
+    border: "rgba(125, 180, 182, 0.16)",
+    text: "#f1f5f9",
+    textMuted: "#a8b8cc",
     textRead: "#cbd5e1",
-    accent: "#66999B",
-    accentSoft: "rgba(102, 153, 155, 0.15)",
+    accent: "#7db4b6",
+    accentForeground: "#0b141a",
+    accentSoft: "rgba(125, 180, 182, 0.16)",
     success: "#7dd3fc",
     danger: "#fb7185",
     shadow: "rgba(0, 0, 0, 0.4)",
@@ -202,33 +214,35 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
   "satin-heart": {
     name: "Satin Heart",
     background: "#fff0f5",
-    panel: "rgba(255, 255, 255, 0.55)",
-    panelSoft: "rgba(255, 228, 235, 0.30)",
+    panel: "rgba(255, 255, 255, 0.62)",
+    panelSoft: "rgba(255, 228, 235, 0.40)",
     panelPopout: "rgba(255, 248, 250, 0.97)",
-    border: "rgba(220, 80, 120, 0.10)",
-    text: "#4a2030",
-    textMuted: "#9a6b7a",
-    textRead: "#6a3a4c",
-    accent: "#e8375a",
-    accentSoft: "rgba(232, 55, 90, 0.10)",
-    success: "#3cb371",
-    danger: "#e8375a",
+    border: "rgba(220, 80, 120, 0.14)",
+    text: "#431929",
+    textMuted: "#7d4c5d",
+    textRead: "#5c2f40",
+    accent: "#d62952",
+    accentForeground: "#ffffff",
+    accentSoft: "rgba(214, 41, 82, 0.11)",
+    success: "#228b57",
+    danger: "#9f1239",
     shadow: "rgba(180, 100, 130, 0.12)",
   },
   "everfrost-silence": {
     name: "Everfrost Silence",
     background: "#02040a",
-    panel: "rgba(15, 23, 42, 0.45)",
-    panelSoft: "rgba(15, 23, 42, 0.15)",
+    panel: "rgba(15, 23, 42, 0.52)",
+    panelSoft: "rgba(15, 23, 42, 0.24)",
     panelPopout: "rgba(15, 23, 42, 0.95)",
-    border: "rgba(186, 230, 253, 0.10)",
+    border: "rgba(186, 230, 253, 0.12)",
     text: "#f8fafc",
-    textMuted: "#64748b",
+    textMuted: "#94a3b8",
     textRead: "#bae6fd",
     accent: "#bae6fd",
+    accentForeground: "#040d1a",
     accentSoft: "rgba(186, 230, 253, 0.15)",
     success: "#38bdf8",
-    danger: "#f43f5e",
+    danger: "#fb7185",
     shadow: "rgba(0, 0, 0, 0.55)",
   },
 };
@@ -247,6 +261,15 @@ const readFontFamilyMap: Record<ReadFont, string> = {
   inter: '"Inter Variable", "Inter"',
 };
 
+export function resolveReaderFontStack(settings: AppSettings) {
+  const isReadMode = settings.interactionMode === "read";
+  const family = isReadMode
+    ? (readFontFamilyMap[settings.readFont] ?? readFontFamilyMap["inter"])
+    : (fontFamilyMap[settings.font] ?? fontFamilyMap["jetbrains-mono"]);
+  const fallback = isReadMode ? "system-ui, -apple-system, sans-serif" : "ui-monospace, monospace";
+  return `${family}, ${fallback}`;
+}
+
 export function applyTheme(settings: AppSettings) {
   const theme = themeMap[settings.theme] ?? themeMap[DEFAULT_THEME_NAME];
   const root = document.documentElement;
@@ -261,6 +284,7 @@ export function applyTheme(settings: AppSettings) {
   root.style.setProperty("--text-muted", theme.textMuted);
   root.style.setProperty("--text-read", theme.textRead);
   root.style.setProperty("--accent", theme.accent);
+  root.style.setProperty("--accent-fg", theme.accentForeground);
   root.style.setProperty("--accent-soft", theme.accentSoft);
   const successColor =
     settings.successColor && settings.successColor.toLowerCase() !== DEFAULT_SUCCESS_COLOR
@@ -274,15 +298,12 @@ export function applyTheme(settings: AppSettings) {
   root.style.setProperty("--success", successColor);
   root.style.setProperty("--danger", errorColor);
   root.style.setProperty("--shadow", theme.shadow);
-  root.style.setProperty("--font-size-base", `${settings.baseFontSize}px`);
-  root.style.setProperty("--line-height-base", settings.lineHeight.toString());
 
-  const isReadMode = settings.interactionMode === "read";
-  const appFont = isReadMode
-    ? (readFontFamilyMap[settings.readFont] ?? readFontFamilyMap["inter"])
-    : (fontFamilyMap[settings.font] ?? fontFamilyMap["jetbrains-mono"]);
-
-  const fontFallback = isReadMode ? "system-ui, -apple-system, sans-serif" : "ui-monospace, monospace";
-  root.style.setProperty("--font-main", `${appFont}, ${fontFallback}`);
+  // Keep UI chrome decoupled in Inter while scoping reader/typing typography to --reader-font-*
+  root.style.setProperty("--font-ui", '"Inter Variable", "Inter", system-ui, -apple-system, sans-serif');
+  root.style.setProperty("--reader-font-main", resolveReaderFontStack(settings));
+  root.style.setProperty("--reader-font-size", `${settings.baseFontSize}px`);
+  root.style.setProperty("--reader-line-height", settings.lineHeight.toString());
   root.setAttribute("data-theme", settings.theme);
+  root.setAttribute("data-effects", settings.effectsIntensity ?? "full");
 }

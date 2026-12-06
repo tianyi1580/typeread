@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveKeyboardLayout } from "../lib/keyboard-layouts";
 import { cn, formatPercent } from "../lib/utils";
-import { practiceWordBanks } from "../lib/word-bank";
+import * as wordBanks from "../lib/word-bank";
 import { useBufferedKeystrokeTransport } from "../hooks/useBufferedKeystrokeTransport";
+import { useAppStore } from "../store/app-store";
 import {
   applyTypingInput,
   computeLiveMetricsFromAccumulator,
@@ -19,6 +20,7 @@ import type {
   AnalyticsSummary,
   AppSettings,
   LiveMetrics,
+  PracticeWordBankType,
   ProcessKeystrokeBatchInput,
   ProcessKeystrokeBatchResult,
   SessionSource,
@@ -27,6 +29,8 @@ import type {
 } from "../types";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
+import { InfoTooltip, InfoIcon } from "./ui/InfoTooltip";
+import { CapsLockIcon, RotateCcwIcon, SparklesIcon } from "./ui/icons";
 import { TypingLayer } from "./TypingLayer";
 import { SessionSummaryModal } from "./SessionSummaryModal";
 
@@ -41,28 +45,16 @@ const EMPTY_METRICS: LiveMetrics = {
   chapterProgress: 0,
 };
 
-/**
- * Properties for the PracticeView component.
- */
 interface PracticeViewProps {
-  /** The type of practice session (type-test or versus). */
   mode: SessionSource;
-  /** Current application settings. */
   settings: AppSettings;
-  /** User's analytics summary. */
   analytics: AnalyticsSummary | null;
-  /** Whether the desktop environment is ready. */
   desktopReady: boolean;
-  /** API function to process a batch of keystrokes. */
   processBatch: (payload: ProcessKeystrokeBatchInput) => Promise<ProcessKeystrokeBatchResult>;
-  /** Callback when settings are modified. */
   onSettingsChange: (settings: AppSettings) => void;
-  /** Callback to report errors. */
   onError: (message: string) => void;
-  /** Whether typing interaction is disabled (e.g. when settings are open). */
   disabled?: boolean;
 }
-
 
 export function PracticeView({
   mode,
@@ -74,15 +66,65 @@ export function PracticeView({
   onError,
   disabled,
 }: PracticeViewProps) {
+  const customDrillKeys = useAppStore((state) => state.practiceDrillKeys);
+  const setPracticeDrillKeys = useAppStore((state) => state.setPracticeDrillKeys);
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1000000));
-  const practiceText = useMemo(() => buildPracticeText(seed, 600, settings.practiceWordBankType), [seed, settings.practiceWordBankType]);
+  const [includePunctuation, setIncludePunctuation] = useState(false);
+  const [includeNumbers, setIncludeNumbers] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
+
+  const weakPatterns = useMemo(() => {
+    if (customDrillKeys && customDrillKeys.length > 0) {
+      return customDrillKeys;
+    }
+    const patterns: string[] = [];
+    for (const item of analytics?.aggregateTransitions.errorProne ?? []) {
+      const clean = item.combo.trim().toLowerCase();
+      if (clean.length >= 2 && !clean.includes(" ") && !patterns.includes(clean)) {
+        patterns.push(clean);
+      }
+      if (patterns.length >= 4) break;
+    }
+    for (const pair of analytics?.aggregateConfusions ?? []) {
+      const k = pair.expected.trim().toLowerCase();
+      if (k && k.length === 1 && !patterns.includes(k)) {
+        patterns.push(k);
+      }
+      if (patterns.length >= 7) break;
+    }
+    for (const acc of analytics?.keyAccuracies ?? []) {
+      if (acc.total >= 5 && acc.correct / acc.total < 0.95) {
+        const k = acc.key.trim().toLowerCase();
+        if (k && k.length === 1 && !patterns.includes(k)) {
+          patterns.push(k);
+        }
+      }
+      if (patterns.length >= 8) break;
+    }
+    return patterns;
+  }, [analytics, customDrillKeys]);
+
+  const practiceText = useMemo(
+    () =>
+      buildPracticeText(seed, 420, settings.practiceWordBankType, {
+        weakPatterns,
+        includePunctuation,
+        includeNumbers,
+      }),
+    [seed, settings.practiceWordBankType, weakPatterns, includePunctuation, includeNumbers],
+  );
   const tokens = useMemo(() => tokenizeText(practiceText), [practiceText]);
-  
-  const ignoredCharacterSet = useMemo(() => parseIgnoredCharacterSet(settings.ignoredCharacters), [settings.ignoredCharacters]);
+
+  const ignoredCharacterSet = useMemo(
+    () => parseIgnoredCharacterSet(settings.ignoredCharacters),
+    [settings.ignoredCharacters],
+  );
   const keyboardLayout = useMemo(() => resolveKeyboardLayout(settings), [settings]);
   const compareOptions = useMemo(() => ({ ignoredCharacters: ignoredCharacterSet }), [ignoredCharacterSet]);
   const label =
-    mode === "type-test" ? `Type Test · ${settings.typeTestDuration}s` : `Versus · ${settings.versusBotCpm} CPM`;
+    mode === "type-test"
+      ? `Type Test · ${settings.typeTestDuration}s${settings.practiceWordBankType === "smart" ? " (Smart Drill)" : ""}`
+      : `Versus · ${Math.round(settings.versusBotCpm / 5)} WPM`;
 
   const [status, setStatus] = useState<"idle" | "active" | "completed">("idle");
   const [snapshot, setSnapshot] = useState<TypingSnapshot>(() => createTypingSnapshot(tokens, 0, ignoredCharacterSet));
@@ -91,7 +133,7 @@ export function PracticeView({
   const [lastInputAt, setLastInputAt] = useState<number | null>(null);
   const [clock, setClock] = useState(Date.now());
   const [summary, setSummary] = useState<SessionSummaryResponse | null>(null);
-  const [showSummary, setShowSummary] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [botCursorIndex, setBotCursorIndex] = useState(0);
 
   const [prevTokens, setPrevTokens] = useState(tokens);
@@ -105,6 +147,7 @@ export function PracticeView({
   const botCursorRef = useRef(botCursorIndex);
   const statusRef = useRef(status);
   const runVersionRef = useRef(0);
+  const restartArmedAtRef = useRef<number>(0);
 
   if (tokens !== prevTokens) {
     setPrevTokens(tokens);
@@ -116,7 +159,7 @@ export function PracticeView({
     setLastInputAt(null);
     setBotCursorIndex(0);
     setSummary(null);
-    setShowSummary(false);
+    setSummaryOpen(false);
     setStatus("idle");
     statusRef.current = "idle";
   }
@@ -139,6 +182,12 @@ export function PracticeView({
     onError,
   });
 
+  const restart = useCallback(() => {
+    runVersionRef.current += 1;
+    restartArmedAtRef.current = 0;
+    setSeed((prev) => prev + 1 + Math.floor(Math.random() * 1000));
+  }, []);
+
   useEffect(() => {
     runVersionRef.current += 1;
     botCursorRef.current = 0;
@@ -158,7 +207,6 @@ export function PracticeView({
     if (status !== "active") {
       return;
     }
-
     const interval = window.setInterval(() => setClock(Date.now()), 100);
     return () => window.clearInterval(interval);
   }, [status]);
@@ -167,7 +215,6 @@ export function PracticeView({
     if (status !== "active" || !sessionStartAt) {
       return;
     }
-
     setMetrics(
       computeLiveMetricsFromAccumulator(metricsAccRef.current, sessionStartAt, clock, snapshotRef.current, tokens),
     );
@@ -177,7 +224,6 @@ export function PracticeView({
     if (status !== "active" || !sessionStartAt || !lastInputAt) {
       return;
     }
-
     if (Date.now() - lastInputAt >= 30_000) {
       void flushSession();
     }
@@ -187,7 +233,6 @@ export function PracticeView({
     if (mode !== "type-test" || status !== "active" || !sessionStartAt) {
       return;
     }
-
     if (clock - sessionStartAt >= settings.typeTestDuration * 1000) {
       void flushSession();
     }
@@ -199,7 +244,6 @@ export function PracticeView({
     }
 
     let lastTick = Date.now();
-
     const tick = () => {
       const now = Date.now();
       const elapsedMs = now - lastTick;
@@ -230,7 +274,6 @@ export function PracticeView({
     if (status !== "active") {
       return;
     }
-
     const lastWord = snapshot.words[tokens.length - 1];
     if (lastWord?.completed || (mode === "versus" && botCursorIndex >= practiceText.length)) {
       void flushSession();
@@ -238,27 +281,71 @@ export function PracticeView({
   }, [botCursorIndex, mode, practiceText.length, snapshot.words, status, tokens.length]);
 
   useEffect(() => {
-    if (disabled) {
+    if (disabled || summaryOpen) {
       return;
     }
 
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (typeof event.getModifierState === "function") {
+        setCapsLockOn(event.getModifierState("CapsLock"));
+      }
+    };
+
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (statusRef.current === "completed") {
+      if (typeof event.getModifierState === "function") {
+        setCapsLockOn(event.getModifierState("CapsLock"));
+      }
+
+      const target = event.target as HTMLElement;
+      if (
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
+        target?.isContentEditable
+      ) {
         return;
       }
 
       const isMac = navigator.userAgent.toLowerCase().includes("mac");
-      const isWordDeletion =
-        event.key === "Backspace" && (isMac ? event.metaKey || event.altKey : event.ctrlKey);
+      const mod = event.metaKey || event.ctrlKey;
 
-      const target = event.target as HTMLElement;
-      if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable) {
+      // Cmd/Ctrl + R -> Instant Restart
+      if (mod && event.key.toLowerCase() === "r") {
+        event.preventDefault();
+        restart();
         return;
       }
 
+      // Tab + Enter quick-restart sequence (Monkeytype standard)
+      if (event.key === "Tab" && !event.shiftKey && !mod && !event.altKey) {
+        const now = Date.now();
+        restartArmedAtRef.current = now;
+        if (statusRef.current !== "active" || !settings.tabToSkip) {
+          event.preventDefault();
+          return;
+        }
+      }
+
+      if (event.key === "Enter" && Date.now() - restartArmedAtRef.current < 1500) {
+        event.preventDefault();
+        restart();
+        return;
+      }
+
+      if (statusRef.current === "completed") {
+        return;
+      }
+
+      const isWordDeletion =
+        event.key === "Backspace" && (isMac ? event.metaKey || event.altKey : event.ctrlKey);
+
       if (event.key === "Escape") {
         event.preventDefault();
-        void flushSession();
+        if (statusRef.current === "active") {
+          void flushSession();
+        } else {
+          restart();
+        }
         return;
       }
 
@@ -281,6 +368,10 @@ export function PracticeView({
 
       if (!relevant) {
         return;
+      }
+
+      if (event.key !== "Tab") {
+        restartArmedAtRef.current = 0;
       }
 
       event.preventDefault();
@@ -326,8 +417,12 @@ export function PracticeView({
     };
 
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [disabled, ignoredCharacterSet, keyboardLayout.id, settings.tabToSkip, tokens, transport]);
+    window.addEventListener("keyup", handleKeyUp);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+    };
+  }, [disabled, ignoredCharacterSet, keyboardLayout.id, restart, settings.tabToSkip, summaryOpen, tokens, transport]);
 
   async function flushSession() {
     const startAt = sessionStartRef.current;
@@ -335,13 +430,11 @@ export function PracticeView({
       return;
     }
 
-    // Lock session to prevent double-flushing or restarts while syncing
     setStatus("completed");
     statusRef.current = "completed";
 
     const result = finalizeMetrics(eventsRef.current, startAt, Date.now());
-    
-    // Update live metrics one last time with finalized values
+
     setMetrics({
       wpm: result.wpm,
       accuracy: result.accuracy,
@@ -364,6 +457,7 @@ export function PracticeView({
       transport.resetTransport();
       setStatus("idle");
       statusRef.current = "idle";
+      restart();
       return;
     }
 
@@ -385,15 +479,11 @@ export function PracticeView({
 
       if (saved && flushRunVersion === runVersionRef.current) {
         setSummary(saved);
+        setSummaryOpen(true);
       }
     } catch (err) {
       console.error("Session flush failed:", err);
     }
-  }
-
-  function restart() {
-    runVersionRef.current += 1;
-    setSeed(Date.now());
   }
 
   const timeRemaining =
@@ -403,174 +493,232 @@ export function PracticeView({
         : settings.typeTestDuration
       : 0;
 
-  const botProgress = practiceText.length === 0 ? 0 : botCursorIndex / practiceText.length;
-
   return (
     <>
       <div className="space-y-5">
-        <Card className="p-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-3">
-              {mode === "type-test" ? (
-                [15, 30, 60, 120].map((seconds) => (
+        <Card className="p-5 sm:p-6">
+          {/* Unified Segmented Practice Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--panel-soft)] p-1">
+                {[15, 30, 60, 120].map((seconds) => (
                   <ModeChip
                     key={seconds}
                     active={settings.typeTestDuration === seconds}
                     onClick={() => onSettingsChange({ ...settings, typeTestDuration: seconds as 15 | 30 | 60 | 120 })}
-                    disabled={status !== "idle"}
+                    disabled={status === "active"}
                   >
                     {seconds}s
                   </ModeChip>
-                ))
-              ) : (
-                [180, 240, 300, 360, 420].map((cpm) => (
-                  <ModeChip
-                    key={cpm}
-                    active={settings.versusBotCpm === cpm}
-                    onClick={() => onSettingsChange({ ...settings, versusBotCpm: cpm })}
-                    disabled={status !== "idle"}
-                  >
-                    {cpm} CPM
-                  </ModeChip>
-                ))
-              )}
+                ))}
+              </div>
+
+              <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] p-1">
+                <ModeChip
+                  active={includePunctuation}
+                  onClick={() => setIncludePunctuation((v) => !v)}
+                  disabled={status === "active"}
+                >
+                  @ Punctuation
+                </ModeChip>
+                <ModeChip
+                  active={includeNumbers}
+                  onClick={() => setIncludeNumbers((v) => !v)}
+                  disabled={status === "active"}
+                >
+                  # Numbers
+                </ModeChip>
+              </div>
             </div>
 
-            <div className="flex items-center gap-4">
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs uppercase tracking-widest text-[var(--text-muted)]">Difficulty</span>
-                  <div className="group relative">
-                    <button
-                      type="button"
-                      className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--panel-soft)] text-[10px] font-bold text-[var(--text-muted)] transition hover:bg-[var(--accent)] hover:text-black"
-                    >
-                      i
-                    </button>
-                    <div className="absolute top-full right-0 mt-3 w-64 -translate-y-2 opacity-0 transition group-hover:translate-y-0 group-hover:opacity-100 pointer-events-none z-[60]">
-                      <div className="rounded-2xl border border-[var(--border)] bg-[var(--panel-popout)] p-4 shadow-2xl backdrop-blur-xl">
-                        <p className="text-xs font-semibold uppercase tracking-widest text-[var(--accent)]">Word Bank Difficulty</p>
-                        <div className="mt-3 space-y-2 text-xs leading-5 text-[var(--text-muted)]">
-                          <p><span className="text-[var(--text)] font-medium">Easy:</span> Top 200 words repeated. Mostly 4-5 letters. Clean & fast.</p>
-                          <p><span className="text-[var(--text)] font-medium">Medium:</span> Top 2,000 words. Balanced length (2-10 letters).</p>
-                          <p><span className="text-[var(--text)] font-medium">Hard:</span> 10,000 words including rare and complex patterns.</p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-[10px] text-[var(--text-muted)]">Easy</span>
-                  <input
-                    type="range"
-                    min="0"
-                    max="2"
-                    step="1"
-                    value={settings.practiceWordBankType === "easy" ? 0 : settings.practiceWordBankType === "medium" ? 1 : 2}
-                    onChange={(e) => {
-                      const val = parseInt(e.target.value);
-                      const type = val === 0 ? "easy" : val === 1 ? "medium" : "hard";
-                      onSettingsChange({ ...settings, practiceWordBankType: type });
-                    }}
-                    disabled={status !== "idle"}
-                    aria-label="Word bank difficulty"
-                    className="h-1.5 w-32 cursor-pointer appearance-none rounded-full bg-[var(--panel-soft)] accent-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-                  />
-                  <span className="text-[10px] text-[var(--text-muted)]">Hard</span>
-                </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--panel-soft)] p-1">
+                {(
+                  [
+                    ["easy", "Easy"],
+                    ["medium", "Medium"],
+                    ["hard", "Hard"],
+                    ["smart", "Smart Drill"],
+                  ] as Array<[PracticeWordBankType, string]>
+                ).map(([bank, name]) => (
+                  <ModeChip
+                    key={bank}
+                    active={settings.practiceWordBankType === bank}
+                    onClick={() => onSettingsChange({ ...settings, practiceWordBankType: bank })}
+                    disabled={status === "active"}
+                  >
+                    {bank === "smart" && <SparklesIcon size={12} className="mr-1 inline" />}
+                    {name}
+                  </ModeChip>
+                ))}
               </div>
+
+              <InfoTooltip
+                content="Easy: top 200 common words. Medium: top 2,000 words. Hard: 10,000 complex words. Smart Drill: targets your personal missed keys and error-prone transitions from Analytics."
+                trigger="click"
+              >
+                <InfoIcon className="h-6 w-6 p-1" />
+              </InfoTooltip>
+
+              <button
+                type="button"
+                onClick={restart}
+                title="Restart test (⌘R or Tab + Enter)"
+                aria-label="Restart test"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 text-xs font-semibold text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                <RotateCcwIcon size={14} />
+                <span>Restart</span>
+              </button>
             </div>
           </div>
 
-          <div className={cn(
-            "relative mt-6 h-[440px] rounded-[34px]",
-            settings.theme === "frosted-glass"
-              ? "frosted-reading-surface"
-              : settings.theme === "nebula-drift" || settings.theme === "rainy-window" || settings.theme === "satin-heart" || settings.theme === "everfrost-silence"
-                ? "liquid-glass-soft"
-                : "border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_74%,transparent)]"
-          )}>
-            <div className="absolute inset-0 overflow-y-auto overflow-x-hidden no-scrollbar px-6 py-8 md:px-10 md:py-12">
+          {/* Smart Drill Target Strip */}
+          {settings.practiceWordBankType === "smart" && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-4 py-2 text-xs">
+              <SparklesIcon size={14} className="text-[var(--accent)]" />
+              <span className="font-semibold text-[var(--text)]">Smart Drill:</span>
+              {weakPatterns.length > 0 ? (
+                <>
+                  <span className="text-[var(--text-muted)]">Targeting weak keys & transitions</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {weakPatterns.map((pat) => (
+                      <span
+                        key={pat}
+                        className="rounded-md border border-[var(--border)] bg-[var(--panel-popout)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent)]"
+                      >
+                        {pat}
+                      </span>
+                    ))}
+                  </div>
+                  {customDrillKeys && customDrillKeys.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPracticeDrillKeys(null)}
+                      className="ml-auto font-semibold text-[var(--accent)] hover:underline"
+                    >
+                      Reset to auto
+                    </button>
+                  )}
+                </>
+              ) : (
+                <span className="text-[var(--text-muted)]">
+                  Complete a session first to personalize drills to your weakest keys (using balanced vocabulary for now).
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Caps Lock Warning */}
+          {capsLockOn && (
+            <div className="mt-4 flex items-center justify-center">
+              <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/20 px-4 py-1 text-xs font-semibold text-amber-200">
+                <CapsLockIcon size={14} />
+                <span>Caps Lock is ON</span>
+              </div>
+            </div>
+          )}
+
+          {/* Typing Canvas */}
+          <div
+            className={cn(
+              "relative mt-5 h-[400px] rounded-[30px]",
+              settings.theme === "frosted-glass"
+                ? "frosted-reading-surface"
+                : settings.theme === "nebula-drift" ||
+                    settings.theme === "rainy-window" ||
+                    settings.theme === "satin-heart" ||
+                    settings.theme === "everfrost-silence"
+                  ? "liquid-glass-soft"
+                  : "border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_74%,transparent)]",
+            )}
+          >
+            <div className="no-scrollbar absolute inset-0 overflow-hidden px-6 py-8 md:px-10 md:py-10">
               <TypingLayer
                 tokens={tokens}
                 snapshot={snapshot}
                 chapterText={practiceText}
-                className={`text-lg leading-9 md:text-[1.35rem] md:leading-[2.6rem] transition-opacity duration-500 ${status === "completed" ? "opacity-40 grayscale pointer-events-none" : ""}`}
+                className={cn(
+                  "mx-auto max-w-[68ch] text-lg leading-9 md:text-[1.35rem] md:leading-[2.5rem] transition-opacity duration-300",
+                  status === "completed" && "pointer-events-none opacity-35",
+                )}
                 interactionMode="type"
-                smoothCaret={settings.smoothCaret && analytics?.profile.unlocks.smoothCaret}
+                smoothCaret={Boolean(settings.smoothCaret && analytics?.profile.unlocks.smoothCaret)}
                 botCursorIndex={mode === "versus" ? botCursorIndex : null}
                 compareOptions={compareOptions}
               />
-
-              {mode === "versus" && (
-                <div className="absolute inset-x-6 bottom-5 h-8 md:inset-x-10">
-                  <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-[var(--panel-soft)]" />
-                  <div
-                    className="absolute top-1/2 h-2 w-2 -translate-y-1/2 rounded-full bg-[var(--accent)] shadow-[0_0_18px_var(--accent)]"
-                    style={{ left: `calc(${botProgress * 100}% - 4px)` }}
-                  />
-                </div>
-              )}
             </div>
-            
-            {status === "completed" && (
-              <div className="absolute inset-0 flex items-center justify-center bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] backdrop-blur-md rounded-[34px] z-50">
-                <div className="text-center animate-in fade-in zoom-in duration-500 max-w-sm px-6">
-                  <p className="text-2xl font-bold">Session Finished</p>
-                  
-                  <div className="mt-6 grid grid-cols-2 gap-4">
-                    <div className="rounded-2xl bg-[var(--panel-soft)] p-4 border border-[var(--border)]">
-                      <p className="text-[10px] uppercase tracking-widest text-[var(--text-muted)]">WPM</p>
-                      <p className="text-2xl font-bold mt-1">{metrics.wpm.toFixed(1)}</p>
+
+            {status === "completed" && !summaryOpen && (
+              <div className="absolute inset-0 z-40 flex items-center justify-center rounded-[30px] bg-[color-mix(in_srgb,var(--bg)_62%,transparent)] backdrop-blur-md">
+                <div className="max-w-sm px-6 text-center animate-in">
+                  <p className="text-xl font-bold">Run Finished</p>
+                  <div className="mt-4 grid grid-cols-2 gap-3">
+                    <div className="rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] p-3.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">WPM</p>
+                      <p className="mt-1 text-2xl font-bold tabular-nums">{metrics.wpm.toFixed(1)}</p>
                     </div>
-                    <div className="rounded-2xl bg-[var(--panel-soft)] p-4 border border-[var(--border)]">
-                      <p className="text-[10px] uppercase tracking-widest text-[var(--text-muted)]">Accuracy</p>
-                      <p className="text-2xl font-bold mt-1">{formatPercent(metrics.accuracy)}</p>
+                    <div className="rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] p-3.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        Accuracy
+                      </p>
+                      <p className="mt-1 text-2xl font-bold tabular-nums">{formatPercent(metrics.accuracy)}</p>
                     </div>
                   </div>
-
-                  {!summary ? (
-                    <p className="text-[var(--text-muted)] mt-6 text-sm flex items-center justify-center gap-2">
-                      <span className="h-2 w-2 rounded-full bg-[var(--accent)] animate-pulse" />
-                      Syncing your results...
-                    </p>
-                  ) : (
-                    <p className="text-[var(--accent)] mt-6 text-sm font-medium">✓ Results synced to profile</p>
-                  )}
-                  
-                  <div className="mt-8 flex flex-col gap-3">
-                    <Button className="w-full" onClick={() => setShowSummary(true)} disabled={!summary}>See Results</Button>
-                    <Button variant="ghost" className="w-full" onClick={restart}>Start New Test</Button>
+                  <div className="mt-5 flex items-center justify-center gap-2.5">
+                    {summary && (
+                      <Button variant="secondary" onClick={() => setSummaryOpen(true)}>
+                        View Report
+                      </Button>
+                    )}
+                    <Button onClick={restart} className="gap-2">
+                      <RotateCcwIcon size={14} />
+                      New Test
+                    </Button>
                   </div>
                 </div>
               </div>
             )}
           </div>
 
-          <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-4">
+          {/* Live Metrics Row */}
+          <div className="mt-5 grid grid-cols-2 gap-3.5 md:grid-cols-4">
             <Metric label="WPM" value={metrics.wpm.toFixed(1)} />
             <Metric label="Accuracy" value={formatPercent(metrics.accuracy)} />
-            <Metric label={mode === "type-test" ? "Time Left" : "Session"} value={mode === "type-test" ? `${timeRemaining}s` : status === "completed" ? "Finished" : status === "idle" ? "Ready" : "In Progress"} />
-            <Metric label="Words" value={metrics.typedWords.toLocaleString()} />
+            <Metric
+              label={mode === "type-test" ? "Time Remaining" : "Status"}
+              value={
+                mode === "type-test"
+                  ? `${timeRemaining}s`
+                  : status === "completed"
+                    ? "Finished"
+                    : status === "idle"
+                      ? "Ready"
+                      : "Active"
+              }
+            />
+            <Metric label="Words Typed" value={metrics.typedWords.toLocaleString()} />
           </div>
 
-          {mode === "versus" && (
-            <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
-              <Metric label="Bot CPM" value={settings.versusBotCpm.toString()} compact />
-              <Metric label="Bot Word" value={wordIndexFromTextIndex(tokens, botCursorIndex).toString()} compact />
-              <Metric label="Your Word" value={snapshot.currentWordIndex.toString()} compact />
-            </div>
-          )}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-[var(--text-muted)]">
+            <span>
+              <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">Tab</kbd> +{" "}
+              <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">Enter</kbd> or{" "}
+              <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">⌘R</kbd> to restart
+            </span>
+            <span className="opacity-40">·</span>
+            <span>
+              <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">Esc</kbd> to finish early
+            </span>
+          </div>
         </Card>
-
-        {!desktopReady && (
-          <Card className="p-5 text-sm text-[var(--text-muted)]">
-            Practice works in preview mode, but progression, achievements, and analytics persistence only work in the desktop app.
-          </Card>
-        )}
       </div>
 
-      <SessionSummaryModal summary={showSummary ? summary : null} onClose={() => setShowSummary(false)} />
+      <SessionSummaryModal
+        summary={summaryOpen ? summary : null}
+        onClose={() => setSummaryOpen(false)}
+        onRestart={restart}
+      />
     </>
   );
 }
@@ -591,34 +739,80 @@ function ModeChip({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`rounded-full px-4 py-2 text-sm transition ${
-        active ? "bg-[var(--accent)] text-black" : "border border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)]"
-      } ${disabled ? "opacity-50 cursor-not-allowed" : ""}`}
+      className={cn(
+        "rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
+        active
+          ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
+          : "text-[var(--text-muted)] hover:text-[var(--text)]",
+        disabled && "cursor-not-allowed opacity-50",
+      )}
     >
       {children}
     </button>
   );
 }
 
-function Metric({ label, value, compact = false }: { label: string; value: string; compact?: boolean }) {
+function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-[22px] border border-[var(--border)] bg-[var(--panel-soft)] px-4 py-3">
-      <p className="text-[10px] uppercase tracking-[0.24em] text-[var(--text-muted)]">{label}</p>
-      <p className={compact ? "mt-2 text-xl font-semibold" : "mt-3 text-3xl font-semibold"}>{value}</p>
+    <div className="rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] px-4 py-3.5">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">{label}</p>
+      <p className="mt-2 text-2xl font-bold tabular-nums">{value}</p>
     </div>
   );
 }
 
-function buildPracticeText(seed: number, words: number, bankType: keyof typeof practiceWordBanks = "easy") {
-  // Deterministic generation based on seed
-  let state = seed;
+const PUNCTUATION_ENDINGS = [".", ",", ";", "!", "?"];
+
+function buildPracticeText(
+  seed: number,
+  words: number,
+  bankType: PracticeWordBankType = "easy",
+  options: { weakPatterns?: string[]; includePunctuation?: boolean; includeNumbers?: boolean } = {},
+) {
+  let state = seed || 1;
+  const nextRand = () => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648;
+  };
+
+  let pool: string[];
+  if (bankType === "smart" && options.weakPatterns && options.weakPatterns.length > 0) {
+    const combined = [...wordBanks.medium, ...wordBanks.hard];
+    const matched = combined.filter((w) => options.weakPatterns!.some((pat) => w.includes(pat)));
+    pool = matched.length >= 25 ? matched : wordBanks.medium;
+  } else if (bankType === "hard") {
+    pool = wordBanks.hard;
+  } else if (bankType === "medium" || bankType === "smart") {
+    pool = wordBanks.medium;
+  } else {
+    pool = wordBanks.easy;
+  }
+
   const generated: string[] = [];
-  const bank = practiceWordBanks[bankType] || practiceWordBanks.easy;
+  let capitalizeNext = options.includePunctuation ?? false;
 
   for (let index = 0; index < words; index += 1) {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    const nextIndex = Math.floor((state / 2147483648) * bank.length);
-    generated.push(bank[nextIndex] ?? bank[0]);
+    if (options.includeNumbers && nextRand() < 0.09) {
+      generated.push(String(Math.floor(nextRand() * 990) + 10));
+      capitalizeNext = false;
+      continue;
+    }
+
+    let word = pool[Math.floor(nextRand() * pool.length)] ?? pool[0] ?? "the";
+    if (capitalizeNext && word.length > 0) {
+      word = word.charAt(0).toUpperCase() + word.slice(1);
+      capitalizeNext = false;
+    }
+
+    if (options.includePunctuation && nextRand() < 0.16) {
+      const mark = PUNCTUATION_ENDINGS[Math.floor(nextRand() * PUNCTUATION_ENDINGS.length)];
+      word += mark;
+      if (mark === "." || mark === "!" || mark === "?") {
+        capitalizeNext = true;
+      }
+    }
+
+    generated.push(word);
   }
 
   return generated.join(" ");

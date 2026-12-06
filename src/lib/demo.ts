@@ -27,6 +27,7 @@ export const demoSettings: AppSettings = {
   practiceWordBankType: "easy",
   errorColor: "#aa3d2b",
   successColor: "#a6da95",
+  effectsIntensity: "full",
 };
 
 const demoText = `Chapter One

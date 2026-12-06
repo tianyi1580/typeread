@@ -668,18 +668,20 @@ export const RainyWindowBackground = memo(function RainyWindowBackground({
   speed = 1,
   splatDensity = 0.4,
   splatSize = 1.5,
+  showLightning = true,
 }: {
   density?: number;
   speed?: number;
   splatDensity?: number;
   splatSize?: number;
+  showLightning?: boolean;
 }) {
   return (
     <div className="fixed inset-0 z-0 overflow-hidden bg-[#1e293b] transform-gpu">
       <RainParticles
         density={density}
         speed={speed}
-        showLightning={density > 0}
+        showLightning={density > 0 && showLightning}
         showSplats={density > 0}
         showAtmospherics={true}
         splatSize={splatSize}

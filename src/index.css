@@ -13,13 +13,15 @@
   --text-muted: #a1a1aa;
   --text-read: #d4d4d8;
   --accent: #e4e4e7;
+  --accent-fg: #09090b;
   --accent-soft: rgba(255, 255, 255, 0.10);
   --success: #86efac;
   --danger: #fca5a5;
   --shadow: rgba(0, 0, 0, 0.55);
-  --font-main: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
-  --font-size-base: 18px;
-  --line-height-base: 1.7;
+  --font-ui: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
+  --reader-font-main: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+  --reader-font-size: 18px;
+  --reader-line-height: 1.7;
 }
 
 html[data-vibrancy="active"],
@@ -43,10 +45,10 @@ body,
 body {
   margin: 0;
   color: var(--text);
-  font-family: var(--font-main);
+  font-family: var(--font-ui);
   background: var(--bg);
-  font-size: var(--font-size-base);
-  line-height: var(--line-height-base);
+  font-size: 15px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -77,8 +79,9 @@ textarea {
   background: transparent;
 }
 
+.font-reader,
 .font-\[var\(--font-main\)\] {
-  font-family: var(--font-main);
+  font-family: var(--reader-font-main);
 }
 
 @keyframes animate-in {
@@ -449,4 +452,32 @@ textarea {
 [data-theme="everfrost-silence"] .backdrop-blur-sm:not(.fixed):not(.absolute) {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+/* Honor OS Reduced Motion & App Effects Intensity */
+@media (prefers-reduced-motion: reduce) {
+  .flash-active,
+  .lightning-overlay,
+  .caret-cosmic-pulse,
+  .caret-liquid-bead,
+  .caret-silk-glint::after,
+  .caret-frost-trail::after {
+    animation: none !important;
+  }
+}
+
+html[data-effects="off"] .flash-active,
+html[data-effects="subtle"] .flash-active,
+html[data-effects="off"] .lightning-overlay,
+html[data-effects="subtle"] .lightning-overlay {
+  animation: none !important;
+  opacity: 0 !important;
+  display: none !important;
+}
+
+html[data-effects="off"] .caret-cosmic-pulse,
+html[data-effects="off"] .caret-liquid-bead,
+html[data-effects="off"] .caret-silk-glint::after,
+html[data-effects="off"] .caret-frost-trail::after {
+  animation: none !important;
 }
