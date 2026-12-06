@@ -197,6 +197,7 @@ impl Database {
                 practice_word_bank_type TEXT NOT NULL DEFAULT 'easy',
                 error_color TEXT NOT NULL DEFAULT '#ed8796',
                 success_color TEXT NOT NULL DEFAULT '#a6da95',
+                effects_intensity TEXT NOT NULL DEFAULT 'full',
                 frosted_default_migrated INTEGER NOT NULL DEFAULT 0
             );
             "#,
@@ -236,6 +237,7 @@ impl Database {
                 practice_word_bank_type,
                 error_color,
                 success_color,
+                effects_intensity,
                 frosted_default_migrated
             )
             VALUES (
@@ -259,6 +261,7 @@ impl Database {
                 'easy',
                 '#ed8796',
                 '#a6da95',
+                'full',
                 1
             )
             ON CONFLICT(id) DO NOTHING;
@@ -407,6 +410,12 @@ impl Database {
             "settings",
             "frosted_default_migrated",
             "INTEGER NOT NULL DEFAULT 0",
+        )?;
+        ensure_column(
+            conn,
+            "settings",
+            "effects_intensity",
+            "TEXT NOT NULL DEFAULT 'full'",
         )?;
 
         // Migration: Rename enter_to_skip to tab_to_skip if it exists
@@ -1434,7 +1443,8 @@ impl Database {
                 versus_bot_cpm,
                 practice_word_bank_type,
                 error_color,
-                success_color
+                success_color,
+                effects_intensity
             FROM settings
             WHERE id = 1
             "#,
@@ -1460,6 +1470,7 @@ impl Database {
                     practice_word_bank_type: row.get(16)?,
                     error_color: row.get(17)?,
                     success_color: row.get(18)?,
+                    effects_intensity: row.get(19)?,
                 })
             },
         )
@@ -1489,7 +1500,8 @@ impl Database {
                 versus_bot_cpm = ?16,
                 practice_word_bank_type = ?17,
                 error_color = ?18,
-                success_color = ?19
+                success_color = ?19,
+                effects_intensity = ?20
             WHERE id = 1
             "#,
             params![
@@ -1515,7 +1527,8 @@ impl Database {
                 settings.versus_bot_cpm,
                 settings.practice_word_bank_type.clone(),
                 settings.error_color.clone(),
-                settings.success_color.clone()
+                settings.success_color.clone(),
+                settings.effects_intensity.clone()
             ],
         )
         .context("failed to save settings")?;
@@ -2286,6 +2299,23 @@ mod tests {
         let preserved_db = Database::new(&db_path)?;
         assert_eq!(preserved_db.get_settings()?.theme, "dracula");
 
+        Ok(())
+    }
+
+    #[test]
+    fn effects_intensity_defaults_to_full_and_persists_across_reloads() -> Result<()> {
+        let temp = TestDir::new("effects-intensity-settings")?;
+        let db_path = temp.db_path("typeread.sqlite");
+
+        let db = Database::new(&db_path)?;
+        let mut settings = db.get_settings()?;
+        assert_eq!(settings.effects_intensity, "full");
+
+        settings.effects_intensity = "subtle".to_string();
+        db.save_settings(&settings)?;
+
+        let reopened = Database::new(&db_path)?;
+        assert_eq!(reopened.get_settings()?.effects_intensity, "subtle");
         Ok(())
     }
 }

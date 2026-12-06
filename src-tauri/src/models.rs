@@ -227,6 +227,10 @@ pub struct AnalyticsSummary {
     pub key_accuracies: Vec<KeyAccuracy>,
 }
 
+fn default_effects_intensity() -> String {
+    "full".to_string()
+}
+
 /// Application settings and preferences.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -250,6 +254,8 @@ pub struct AppSettings {
     pub practice_word_bank_type: String,
     pub error_color: String,
     pub success_color: String,
+    #[serde(default = "default_effects_intensity")]
+    pub effects_intensity: String,
 }
 
 /// Definition of a keyboard layout.
