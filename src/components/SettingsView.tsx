@@ -235,25 +235,14 @@ export function SettingsView({
                       </div>
 
                       <div className="flex items-center justify-between px-4 py-3">
-                        <div className="flex flex-col">
-                          <span
-                            className={cn(
-                              "text-xs font-bold",
-                              isActive ? "text-[var(--accent)]" : "text-[var(--text)]",
-                            )}
-                          >
-                            {theme.name}
-                          </span>
-                          {key === "frosted-glass" && (
-                            <span className="text-[11px] text-[var(--text-muted)]">macOS Vibrancy</span>
+                        <span
+                          className={cn(
+                            "text-xs font-bold",
+                            isActive ? "text-[var(--accent)]" : "text-[var(--text)]",
                           )}
-                          {(key === "nebula-drift" ||
-                            key === "rainy-window" ||
-                            key === "satin-heart" ||
-                            key === "everfrost-silence") && (
-                            <span className="text-[11px] text-[var(--text-muted)]">Animated Backdrop</span>
-                          )}
-                        </div>
+                        >
+                          {theme.name}
+                        </span>
                         {locked && unlockLevel > 0 && (
                           <span className="text-[11px] font-semibold text-[var(--text-muted)]">Lvl {unlockLevel}</span>
                         )}

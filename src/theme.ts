@@ -298,7 +298,7 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     shadow: "rgba(180, 100, 130, 0.12)",
   },
   "everfrost-silence": {
-    name: "Everfrost Silence",
+    name: "Winter Night",
     background: "#02040a",
     panel: "rgba(15, 23, 42, 0.52)",
     panelSoft: "rgba(15, 23, 42, 0.24)",
