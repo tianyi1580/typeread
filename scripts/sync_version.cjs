@@ -66,4 +66,4 @@ if (!lockMatch || lockMatch[1] !== version) {
     process.exit(1);
 }
 
-console.log(`\n✅ Successfully synced version ${version} to Cargo and Tauri configs.`);
+console.log(`\nSynced version ${version} to Cargo and Tauri configs.`);

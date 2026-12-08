@@ -93,7 +93,7 @@ end
 const outputPath = path.join(__dirname, '../typeread.rb');
 fs.writeFileSync(outputPath, caskTemplate.trim() + '\n');
 
-console.log(`\n✅ Success! Generated Homebrew Cask for v${version}`);
+console.log(`\nGenerated Homebrew Cask for v${version}`);
 console.log(`SHA256: ${sha256}`);
 console.log(`File saved to: ${outputPath}`);
 console.log(`\nNext steps:`);

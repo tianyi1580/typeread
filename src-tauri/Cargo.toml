@@ -1,8 +1,8 @@
 [package]
 name = "typeread"
-version = "0.1.13"
+version = "0.1.12"
 description = "A local desktop typing and reading application"
-authors = ["Codex"]
+authors = ["Tianyi Ma"]
 edition = "2021"
 
 [build-dependencies]

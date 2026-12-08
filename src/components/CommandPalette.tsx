@@ -6,7 +6,8 @@ import {
   KeyboardIcon,
   SearchIcon,
   SettingsIcon,
-  SparklesIcon,
+  SlidersIcon,
+  TargetIcon,
   TrophyIcon,
   UploadIcon,
   CloseIcon,
@@ -102,10 +103,10 @@ export function CommandPalette({
       {
         id: "nav-smart-drill",
         group: "Navigation",
-        label: "Start Smart Weak-Key Drill",
+        label: "Start Weak-Key Drill",
         subtitle: "Practice your most missed keys and slowest transitions",
-        icon: <SparklesIcon size={16} />,
-        keywords: "drill weak keys mistakes heatmap",
+        icon: <TargetIcon size={16} />,
+        keywords: "drill weak keys mistakes heatmap smart",
         onSelect: () => onStartSmartDrill(),
       },
       {
@@ -259,7 +260,7 @@ export function CommandPalette({
         group: "Visual Effects",
         label: `Effects Intensity: ${level.charAt(0).toUpperCase() + level.slice(1)}`,
         subtitle: settings.effectsIntensity === level ? "Currently active" : "Adjust background & keystroke particles",
-        icon: <SparklesIcon size={16} />,
+        icon: <SlidersIcon size={16} />,
         keywords: `effects motion particles ${level} animation`,
         onSelect: () => onSettingsChange({ ...settings, effectsIntensity: level }),
       });

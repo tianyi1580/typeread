@@ -122,7 +122,7 @@ export function paginateText(
 
       // Check again after separator
       if (linesUsed > safeMaxLines) {
-        // The word itself fit on the page — only its trailing whitespace pushed us
+        // The word itself fit on the page; only its trailing whitespace pushed us
         // over.  Include the word on the current page (trailing whitespace at the
         // end of a page is not visible) and let the next page start fresh.
         // If the separator contains newlines, however, TypingLayer renders visible

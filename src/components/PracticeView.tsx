@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { resolveKeyboardLayout } from "../lib/keyboard-layouts";
 import { clamp, cn, formatPercent } from "../lib/utils";
-import * as wordBanks from "../lib/word-bank";
 import { useBufferedKeystrokeTransport } from "../hooks/useBufferedKeystrokeTransport";
 import { useAppStore } from "../store/app-store";
+import {
+  STARTER_DRILL_PRESETS,
+  buildPracticeText,
+  classifyPattern,
+  computeWeakTargets,
+  parseCustomTargetInput,
+  resolvePracticeDifficulty,
+  type PracticeDifficulty,
+  type WeakDrillFocus,
+  type WeakTarget,
+} from "../utils/practice";
 import {
   applyTypingInput,
   computeLiveMetricsFromAccumulator,
@@ -20,7 +30,6 @@ import type {
   AnalyticsSummary,
   AppSettings,
   LiveMetrics,
-  PracticeWordBankType,
   ProcessKeystrokeBatchInput,
   ProcessKeystrokeBatchResult,
   SessionSource,
@@ -30,7 +39,7 @@ import type {
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { InfoTooltip, InfoIcon } from "./ui/InfoTooltip";
-import { CapsLockIcon, RotateCcwIcon, SparklesIcon } from "./ui/icons";
+import { CapsLockIcon, ChevronDownIcon, CloseIcon, RotateCcwIcon } from "./ui/icons";
 import { TypingLayer } from "./TypingLayer";
 import { SessionSummaryModal } from "./SessionSummaryModal";
 
@@ -45,39 +54,17 @@ const EMPTY_METRICS: LiveMetrics = {
   chapterProgress: 0,
 };
 
-function arraysEqual(a: string[], b: string[]) {
-  return a.length === b.length && a.every((val, idx) => val === b[idx]);
-}
-
-function computeWeakPatterns(analytics: AnalyticsSummary | null, customDrillKeys: string[] | null) {
-  if (customDrillKeys && customDrillKeys.length > 0) {
-    return customDrillKeys;
-  }
-  const patterns: string[] = [];
-  for (const item of analytics?.aggregateTransitions.errorProne ?? []) {
-    const clean = item.combo.trim().toLowerCase();
-    if (clean.length >= 2 && !clean.includes(" ") && !patterns.includes(clean)) {
-      patterns.push(clean);
-    }
-    if (patterns.length >= 4) break;
-  }
-  for (const pair of analytics?.aggregateConfusions ?? []) {
-    const k = pair.expected.trim().toLowerCase();
-    if (k && k.length === 1 && !patterns.includes(k)) {
-      patterns.push(k);
-    }
-    if (patterns.length >= 7) break;
-  }
-  for (const acc of analytics?.keyAccuracies ?? []) {
-    if (acc.total >= 5 && acc.correct / acc.total < 0.95) {
-      const k = acc.key.trim().toLowerCase();
-      if (k && k.length === 1 && !patterns.includes(k)) {
-        patterns.push(k);
-      }
-    }
-    if (patterns.length >= 8) break;
-  }
-  return patterns;
+function targetsEqual(a: WeakTarget[], b: WeakTarget[]) {
+  return (
+    a.length === b.length &&
+    a.every(
+      (item, idx) =>
+        item.pattern === b[idx].pattern &&
+        item.source === b[idx].source &&
+        item.kind === b[idx].kind &&
+        item.detail === b[idx].detail,
+    )
+  );
 }
 
 interface PracticeViewProps {
@@ -105,42 +92,63 @@ export function PracticeView({
 }: PracticeViewProps) {
   const customDrillKeys = useAppStore((state) => state.practiceDrillKeys);
   const setPracticeDrillKeys = useAppStore((state) => state.setPracticeDrillKeys);
+  const weakKeysEnabled = useAppStore((state) => state.practiceWeakKeysEnabled);
+  const setWeakKeysEnabled = useAppStore((state) => state.setPracticeWeakKeysEnabled);
   const pushToast = useAppStore((state) => state.pushToast);
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1000000));
   const [includePunctuation, setIncludePunctuation] = useState(false);
   const [includeNumbers, setIncludeNumbers] = useState(false);
+  const [weakFocus, setWeakFocus] = useState<WeakDrillFocus>("all");
+  const [excludedAutoPatterns, setExcludedAutoPatterns] = useState<string[]>([]);
+  const [customInput, setCustomInput] = useState("");
+  const [weakMenuOpen, setWeakMenuOpen] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [isWindowBlurred, setIsWindowBlurred] = useState(false);
+  const weakMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const latestWeakPatterns = useMemo(
-    () => computeWeakPatterns(analytics, customDrillKeys),
-    [analytics, customDrillKeys],
-  );
-  // Decouple active/completed test prompts from post-session analytics updates so
-  // finishing a Smart Drill run does not wipe SessionSummaryModal or "Run Finished".
-  const [weakPatterns, setWeakPatterns] = useState<string[]>(() => latestWeakPatterns);
-
-  const practiceBuild = useMemo(
-    () =>
-      buildPracticeText(seed, 420, settings.practiceWordBankType, {
-        weakPatterns,
-        includePunctuation,
-        includeNumbers,
-      }),
-    [seed, settings.practiceWordBankType, weakPatterns, includePunctuation, includeNumbers],
-  );
-  const practiceText = practiceBuild.text;
-  const tokens = useMemo(() => tokenizeText(practiceText), [practiceText]);
+  const difficulty: PracticeDifficulty = resolvePracticeDifficulty(settings.practiceWordBankType);
+  const effectiveWeakKeysEnabled = weakKeysEnabled || settings.practiceWordBankType === "smart";
+  const isCustomDrill = Boolean(customDrillKeys && customDrillKeys.length > 0);
 
   const ignoredCharacterSet = useMemo(
     () => parseIgnoredCharacterSet(settings.ignoredCharacters),
     [settings.ignoredCharacters],
   );
+
+  const latestWeakTargets = useMemo(
+    () =>
+      computeWeakTargets(analytics, {
+        focus: weakFocus,
+        customPatterns: customDrillKeys,
+        excludedPatterns: isCustomDrill ? [] : excludedAutoPatterns,
+        ignoredCharacters: ignoredCharacterSet,
+      }),
+    [analytics, customDrillKeys, excludedAutoPatterns, ignoredCharacterSet, isCustomDrill, weakFocus],
+  );
+  // Decouple active/completed test prompts from post-session analytics updates so
+  // finishing a Weak-Key Drill run does not wipe SessionSummaryModal or "Run Finished".
+  const [weakTargets, setWeakTargets] = useState<WeakTarget[]>(() => latestWeakTargets);
+  const weakEditPendingRef = useRef(false);
+
+  const practiceBuild = useMemo(
+    () =>
+      buildPracticeText(seed, 420, difficulty, {
+        weakKeysEnabled: effectiveWeakKeysEnabled,
+        weakTargets,
+        includePunctuation,
+        includeNumbers,
+      }),
+    [seed, difficulty, effectiveWeakKeysEnabled, weakTargets, includePunctuation, includeNumbers],
+  );
+  const practiceText = practiceBuild.text;
+  const tokens = useMemo(() => tokenizeText(practiceText), [practiceText]);
+
   const keyboardLayout = useMemo(() => resolveKeyboardLayout(settings), [settings]);
   const compareOptions = useMemo(() => ({ ignoredCharacters: ignoredCharacterSet }), [ignoredCharacterSet]);
+  const difficultyLabel = difficulty.charAt(0).toUpperCase() + difficulty.slice(1);
   const label =
     mode === "type-test"
-      ? `Type Test · ${settings.typeTestDuration}s${settings.practiceWordBankType === "smart" ? " (Smart Drill)" : ""}`
+      ? `Type Test · ${settings.typeTestDuration}s · ${difficultyLabel}${effectiveWeakKeysEnabled ? " (Weak Keys)" : ""}`
       : `Versus · ${Math.round(settings.versusBotCpm / 5)} WPM`;
 
   const [status, setStatus] = useState<"idle" | "active" | "completed">("idle");
@@ -195,10 +203,29 @@ export function PracticeView({
   }, [botCursorIndex, lastInputAt, sessionStartAt, snapshot, status]);
 
   useEffect(() => {
-    if (status === "idle" && !summaryOpen && !arraysEqual(weakPatterns, latestWeakPatterns)) {
-      setWeakPatterns(latestWeakPatterns);
+    if (
+      (status === "idle" || weakEditPendingRef.current) &&
+      !summaryOpen &&
+      !targetsEqual(weakTargets, latestWeakTargets)
+    ) {
+      weakEditPendingRef.current = false;
+      setWeakTargets(latestWeakTargets);
+    } else if (weakEditPendingRef.current) {
+      weakEditPendingRef.current = false;
     }
-  }, [latestWeakPatterns, status, summaryOpen, weakPatterns]);
+  }, [latestWeakTargets, status, summaryOpen, weakTargets]);
+
+  // If custom drill targets explicitly include digits or punctuation (e.g. from Analytics),
+  // automatically enable the corresponding toggle so those targets are immediately drilled.
+  useEffect(() => {
+    if (!customDrillKeys || customDrillKeys.length === 0) {
+      return;
+    }
+    const hasDigit = customDrillKeys.some((pat) => classifyPattern(pat.trim().toLowerCase()) === "number");
+    const hasPunct = customDrillKeys.some((pat) => classifyPattern(pat.trim().toLowerCase()) === "punctuation");
+    if (hasDigit) setIncludeNumbers(true);
+    if (hasPunct) setIncludePunctuation(true);
+  }, [customDrillKeys]);
 
   const transport = useBufferedKeystrokeTransport({
     desktopReady,
@@ -215,9 +242,115 @@ export function PracticeView({
   const restart = useCallback(() => {
     runVersionRef.current += 1;
     restartArmedAtRef.current = 0;
-    setWeakPatterns(latestWeakPatterns);
+    setWeakTargets(latestWeakTargets);
     setSeed((prev) => prev + 1 + Math.floor(Math.random() * 1000));
-  }, [latestWeakPatterns]);
+  }, [latestWeakTargets]);
+
+  useEffect(() => {
+    if (!weakMenuOpen) return;
+    if (status === "active") {
+      setWeakMenuOpen(false);
+      return;
+    }
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (weakMenuRef.current && !weakMenuRef.current.contains(event.target as Node)) {
+        setWeakMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setWeakMenuOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [status, weakMenuOpen]);
+
+  const handleToggleWeakKeys = useCallback(() => {
+    const nextEnabled = !effectiveWeakKeysEnabled;
+    setWeakKeysEnabled(nextEnabled);
+    if (!nextEnabled) {
+      setWeakMenuOpen(false);
+      if (settings.practiceWordBankType === "smart") {
+        onSettingsChange({ ...settings, practiceWordBankType: "medium" });
+      }
+    }
+  }, [effectiveWeakKeysEnabled, onSettingsChange, setWeakKeysEnabled, settings]);
+
+  const handleSelectDifficulty = useCallback(
+    (nextDifficulty: PracticeDifficulty) => {
+      if (settings.practiceWordBankType === "smart") {
+        setWeakKeysEnabled(true);
+      }
+      if (settings.practiceWordBankType !== nextDifficulty) {
+        onSettingsChange({ ...settings, practiceWordBankType: nextDifficulty });
+      }
+    },
+    [onSettingsChange, setWeakKeysEnabled, settings],
+  );
+
+  const handleRemoveTarget = useCallback(
+    (pattern: string) => {
+      weakEditPendingRef.current = true;
+      if (isCustomDrill && customDrillKeys) {
+        const next = customDrillKeys.filter((item) => item.trim().toLowerCase() !== pattern);
+        setPracticeDrillKeys(next.length > 0 ? next : null);
+      } else {
+        setExcludedAutoPatterns((prev) => (prev.includes(pattern) ? prev : [...prev, pattern]));
+      }
+    },
+    [customDrillKeys, isCustomDrill, setPracticeDrillKeys],
+  );
+
+  const handleAddCustomTargets = useCallback(() => {
+    const parsed = parseCustomTargetInput(customInput);
+    if (parsed.length === 0) {
+      return;
+    }
+    weakEditPendingRef.current = true;
+    const base = isCustomDrill && customDrillKeys ? customDrillKeys : weakTargets.map((t) => t.pattern);
+    const merged = [...base];
+    for (const pat of parsed) {
+      if (!merged.includes(pat)) {
+        merged.push(pat);
+      }
+    }
+    if (parsed.some((pat) => classifyPattern(pat) === "number")) {
+      setIncludeNumbers(true);
+    }
+    if (parsed.some((pat) => classifyPattern(pat) === "punctuation")) {
+      setIncludePunctuation(true);
+    }
+    if (!effectiveWeakKeysEnabled) {
+      setWeakKeysEnabled(true);
+    }
+    setPracticeDrillKeys(merged);
+    setCustomInput("");
+  }, [
+    customDrillKeys,
+    customInput,
+    effectiveWeakKeysEnabled,
+    isCustomDrill,
+    setPracticeDrillKeys,
+    setWeakKeysEnabled,
+    weakTargets,
+  ]);
+
+  const handleResetWeakTargets = useCallback(() => {
+    weakEditPendingRef.current = true;
+    setPracticeDrillKeys(null);
+    setExcludedAutoPatterns([]);
+    setWeakFocus("all");
+  }, [setPracticeDrillKeys]);
 
   useEffect(() => {
     if (smartDrillNonce !== undefined && smartDrillNonce !== prevSmartDrillNonceRef.current) {
@@ -525,7 +658,7 @@ export function PracticeView({
   }, [botCursorIndex, flushSession, mode, practiceText.length, snapshot.words, status, tokens.length]);
 
   useEffect(() => {
-    if (disabled || summaryOpen) {
+    if (disabled || summaryOpen || weakMenuOpen) {
       return;
     }
 
@@ -700,7 +833,7 @@ export function PracticeView({
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [disabled, flushSession, ignoredCharacterSet, keyboardLayout.id, restart, settings.tabToSkip, summaryOpen, tokens, transport]);
+  }, [disabled, flushSession, ignoredCharacterSet, keyboardLayout.id, restart, settings.tabToSkip, summaryOpen, tokens, transport, weakMenuOpen]);
 
   const activePauseMs =
     pauseStartedAtRef.current !== null ? Math.max(0, clock - pauseStartedAtRef.current) : 0;
@@ -720,226 +853,473 @@ export function PracticeView({
     <>
       <div className="space-y-5">
         <Card className="p-5 sm:p-6">
-          {/* Unified Segmented Practice Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--panel-soft)] p-1">
-                {[15, 30, 60, 120].map((seconds) => (
-                  <ModeChip
-                    key={seconds}
-                    active={settings.typeTestDuration === seconds}
-                    onClick={() => onSettingsChange({ ...settings, typeTestDuration: seconds as 15 | 30 | 60 | 120 })}
+          {/* Unified Minimal Practice Toolbar */}
+            <div className="relative !z-30 flex flex-wrap items-center justify-center gap-2">
+              <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] px-2 py-1.5">
+                {/* Modifiers */}
+                <div className="flex items-center gap-0.5">
+                  <ToolbarToggle
+                    active={includePunctuation}
+                    onClick={() => setIncludePunctuation((v) => !v)}
                     disabled={status === "active"}
                   >
-                    {seconds}s
-                  </ModeChip>
-                ))}
-              </div>
-
-              <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] p-1">
-                <ModeChip
-                  active={includePunctuation}
-                  onClick={() => setIncludePunctuation((v) => !v)}
-                  disabled={status === "active"}
-                >
-                  @ Punctuation
-                </ModeChip>
-                <ModeChip
-                  active={includeNumbers}
-                  onClick={() => setIncludeNumbers((v) => !v)}
-                  disabled={status === "active"}
-                >
-                  # Numbers
-                </ModeChip>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--panel-soft)] p-1">
-                {(
-                  [
-                    ["easy", "Easy"],
-                    ["medium", "Medium"],
-                    ["hard", "Hard"],
-                    ["smart", "Smart Drill"],
-                  ] as Array<[PracticeWordBankType, string]>
-                ).map(([bank, name]) => (
-                  <ModeChip
-                    key={bank}
-                    active={settings.practiceWordBankType === bank}
-                    onClick={() => onSettingsChange({ ...settings, practiceWordBankType: bank })}
+                    punctuation
+                  </ToolbarToggle>
+                  <ToolbarToggle
+                    active={includeNumbers}
+                    onClick={() => setIncludeNumbers((v) => !v)}
                     disabled={status === "active"}
                   >
-                    {bank === "smart" && <SparklesIcon size={12} className="mr-1 inline" />}
-                    {name}
-                  </ModeChip>
-                ))}
-              </div>
+                    numbers
+                  </ToolbarToggle>
 
-              <InfoTooltip
-                content="Easy: top 200 common words. Medium: top 2,000 words. Hard: 10,000 complex words. Smart Drill: targets your personal missed keys and error-prone transitions from Analytics."
-                trigger="click"
-              >
-                <InfoIcon className="h-6 w-6 p-1" />
-              </InfoTooltip>
-
-              <button
-                type="button"
-                onClick={restart}
-                title="Restart test (⌘R or Tab + Enter)"
-                aria-label="Restart test"
-                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 text-xs font-semibold text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
-              >
-                <RotateCcwIcon size={14} />
-                <span>Restart</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Smart Drill Target Strip */}
-          {settings.practiceWordBankType === "smart" && (
-            <div className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-4 py-2 text-xs">
-              <SparklesIcon size={14} className="text-[var(--accent)]" />
-              <span className="font-semibold text-[var(--text)]">Smart Drill:</span>
-              {weakPatterns.length > 0 ? (
-                <>
-                  <span className="text-[var(--text-muted)]">
-                    {practiceBuild.matchedCount === 0
-                      ? "No dictionary words matched — using balanced vocabulary for:"
-                      : practiceBuild.mixedFallback
-                        ? "Targeting weak keys & transitions (mixed with balanced words):"
-                        : "Targeting weak keys & transitions"}
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {weakPatterns.map((pat) => (
-                      <span
-                        key={pat}
-                        className="rounded-md border border-[var(--border)] bg-[var(--panel-popout)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent)]"
-                      >
-                        {pat}
-                      </span>
-                    ))}
-                  </div>
-                  {customDrillKeys && customDrillKeys.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setPracticeDrillKeys(null)}
-                      className="ml-auto font-semibold text-[var(--accent)] hover:underline"
+                  {/* Split Weak Keys toggle + settings dropdown */}
+                  <div ref={weakMenuRef} className="relative">
+                    <div
+                      className={cn(
+                        "inline-flex items-center rounded-xl transition",
+                        effectiveWeakKeysEnabled
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                          : "text-[var(--text-muted)] hover:bg-[var(--panel)]/60 hover:text-[var(--text)]",
+                        status === "active" && "opacity-50",
+                      )}
                     >
-                      Reset to auto
-                    </button>
-                  )}
-                </>
-              ) : (
-                <span className="text-[var(--text-muted)]">
-                  Complete a session first to personalize drills to your weakest keys (using balanced vocabulary for now).
-                </span>
-              )}
-            </div>
-          )}
+                      <button
+                        type="button"
+                        onClick={handleToggleWeakKeys}
+                        disabled={status === "active"}
+                        className="inline-flex items-center gap-1.5 rounded-l-xl py-1.5 pl-2.5 pr-1.5 text-xs font-semibold transition disabled:cursor-not-allowed"
+                      >
+                        <span>weak keys</span>
+                        {effectiveWeakKeysEnabled && weakTargets.length > 0 && (
+                          <span className="rounded-md bg-[var(--accent)]/15 px-1.5 py-[2px] font-mono text-[10px] font-bold leading-none tabular-nums">
+                            {weakTargets.length}
+                          </span>
+                        )}
+                      </button>
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "h-3.5 w-px",
+                          effectiveWeakKeysEnabled ? "bg-[var(--accent)]/25" : "bg-[var(--border)]",
+                        )}
+                      />
+                      <button
+                        type="button"
+                        disabled={status === "active"}
+                        onClick={() => setWeakMenuOpen((prev) => !prev)}
+                        aria-label="Configure weak keys"
+                        aria-expanded={weakMenuOpen}
+                        aria-haspopup="dialog"
+                        title="Configure weak keys"
+                        className="inline-flex items-center justify-center rounded-r-xl px-1.5 py-1.5 transition hover:bg-[var(--accent)]/15 disabled:cursor-not-allowed"
+                      >
+                        <ChevronDownIcon
+                          size={13}
+                          className={cn("transition-transform duration-150", weakMenuOpen && "rotate-180")}
+                        />
+                      </button>
+                    </div>
 
-          {/* Caps Lock Warning */}
-          {capsLockOn && (
-            <div className="mt-4 flex items-center justify-center">
-              <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/20 px-4 py-1 text-xs font-semibold text-amber-200">
-                <CapsLockIcon size={14} />
-                <span>Caps Lock is ON</span>
+                    {weakMenuOpen && (
+                      <div
+                        role="dialog"
+                        aria-label="Weak keys settings"
+                        className="absolute left-0 top-full z-[60] mt-2.5 w-[344px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[color-mix(in_srgb,var(--accent)_34%,var(--border))] bg-[color-mix(in_srgb,var(--panel-popout)_94%,var(--accent)_6%)] p-4 text-xs shadow-[0_24px_60px_-12px_rgba(0,0,0,0.68),0_8px_24px_-6px_rgba(0,0,0,0.38),0_0_0_1px_rgba(255,255,255,0.06)_inset] backdrop-blur-2xl animate-in"
+                      >
+                        {/* Popover Header */}
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-xs font-semibold text-[var(--text)]">Weak Keys</p>
+                              {isCustomDrill && (
+                                <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+                                  Custom
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                              {!effectiveWeakKeysEnabled
+                                ? "Off · enable to prioritize weak targets"
+                                : weakTargets.length > 0
+                                  ? `${difficultyLabel} · ${Math.round((practiceBuild.targetedWordCount / Math.max(1, tokens.length)) * 100)}% targeted`
+                                  : "Pick a preset or add keys below"}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={handleToggleWeakKeys}
+                            className={cn(
+                              "rounded-full border px-2.5 py-1 text-[11px] font-semibold transition",
+                              effectiveWeakKeysEnabled
+                                ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                                : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:text-[var(--text)]",
+                            )}
+                          >
+                            {effectiveWeakKeysEnabled ? "On" : "Off"}
+                          </button>
+                        </div>
+
+                        {/* Focus Filter */}
+                        <div className="mt-3.5 space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-semibold text-[var(--text-muted)]">Source</span>
+                            {(isCustomDrill || excludedAutoPatterns.length > 0) && (
+                              <button
+                                type="button"
+                                onClick={handleResetWeakTargets}
+                                className="text-[11px] font-semibold text-[var(--accent)] hover:underline"
+                              >
+                                Reset to auto
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border)] bg-[var(--panel-soft)] p-1">
+                            {(
+                              [
+                                ["all", "All Weak"],
+                                ["errors", "Errors"],
+                                ["slowest", "Slowest"],
+                              ] as Array<[WeakDrillFocus, string]>
+                            ).map(([focusKey, focusLabel]) => {
+                              const selected = !isCustomDrill && weakFocus === focusKey;
+                              return (
+                                <button
+                                  key={focusKey}
+                                  type="button"
+                                  onClick={() => {
+                                    weakEditPendingRef.current = true;
+                                    if (isCustomDrill) {
+                                      setPracticeDrillKeys(null);
+                                    }
+                                    setWeakFocus(focusKey);
+                                    if (!effectiveWeakKeysEnabled) {
+                                      setWeakKeysEnabled(true);
+                                    }
+                                  }}
+                                  className={cn(
+                                    "rounded-lg py-1 text-[11px] font-semibold transition",
+                                    selected
+                                      ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
+                                      : "text-[var(--text-muted)] hover:text-[var(--text)]",
+                                  )}
+                                >
+                                  {focusLabel}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Active Targets */}
+                        <div className="mt-3.5 space-y-2">
+                          <span className="block text-[11px] font-semibold text-[var(--text-muted)]">Targets</span>
+                          {weakTargets.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {weakTargets.map((target) => {
+                                const isPausedByToggle =
+                                  (target.kind === "number" && !includeNumbers) ||
+                                  (target.kind === "punctuation" && !includePunctuation);
+                                return (
+                                  <span
+                                    key={target.pattern}
+                                    title={
+                                      isPausedByToggle
+                                        ? `Enable ${target.kind === "number" ? "numbers" : "punctuation"} to drill "${target.pattern}"`
+                                        : target.detail
+                                          ? `${target.pattern} (${target.detail})`
+                                          : target.pattern
+                                    }
+                                    className={cn(
+                                      "inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 transition",
+                                      isPausedByToggle
+                                        ? "border-dashed border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] opacity-75"
+                                        : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text)]",
+                                    )}
+                                  >
+                                    <span
+                                      className={cn(
+                                        "font-mono text-[11px] font-bold",
+                                        !isPausedByToggle && "text-[var(--accent)]",
+                                      )}
+                                    >
+                                      {target.pattern}
+                                    </span>
+                                    {target.detail && target.detail !== "custom" && (
+                                      <span className="text-[10px] text-[var(--text-muted)]">{target.detail}</span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveTarget(target.pattern)}
+                                      aria-label={`Remove ${target.pattern}`}
+                                      className="rounded p-0.5 text-[var(--text-muted)] transition hover:bg-[var(--panel)] hover:text-[var(--text)]"
+                                    >
+                                      <CloseIcon size={10} />
+                                    </button>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                              No weak keys recorded yet. Add keys below or choose a starter set.
+                            </p>
+                          )}
+
+                          {/* Custom Target Input */}
+                          <form
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              handleAddCustomTargets();
+                            }}
+                            className="flex items-center gap-1.5 pt-0.5"
+                          >
+                            <input
+                              type="text"
+                              value={customInput}
+                              onChange={(event) => setCustomInput(event.target.value)}
+                              placeholder="Add keys or bigrams (e.g. qu, z, ;)"
+                              aria-label="Add custom weak key or bigram"
+                              className="h-8 flex-1 rounded-xl border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 font-mono text-[11px] text-[var(--text)] placeholder:font-sans placeholder:text-[var(--text-muted)] outline-none transition focus:border-[var(--accent)]"
+                            />
+                            <button
+                              type="submit"
+                              disabled={!customInput.trim()}
+                              className="h-8 rounded-xl border border-[var(--border)] bg-[var(--panel-soft)] px-3 text-[11px] font-semibold text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              Add
+                            </button>
+                          </form>
+                        </div>
+
+                        {/* Contextual Toggle Prompts / Warnings */}
+                        {(practiceBuild.inactivePunctuationPatterns.length > 0 ||
+                          practiceBuild.inactiveNumberPatterns.length > 0 ||
+                          practiceBuild.unmatchedLetterPatterns.length > 0) && (
+                            <div className="mt-3 flex flex-wrap gap-1.5 border-t border-[var(--border)] pt-3 text-[11px]">
+                              {practiceBuild.inactivePunctuationPatterns.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setIncludePunctuation(true)}
+                                  className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-1 font-medium text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                                >
+                                  Enable punctuation ({practiceBuild.inactivePunctuationPatterns.join(" ")})
+                                </button>
+                              )}
+                              {practiceBuild.inactiveNumberPatterns.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setIncludeNumbers(true)}
+                                  className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-1 font-medium text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                                >
+                                  Enable numbers ({practiceBuild.inactiveNumberPatterns.join(" ")})
+                                </button>
+                              )}
+                              {practiceBuild.unmatchedLetterPatterns.length > 0 && (
+                                <p className="text-[var(--text-muted)]">
+                                  No words match:{" "}
+                                  <span className="font-mono font-semibold text-[var(--text)]">
+                                    {practiceBuild.unmatchedLetterPatterns.join(", ")}
+                                  </span>
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                        {/* Starter Presets */}
+                        <div className="mt-3.5 border-t border-[var(--border)] pt-3">
+                          <span className="block text-[11px] font-semibold text-[var(--text-muted)]">Presets</span>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {STARTER_DRILL_PRESETS.map((preset) => (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => {
+                                  weakEditPendingRef.current = true;
+                                  setPracticeDrillKeys(preset.patterns);
+                                  if (!effectiveWeakKeysEnabled) {
+                                    setWeakKeysEnabled(true);
+                                  }
+                                }}
+                                className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)]"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <span aria-hidden="true" className="mx-1 hidden h-4 w-px bg-[var(--border)] sm:inline-block" />
+
+                {/* Duration */}
+                <div className="flex items-center gap-0.5">
+                  {[15, 30, 60, 120].map((seconds) => (
+                    <ToolbarToggle
+                      key={seconds}
+                      active={settings.typeTestDuration === seconds}
+                      onClick={() => onSettingsChange({ ...settings, typeTestDuration: seconds as 15 | 30 | 60 | 120 })}
+                      disabled={status === "active"}
+                      compact
+                    >
+                      {seconds}s
+                    </ToolbarToggle>
+                  ))}
+                </div>
+
+                <span aria-hidden="true" className="mx-1 hidden h-4 w-px bg-[var(--border)] sm:inline-block" />
+
+                {/* Vocabulary Difficulty */}
+                <div className="flex items-center gap-0.5">
+                  {(
+                    [
+                      ["easy", "easy"],
+                      ["medium", "medium"],
+                      ["hard", "hard"],
+                    ] as Array<[PracticeDifficulty, string]>
+                  ).map(([bank, name]) => (
+                    <ToolbarToggle
+                      key={bank}
+                      active={difficulty === bank}
+                      onClick={() => handleSelectDifficulty(bank)}
+                      disabled={status === "active"}
+                      compact
+                    >
+                      {name}
+                    </ToolbarToggle>
+                  ))}
+                </div>
+
+                <span aria-hidden="true" className="mx-1 hidden h-4 w-px bg-[var(--border)] sm:inline-block" />
+
+                {/* Actions */}
+                <div className="flex items-center gap-0.5">
+                  <InfoTooltip
+                    content="Combine punctuation, numbers, and weak keys with any duration and Easy, Medium, or Hard vocabulary. Click the arrow on Weak Keys to customize targets."
+                    trigger="click"
+                  >
+                    <InfoIcon className="h-7 w-7 p-1.5" />
+                  </InfoTooltip>
+
+                  <button
+                    type="button"
+                    onClick={restart}
+                    title="Restart test (⌘R or Tab + Enter)"
+                    aria-label="Restart test"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-xl text-[var(--text-muted)] transition hover:bg-[var(--panel)]/60 hover:text-[var(--accent)]"
+                  >
+                    <RotateCcwIcon size={14} />
+                  </button>
+                </div>
               </div>
             </div>
-          )}
 
-          {/* Typing Canvas */}
-          <div
-            className={cn(
-              "relative mt-5 h-[400px] rounded-[30px]",
-              settings.theme === "frosted-glass"
-                ? "frosted-reading-surface"
-                : settings.theme === "nebula-drift" ||
-                  settings.theme === "rainy-window" ||
-                  settings.theme === "satin-heart" ||
-                  settings.theme === "everfrost-silence"
-                  ? "liquid-glass-soft"
-                  : "border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_74%,transparent)]",
-            )}
-          >
-            <div className="no-scrollbar absolute inset-0 overflow-hidden px-6 py-8 md:px-10 md:py-10">
-              <TypingLayer
-                tokens={tokens}
-                snapshot={snapshot}
-                chapterText={practiceText}
-                className={cn(
-                  "mx-auto max-w-[68ch] text-lg leading-9 md:text-[1.35rem] md:leading-[2.5rem] transition-opacity duration-300",
-                  status === "completed" && "pointer-events-none opacity-35",
-                )}
-                interactionMode="type"
-                smoothCaret={Boolean(settings.smoothCaret && analytics?.profile.unlocks.smoothCaret)}
-                botCursorIndex={mode === "versus" ? botCursorIndex : null}
-                compareOptions={compareOptions}
-              />
-            </div>
-
-            {status === "completed" && !summaryOpen && (
-              <div className="absolute inset-0 z-40 flex items-center justify-center rounded-[30px] bg-[color-mix(in_srgb,var(--bg)_62%,transparent)] backdrop-blur-md">
-                <div className="max-w-sm px-6 text-center animate-in">
-                  <p className="text-xl font-bold">Run Finished</p>
-                  <div className="mt-4 grid grid-cols-2 gap-3">
-                    <div className="rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] p-3.5">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">WPM</p>
-                      <p className="mt-1 text-2xl font-bold tabular-nums">{metrics.wpm.toFixed(1)}</p>
-                    </div>
-                    <div className="rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] p-3.5">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Accuracy
-                      </p>
-                      <p className="mt-1 text-2xl font-bold tabular-nums">{formatPercent(metrics.accuracy)}</p>
-                    </div>
-                  </div>
-                  <div className="mt-5 flex items-center justify-center gap-2.5">
-                    {summary && (
-                      <Button variant="secondary" onClick={() => setSummaryOpen(true)}>
-                        View Report
-                      </Button>
-                    )}
-                    <Button onClick={restart} className="gap-2">
-                      <RotateCcwIcon size={14} />
-                      New Test
-                    </Button>
-                  </div>
+            {/* Caps Lock Warning */}
+            {capsLockOn && (
+              <div className="mt-4 flex items-center justify-center">
+                <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/20 px-4 py-1 text-xs font-semibold text-amber-200">
+                  <CapsLockIcon size={14} />
+                  <span>Caps Lock is ON</span>
                 </div>
               </div>
             )}
-          </div>
 
-          {/* Live Metrics Row */}
-          <div className="mt-5 grid grid-cols-2 gap-3.5 md:grid-cols-4">
-            <Metric label="WPM" value={metrics.wpm.toFixed(1)} />
-            <Metric label="Accuracy" value={formatPercent(metrics.accuracy)} />
-            <Metric
-              label={mode === "type-test" ? "Time Remaining" : "Status"}
-              value={
-                mode === "type-test"
-                  ? `${timeRemaining}s`
-                  : status === "completed"
-                    ? "Finished"
-                    : status === "idle"
-                      ? "Ready"
-                      : "Active"
-              }
-            />
-            <Metric label="Words Typed" value={metrics.typedWords.toLocaleString()} />
-          </div>
+            {/* Typing Canvas */}
+            <div
+              className={cn(
+                "relative mt-5 h-[400px] rounded-[30px]",
+                settings.theme === "frosted-glass"
+                  ? "frosted-reading-surface"
+                  : settings.theme === "nebula-drift" ||
+                    settings.theme === "rainy-window" ||
+                    settings.theme === "satin-heart" ||
+                    settings.theme === "everfrost-silence"
+                    ? "liquid-glass-soft"
+                    : "border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_74%,transparent)]",
+              )}
+            >
+              <div className="no-scrollbar absolute inset-0 overflow-hidden px-6 py-8 md:px-10 md:py-10">
+                <TypingLayer
+                  tokens={tokens}
+                  snapshot={snapshot}
+                  chapterText={practiceText}
+                  className={cn(
+                    "mx-auto max-w-[68ch] text-lg leading-9 md:text-[1.35rem] md:leading-[2.5rem] transition-opacity duration-300",
+                    status === "completed" && "pointer-events-none opacity-35",
+                  )}
+                  interactionMode="type"
+                  smoothCaret={Boolean(settings.smoothCaret && analytics?.profile.unlocks.smoothCaret)}
+                  botCursorIndex={mode === "versus" ? botCursorIndex : null}
+                  compareOptions={compareOptions}
+                />
+              </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-[var(--text-muted)]">
-            <span>
-              <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">Tab</kbd> +{" "}
-              <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">Enter</kbd> or{" "}
-              <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">⌘R</kbd> to restart
-            </span>
-            <span className="opacity-40">·</span>
-            <span>
-              <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">Esc</kbd> to finish early
-            </span>
-          </div>
+              {status === "completed" && !summaryOpen && (
+                <div className="absolute inset-0 z-40 flex items-center justify-center rounded-[30px] bg-[color-mix(in_srgb,var(--bg)_62%,transparent)] backdrop-blur-md">
+                  <div className="max-w-sm px-6 text-center animate-in">
+                    <p className="text-xl font-bold">Run Finished</p>
+                    <div className="mt-4 grid grid-cols-2 gap-3">
+                      <div className="rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] p-3.5">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">WPM</p>
+                        <p className="mt-1 text-2xl font-bold tabular-nums">{metrics.wpm.toFixed(1)}</p>
+                      </div>
+                      <div className="rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] p-3.5">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          Accuracy
+                        </p>
+                        <p className="mt-1 text-2xl font-bold tabular-nums">{formatPercent(metrics.accuracy)}</p>
+                      </div>
+                    </div>
+                    <div className="mt-5 flex items-center justify-center gap-2.5">
+                      {summary && (
+                        <Button variant="secondary" onClick={() => setSummaryOpen(true)}>
+                          View Report
+                        </Button>
+                      )}
+                      <Button onClick={restart} className="gap-2">
+                        <RotateCcwIcon size={14} />
+                        New Test
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Live Metrics Row */}
+            <div className="mt-5 grid grid-cols-2 gap-3.5 md:grid-cols-4">
+              <Metric label="WPM" value={metrics.wpm.toFixed(1)} />
+              <Metric label="Accuracy" value={formatPercent(metrics.accuracy)} />
+              <Metric
+                label={mode === "type-test" ? "Time Remaining" : "Status"}
+                value={
+                  mode === "type-test"
+                    ? `${timeRemaining}s`
+                    : status === "completed"
+                      ? "Finished"
+                      : status === "idle"
+                        ? "Ready"
+                        : "Active"
+                }
+              />
+              <Metric label="Words Typed" value={metrics.typedWords.toLocaleString()} />
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-[var(--text-muted)]">
+              <span>
+                <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">Tab</kbd> +{" "}
+                <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">Enter</kbd> or{" "}
+                <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">⌘R</kbd> to restart
+              </span>
+              <span className="opacity-40">·</span>
+              <span>
+                <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">Esc</kbd> to finish early
+              </span>
+            </div>
         </Card>
       </div>
 
@@ -952,16 +1332,18 @@ export function PracticeView({
   );
 }
 
-function ModeChip({
+function ToolbarToggle({
   active,
   children,
   onClick,
   disabled = false,
+  compact = false,
 }: {
   active: boolean;
   children: React.ReactNode;
   onClick: () => void;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   return (
     <button
@@ -969,10 +1351,11 @@ function ModeChip({
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        "rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
+        "inline-flex items-center gap-1 rounded-xl py-1.5 text-xs font-semibold transition",
+        compact ? "px-2" : "px-2.5",
         active
-          ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
-          : "text-[var(--text-muted)] hover:text-[var(--text)]",
+          ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+          : "text-[var(--text-muted)] hover:bg-[var(--panel)]/60 hover:text-[var(--text)]",
         disabled && "cursor-not-allowed opacity-50",
       )}
     >
@@ -988,77 +1371,4 @@ function Metric({ label, value }: { label: string; value: string }) {
       <p className="mt-2 text-2xl font-bold tabular-nums">{value}</p>
     </div>
   );
-}
-
-const PUNCTUATION_ENDINGS = [".", ",", ";", "!", "?"];
-
-function buildPracticeText(
-  seed: number,
-  words: number,
-  bankType: PracticeWordBankType = "easy",
-  options: { weakPatterns?: string[]; includePunctuation?: boolean; includeNumbers?: boolean } = {},
-) {
-  let state = seed || 1;
-  const nextRand = () => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return state / 2147483648;
-  };
-
-  let pool: string[];
-  let matchedCount = 0;
-  let mixedFallback = false;
-
-  if (bankType === "smart" && options.weakPatterns && options.weakPatterns.length > 0) {
-    const combined = [...wordBanks.medium, ...wordBanks.hard];
-    const matched = combined.filter((w) => options.weakPatterns!.some((pat) => w.includes(pat)));
-    matchedCount = matched.length;
-    if (matched.length >= 25) {
-      pool = matched;
-    } else if (matched.length > 0) {
-      pool = [...matched, ...matched, ...wordBanks.medium.slice(0, 120)];
-      mixedFallback = true;
-    } else {
-      pool = wordBanks.medium;
-      mixedFallback = true;
-    }
-  } else if (bankType === "hard") {
-    pool = wordBanks.hard;
-  } else if (bankType === "medium" || bankType === "smart") {
-    pool = wordBanks.medium;
-  } else {
-    pool = wordBanks.easy;
-  }
-
-  const generated: string[] = [];
-  let capitalizeNext = options.includePunctuation ?? false;
-
-  for (let index = 0; index < words; index += 1) {
-    if (options.includeNumbers && nextRand() < 0.09) {
-      generated.push(String(Math.floor(nextRand() * 990) + 10));
-      capitalizeNext = false;
-      continue;
-    }
-
-    let word = pool[Math.floor(nextRand() * pool.length)] ?? pool[0] ?? "the";
-    if (capitalizeNext && word.length > 0) {
-      word = word.charAt(0).toUpperCase() + word.slice(1);
-      capitalizeNext = false;
-    }
-
-    if (options.includePunctuation && nextRand() < 0.16) {
-      const mark = PUNCTUATION_ENDINGS[Math.floor(nextRand() * PUNCTUATION_ENDINGS.length)];
-      word += mark;
-      if (mark === "." || mark === "!" || mark === "?") {
-        capitalizeNext = true;
-      }
-    }
-
-    generated.push(word);
-  }
-
-  return {
-    text: generated.join(" "),
-    matchedCount,
-    mixedFallback,
-  };
 }

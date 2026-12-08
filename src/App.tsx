@@ -131,6 +131,7 @@ export default function App() {
   const pushToast = useAppStore((state) => state.pushToast);
   const dismissToast = useAppStore((state) => state.dismissToast);
   const setPracticeDrillKeys = useAppStore((state) => state.setPracticeDrillKeys);
+  const setPracticeWeakKeysEnabled = useAppStore((state) => state.setPracticeWeakKeysEnabled);
 
   const effectiveEffects = useEffectiveEffects();
 
@@ -918,13 +919,14 @@ export default function App() {
   const handleStartSmartDrill = useCallback(
     (customKeys?: string[]) => {
       setPracticeDrillKeys(customKeys && customKeys.length > 0 ? customKeys : null);
-      if (settings.practiceWordBankType !== "smart") {
-        void handleSettingsChange({ ...settings, practiceWordBankType: "smart" });
+      setPracticeWeakKeysEnabled(true);
+      if (settings.practiceWordBankType === "smart") {
+        void handleSettingsChange({ ...settings, practiceWordBankType: "medium" });
       }
       setSmartDrillNonce((prev) => prev + 1);
       setActiveTab("type-test");
     },
-    [settings, setActiveTab, setPracticeDrillKeys],
+    [settings, setActiveTab, setPracticeDrillKeys, setPracticeWeakKeysEnabled],
   );
 
   useEffect(() => {

@@ -99,7 +99,7 @@ export function AchievementsView({ earnedAwards, analytics }: AchievementsViewPr
             </div>
             <h1 className="mt-3 text-4xl font-bold tracking-tight">Milestones</h1>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--text-muted)]">
-              Track your long-term typing mastery across books and timed runs.
+              Track your typing milestones across books and timed runs.
             </p>
           </div>
 

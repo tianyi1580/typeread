@@ -2,7 +2,7 @@ import React, { useRef, useEffect, memo } from "react";
 import { cn } from "../lib/utils";
 import { useEffectiveEffects } from "../hooks/useEffectiveEffects";
 
-// ─── Configuration & Types ──────────────────────────────────────────────────
+// Configuration and types
 
 /** Maximum hearts at full density. Reader uses isSubtle for reduced count. */
 const MAX_HEARTS = 55;
@@ -24,7 +24,7 @@ interface FloatingHeart {
   depth: number;
 }
 
-// ─── Sprite Generation ──────────────────────────────────────────────────────
+// Sprite generation
 
 /**
  * Pre-renders 5 soft heart sprites to off-screen canvases.
@@ -82,7 +82,7 @@ interface SpriteMetric {
   sh: number;
 }
 
-// ─── SatinHeartParticles ─────────────────────────────────────────────────
+// SatinHeartParticles canvas renderer
 
 export const SatinHeartParticles = memo(function SatinHeartParticles({
   density = 1,
@@ -331,7 +331,7 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
   );
 });
 
-// ─── Ambient Wisps (CSS-only, zero-CPU) ────────────────────────────────────
+// Ambient wisps (CSS-only)
 
 const WISP_STYLES = `
   @keyframes satin-drift {
@@ -390,7 +390,7 @@ const SatinHeartWisps = memo(function SatinHeartWisps({ animated = true }: { ani
   );
 });
 
-// ─── Noise Overlay ──────────────────────────────────────────────────────────
+// Noise overlay
 
 const NoiseOverlay = memo(function NoiseOverlay() {
   return (
@@ -403,7 +403,7 @@ const NoiseOverlay = memo(function NoiseOverlay() {
   );
 });
 
-// ─── Main Background Component ──────────────────────────────────────────────
+// Main background component
 
 export const SatinHeartBackground = memo(function SatinHeartBackground({
   density = 1,
@@ -421,7 +421,7 @@ export const SatinHeartBackground = memo(function SatinHeartBackground({
       <SatinHeartWisps animated={animated} />
       {animated && density > 0 && <SatinHeartParticles density={density} />}
 
-      {/* Depth vignette — very gentle pink tint at edges */}
+      {/* Subtle pink edge vignette */}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_35%,rgba(255,200,215,0.12)_100%)] pointer-events-none" />
 
       <NoiseOverlay />

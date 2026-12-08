@@ -1,7 +1,7 @@
 import React, { useRef, useEffect, memo } from "react";
 import { cn } from "../lib/utils";
 
-// --- Types & Configurations ---
+// Types and configuration
 interface Snowflake {
   x: number;          // Horizontal position
   y: number;          // Vertical position

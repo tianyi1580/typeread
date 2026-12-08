@@ -179,7 +179,7 @@ textarea {
   scrollbar-width: none;
 }
 
-/* Rain Theme Styles — Canvas-rendered drops/splats, DOM-based lightning overlay */
+/* Rain Theme Styles: canvas-rendered drops/splats and DOM lightning overlay */
 
 @keyframes lightning-flash {
 
@@ -455,7 +455,7 @@ textarea {
   pointer-events: auto !important;
 }
 
-/* --- Premium Caret: Frost Trail & Crystalline Shimmer --- */
+/* Frost Trail caret animation */
 .caret-frost-trail {
   background: linear-gradient(to bottom, rgba(248, 250, 252, 0.4), rgba(248, 250, 252, 1), rgba(248, 250, 252, 0.4)) !important;
   box-shadow: 

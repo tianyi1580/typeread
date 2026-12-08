@@ -15,7 +15,6 @@ import {
   ListIcon,
   MoreHorizontalIcon,
   PinIcon,
-  SparklesIcon,
   UploadIcon,
 } from "./ui/icons";
 import { triggerOnboardingReplay } from "./OnboardingTutorial";
@@ -213,7 +212,7 @@ export function LibraryView({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
-                    <SparklesIcon size={12} />
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
                     {progressForBook(spotlightBook, "type") > 0 ? "Continue Typing" : "Ready to Start"}
                   </span>
                   <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] font-medium uppercase text-[var(--text-muted)]">
@@ -1055,7 +1054,7 @@ function LibraryTipsModal({ onClose }: { onClose: () => void }) {
                 {
                   name: "Standard Ebooks",
                   url: "https://standardebooks.org/",
-                  desc: "Public domain classics curated and formatted into pristine EPUBs.",
+                  desc: "Free public domain books formatted as clean EPUBs.",
                 },
                 {
                   name: "Project Gutenberg",

@@ -32,14 +32,6 @@ export function Titlebar() {
     void getDesktopWindow()?.close();
   };
 
-  const handleDoubleClick = (e: React.MouseEvent) => {
-    // Only toggle maximize if clicking the drag region, not buttons
-    const target = e.target as HTMLElement;
-    if (target.hasAttribute("data-tauri-drag-region") || target.tagName === "HEADER") {
-      void getDesktopWindow()?.toggleMaximize();
-    }
-  };
-
   return (
     <>
       {/* 
@@ -49,7 +41,6 @@ export function Titlebar() {
       */}
       <header
         data-tauri-drag-region
-        onDoubleClick={handleDoubleClick}
         onWheel={(e) => e.preventDefault()}
         className={cn(
           "relative z-40 flex h-10 w-full shrink-0 select-none items-center justify-between px-4 tauri-drag",

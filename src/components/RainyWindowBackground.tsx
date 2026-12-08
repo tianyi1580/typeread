@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, memo } from "react";
 import { cn } from "../lib/utils";
 
-// ─── Configuration Constants ────────────────────────────────────────────────
+// Configuration constants
 // Tweak these to adjust the overall feel without touching render logic.
 
 /** Base drop counts per layer at density=1. */
@@ -21,7 +21,7 @@ const LAYER_CONFIG = {
   fg: { w: 2.5, h: 160, baseOpacity: 0.5, glow: 10, color: "102,153,155" },
 } as const;
 
-// ─── Types ──────────────────────────────────────────────────────────────────
+// Types
 
 interface RainDrop {
   x: number;        // Random x position in CSS pixels (0..canvasWidth)
@@ -30,7 +30,7 @@ interface RainDrop {
   length: number;   // Drop height in px
   width: number;    // Drop width in px
   opacity: number;  // Per-drop opacity multiplier
-  layerIdx: number; // 0=bg, 1=mid, 2=fg — for sprite lookup
+  layerIdx: number; // 0=bg, 1=mid, 2=fg for sprite lookup
 }
 
 interface Splat {
@@ -41,7 +41,7 @@ interface Splat {
   lifetime: number; // total ms
 }
 
-// ─── Sprite Generation ──────────────────────────────────────────────────────
+// Sprite generation
 
 function createDropSprites(dpr: number): HTMLCanvasElement[] {
   const layers = [LAYER_CONFIG.bg, LAYER_CONFIG.mid, LAYER_CONFIG.fg];
@@ -109,9 +109,7 @@ function createSplatSprite(dpr: number, maxRadius: number): HTMLCanvasElement {
   return sprite;
 }
 
-// ─── Drop Initialization ────────────────────────────────────────────────────
-
-// ─── Drop Initialization ────────────────────────────────────────────────────
+// Drop initialization
 
 /**
  * Resets a drop to its starting state (top of screen, random X, new speed).
@@ -176,7 +174,7 @@ function initDrops(
   return drops;
 }
 
-// ─── Splat Lifecycle ────────────────────────────────────────────────────────
+// Splat lifecycle
 
 function splatOpacity(age: number, lifetime: number): number {
   const t = age / lifetime;
@@ -194,7 +192,7 @@ function splatScale(age: number, lifetime: number): number {
   return 1.0 - ((t - 0.8) / 0.2) * 0.1;               // 1.0 → 0.9
 }
 
-// ─── RainParticles (Canvas) ─────────────────────────────────────────────────
+// RainParticles canvas renderer
 
 /**
  * High-performance Canvas-based rain system.
@@ -488,7 +486,7 @@ export const RainParticles = memo(function RainParticles({
         ctx.drawImage(backdrop, 0, 0, w, h);
       }
 
-      // ── Update & Draw Rain Drops ──────────────────────────────────────
+      // Update and draw rain drops
       const { 
         bgOpacity: bgO, 
         midOpacity: midO, 
@@ -530,7 +528,7 @@ export const RainParticles = memo(function RainParticles({
         }
       }
 
-      // ── Update & Draw Splats ──────────────────────────────────────────
+      // Update and draw splats
       if (showSplats && splatSprite) {
         if (time - lastSplatTick > SPLAT_TICK_INTERVAL_MS) {
           lastSplatTick = time;
@@ -632,7 +630,7 @@ export const RainParticles = memo(function RainParticles({
   );
 });
 
-// ─── Lightning (DOM — minimal, single element) ──────────────────────────────
+// Lightning overlay (single DOM element)
 
 /**
  * Isolated lightning component.
@@ -657,7 +655,7 @@ const LightningTrigger = memo(function LightningTrigger() {
   return <div className={cn("lightning-overlay", active && "flash-active")} />;
 });
 
-// ─── RainyWindowBackground (Main) ───────────────────────────────────────────
+// Main background component
 
 /**
  * RainyWindowBackground - Main background component.

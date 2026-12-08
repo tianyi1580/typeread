@@ -273,15 +273,15 @@ export function OnboardingTutorial() {
   const stepContent = {
     1: {
       title: "Start Typing Right Away",
-      body: "Jump straight into the welcome guide or your active book to feel smooth-caret literature typing—progress saves automatically on every word.",
+      body: "Open the welcome guide or your active book to start typing right away. Progress saves automatically on every word.",
     },
     2: {
       title: "Bring Your Own Books",
-      body: "Import DRM-free EPUB, Markdown, TXT, or PDF files anytime—or simply drag and drop files anywhere into the window.",
+      body: "Import DRM-free EPUB, Markdown, TXT, or PDF files anytime, or drag and drop them anywhere into the window.",
     },
     3: {
       title: "Practice, Analytics & ⌘K",
-      body: "Switch between Practice tests, key-by-key Heatmaps, and Achievements from the header—or press ⌘K anywhere to jump instantly.",
+      body: "Switch between Practice tests, key-by-key Heatmaps, and Achievements from the header, or press ⌘K anywhere to jump between views.",
     },
   }[step];
 

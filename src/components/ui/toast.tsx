@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useAppStore } from "../../store/app-store";
 import type { ToastItem } from "../../types";
 import { cn } from "../../lib/utils";
-import { AlertCircleIcon, CheckIcon, CloseIcon, SparklesIcon } from "./icons";
+import { AlertCircleIcon, CheckIcon, CloseIcon, InfoCircleIcon } from "./icons";
 
 export function ToastViewport() {
   const toasts = useAppStore((state) => state.toasts);
@@ -63,7 +63,7 @@ function ToastCard({ toast }: { toast: ToastItem }) {
         ) : toast.variant === "loading" ? (
           <div className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--accent-soft)] border-t-[var(--accent)]" />
         ) : (
-          <SparklesIcon size={18} className="text-[var(--accent)]" />
+          <InfoCircleIcon size={18} className="text-[var(--accent)]" />
         )}
       </div>
 

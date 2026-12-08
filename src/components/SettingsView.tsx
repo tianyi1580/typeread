@@ -313,7 +313,7 @@ export function SettingsView({
                       label="Lexend"
                       value="lexend"
                       active={settings.readFont === "lexend"}
-                      sample="Crafted to reduce visual crowding while reading."
+                      sample="Designed to reduce visual crowding while reading."
                       onClick={(font) => onChange({ ...settings, readFont: font as ReadFont })}
                     />
                     <FontPreviewCard
@@ -379,7 +379,7 @@ export function SettingsView({
 
                 <ToggleRow
                   label="Smooth Caret"
-                  description="Unlocks at Level 5 across all themes. Glides the typing caret smoothly between characters and enables themed caret trails."
+                  description="Unlocks at Level 5 across all themes. Smoothly animates the typing caret between characters and enables themed caret trails."
                   checked={settings.smoothCaret && unlocks.smoothCaret}
                   disabled={!unlocks.smoothCaret}
                   badge={!unlocks.smoothCaret ? "Lvl 5" : undefined}
@@ -515,7 +515,7 @@ export function SettingsView({
                     Auto-Skipped Characters
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-                    Selected character groups remain visible on the page for reading context, but your cursor automatically glides past them while typing.
+                    Selected character groups remain visible on the page for reading context, and the cursor skips past them while typing.
                   </p>
                 </div>
 

@@ -1,115 +1,87 @@
 # TypeRead
 
-**TypeRead** is a high-performance, distraction-free desktop application engineered for bibliophiles and typing enthusiasts. It seamlessly bridges the gap between digital literature and typing proficiency, enabling users to read their favorite books while practicing high-speed, accurate keyboarding.
+TypeRead is a local desktop application for reading books and practicing typing at the same time. Import your own books and either read them normally or type through them with live metrics and analytics.
 
----
+## Features
 
-## 🏗️ Architecture Stack
+- **Local library**: Import `.epub`, `.md`, `.txt`, and `.pdf` files with chapter detection and local SQLite persistence.
+- **Typing engine**:
+  - Loose typing with word anchors so mistakes highlight without blocking input.
+  - Punctuation normalization (maps curly quotes and em-dashes to standard ASCII characters) and customizable auto-skipped characters.
+  - Spacebar realignment and optional `Tab` word skipping.
+- **Reading modes**: Switch between **Type**, **Read**, and **Versus** (race a configurable pace bot) in either a **2-Page Spread** or **Infinite Scroll** layout.
+- **Practice & analytics**: Timed tests, weak-key drills, rolling WPM/accuracy charts, keyboard accuracy and finger-drift heatmaps, bigram transition tables, and achievements.
 
-TypeRead is designed as a lightweight, secure local-first application using a modern polyglot stack.
+## Tech Stack
 
-- **Core & Security**: [Tauri v2](https://tauri.app/) (Rust-based engine providing isolated system APIs)
-- **Frontend Surface**: React 18, TypeScript 5, Vite
-- **High-Speed State Management**: [Zustand](https://zustand.docs.pmnd.rs/) (Optimized for sub-millisecond keystroke event transport)
-- **Local Data Layer**: SQLite via `rusqlite` (Local persistence for books, configurations, and metrics)
-- **Styling Engine**: TailwindCSS combined with micro-animations powered by [Framer Motion](https://www.framer.com/motion/)
+- **Desktop runtime**: [Tauri v2](https://tauri.app/) (Rust)
+- **Frontend**: React 18, TypeScript, Vite, TailwindCSS, Framer Motion
+- **State**: [Zustand](https://zustand.docs.pmnd.rs/)
+- **Database**: SQLite via `rusqlite`
 
----
+## Project Structure
 
-## ✨ Features
-
-- **📚 Universal Library Support**: Native parsing of `.epub`, `.md`, and `.txt` files with dynamic sanitization.
-- **⌨️ Advanced Typing Engine**:
-  - **Loose Typing with Anchor Resets**: Typing errors shift character highlights but never halt user input.
-  - **Intelligent Normalization**: Automatically maps smart punctuation (`“`, `”`, `—`) to straight ASCII equivalents.
-  - **Spacebar Snapping**: Quickly realigns out-of-sync cursor positions safely.
-- **📖 Adaptive Reading Views**: High-fidelity **2-Page Spread** layout with CSS transforms or standard **Infinite Scroll** interfaces.
-- **📊 Granular Analytics Pipelines**: Full tracking of raw/net WPM, error rates, speed heatmaps, and historical records.
-- **🏆 Progression & Versus Mode**: Gamified achievement systems paired with simulated typing opponents.
-
----
-
-## 📂 Project Structure
-
-```
+```text
 typeread/
-├── src-tauri/                 # Backend Rust Execution Layer
-│   ├── src/
-│   │   ├── main.rs            # Application bootstrap & Tauri bindings
-│   │   ├── db.rs              # SQLite lifecycle & transaction routing
-│   │   ├── parser.rs          # Book format conversion pipeline
-│   │   └── analytics.rs       # Performance statistical processing
-├── src/                       # Frontend Presentation Layer
-│   ├── components/            # UI, Views (Analytics, Library, Settings)
-│   ├── hooks/                 # Event bindings and hardware listeners
-│   ├── lib/                   # Achievement configurations and layouts
-│   ├── store/                 # Zustand persistent application state
-│   └── utils/                 # Algorithmic pagination and typing matrices
+├── src-tauri/
+│   └── src/
+│       ├── main.rs        # Tauri commands and app setup
+│       ├── db.rs          # SQLite schema, migrations, and queries
+│       ├── parser.rs      # EPUB, Markdown, TXT, and PDF parsing
+│       ├── analytics.rs   # Typing metrics and transition analysis
+│       └── models.rs      # Shared Rust data models
+└── src/
+    ├── components/        # Views and UI primitives
+    ├── hooks/             # Keystroke batching and effects hooks
+    ├── lib/               # Achievements, layouts, progression, Tauri IPC
+    ├── store/             # Zustand store
+    └── utils/             # Pagination and typing engine logic
 ```
 
----
+## Installation
 
-## 🚀 Installation
-
-TypeRead is available via Homebrew for macOS users:
+On macOS via Homebrew:
 
 ```bash
 brew tap tianyi1580/tap
 brew install --cask typeread
 ```
 
-To update TypeRead to the latest version:
+To update:
 
 ```bash
 brew update
 brew upgrade --cask typeread
 ```
 
----
+## Local Development
 
-## 🛠️ Local Development
+Requires [Rust (1.75+)](https://www.rust-lang.org/), [Node.js (v18+)](https://nodejs.org/), and `npm`.
 
-Ensure you have [Rust (1.75+)](https://www.rust-lang.org/), [Node.js (v18+)](https://nodejs.org/), and `npm` ready.
+```bash
+git clone https://github.com/tianyi1580/typeread.git
+cd typeread
+npm install
+npm run tauri dev
+```
 
-1. **Clone Repo**:
-   ```bash
-   git clone https://github.com/tianyi1580/typeread.git
-   cd typeread
-   ```
-2. **Install Dependencies**:
-   ```bash
-   npm install
-   ```
-3. **Execute Tauri Dev Server**:
-   ```bash
-   npm run tauri dev
-   ```
+To build a release bundle:
 
-To bundle an optimized, native platform binary:
 ```bash
 npm run tauri build
 ```
----
 
-## 🔖 Versioning
+## Versioning
 
-To release a new version of TypeRead, run the standard npm version command:
+To release a new version:
+
 ```bash
 npm version <patch|minor|major>
 git push origin main --follow-tags
-
-npm version v0.1.10
-git push origin main --follow-tags
-
 ```
-This will automatically execute the `sync_version.cjs` hook, propagating the version bump from `package.json` into Tauri's underlying configuration files (`src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.lock`) securely before creating the Git commit and tag.
 
----
+The `version` script runs `scripts/sync_version.cjs` to keep `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json` in sync before committing and tagging.
 
-## 📄 License
+## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
----
-
-*type type type*
+MIT License. See [LICENSE](LICENSE) for details.

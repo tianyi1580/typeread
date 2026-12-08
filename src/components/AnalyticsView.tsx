@@ -14,7 +14,7 @@ import type {
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { InfoTooltip, InfoIcon } from "./ui/InfoTooltip";
-import { BookOpenIcon, KeyboardIcon, ShiftIcon, SparklesIcon } from "./ui/icons";
+import { BookOpenIcon, CheckIcon, KeyboardIcon, ShiftIcon, TargetIcon, TrophyIcon } from "./ui/icons";
 
 const SECTION_DESCRIPTIONS = {
   profile: "Your current rank, level, XP progress, and daily 2x Rested bonus.",
@@ -24,11 +24,11 @@ const SECTION_DESCRIPTIONS = {
   lifetime: "Aggregate statistics across your entire typing history.",
   transitions: "Breakdown of your fastest, slowest, and most error-prone character bigrams.",
   recent: "A chronological log of your completed typing sessions.",
-  vectors: "Visual representation of finger drift—red dots show where your fingers actually landed.",
+  vectors: "Visual representation of finger drift. Red dots show where your fingers actually landed.",
   misses: "Your most frequent character substitutions for the selected key.",
   fastest: "Your most fluid character transitions.",
   slowest: "Transitions where your muscle memory hesitates most.",
-  drills: "Character pairings with the highest error rates—practice them directly in Smart Drill.",
+  drills: "Character pairings with the highest error rates. Practice them directly in Weak-Key Drill.",
 };
 
 const METRIC_DESCRIPTIONS: Record<string, string> = {
@@ -299,7 +299,7 @@ export function AnalyticsView({
             </InfoTooltip>
             {nextReward && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-0.5 text-xs font-medium text-[var(--text)]">
-                <SparklesIcon size={12} className="text-[var(--accent)]" />
+                <TrophyIcon size={12} className="text-[var(--accent)]" />
                 Next Unlock: Lvl {nextReward.level} · {nextReward.label.replace(" unlocked", "")}
               </span>
             )}
@@ -757,6 +757,7 @@ export function AnalyticsView({
                 drifts={selectedDrifts}
                 mode={heatmapMode}
                 keyAccuracies={analytics.keyAccuracies}
+                onDrillKey={onStartSmartDrill}
               />
             </div>
           </Card>
@@ -777,13 +778,14 @@ export function AnalyticsView({
                   type="button"
                   onClick={() => setExcludeSpaceTransitions((v) => !v)}
                   className={cn(
-                    "rounded-full border px-3.5 py-1.5 text-xs font-semibold transition",
+                    "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition",
                     excludeSpaceTransitions
                       ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                       : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)]",
                   )}
                 >
-                  {excludeSpaceTransitions ? "✓ Excluding Spacebar" : "Including Spacebar"}
+                  {excludeSpaceTransitions && <CheckIcon size={12} />}
+                  <span>{excludeSpaceTransitions ? "Excluding Spacebar" : "Including Spacebar"}</span>
                 </button>
 
                 {onStartSmartDrill && (
@@ -791,8 +793,8 @@ export function AnalyticsView({
                     onClick={() => onStartSmartDrill(drillComboTargets)}
                     className="h-9 gap-1.5 px-4 text-xs font-semibold"
                   >
-                    <SparklesIcon size={13} />
-                    Practice Drill List →
+                    <TargetIcon size={13} />
+                    Practice Drill List
                   </Button>
                 )}
               </div>
@@ -1377,12 +1379,14 @@ function DirectionalPanel({
   drifts,
   mode,
   keyAccuracies,
+  onDrillKey,
 }: {
   layout: KeyboardLayoutDefinition;
   selectedKey: string | null;
   drifts: ConfusionPair[];
   mode: "drift" | "accuracy";
   keyAccuracies: KeyAccuracy[];
+  onDrillKey?: (keys: string[]) => void;
 }) {
   const positions = useMemo(() => buildKeyPositions(layout), [layout]);
   const accuracyMap = useMemo(() => {
@@ -1399,6 +1403,7 @@ function DirectionalPanel({
       null)
     : null;
   const displayKeyLabel = selectedKey === " " ? "Space" : selectedKey;
+  const drillableKey = selectedKey && selectedKey.trim().length > 0 ? selectedKey.trim().toLowerCase() : null;
 
   return (
     <div className="space-y-4">
@@ -1488,6 +1493,17 @@ function DirectionalPanel({
             </>
           )}
         </div>
+
+        {drillableKey && onDrillKey && (
+          <Button
+            variant="secondary"
+            onClick={() => onDrillKey([drillableKey])}
+            className="mt-3.5 h-9 w-full gap-1.5 text-xs font-semibold"
+          >
+            <TargetIcon size={13} />
+            Drill &ldquo;{displayKeyLabel}&rdquo; in Practice
+          </Button>
+        )}
       </div>
 
       <div className="rounded-[26px] border border-[var(--border)] bg-[var(--panel-soft)] p-5">

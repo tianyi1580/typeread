@@ -6,7 +6,7 @@ import type { SessionSummaryResponse, VersusRaceResult, WpmSample } from "../typ
 import { Button } from "./ui/button";
 import { isTopModalElement, Modal } from "./ui/modal";
 import { InfoTooltip } from "./ui/InfoTooltip";
-import { CloseIcon, RotateCcwIcon, SparklesIcon, TrophyIcon } from "./ui/icons";
+import { CheckIcon, CloseIcon, RotateCcwIcon, TrophyIcon } from "./ui/icons";
 import { motion, animate } from "framer-motion";
 import confetti from "canvas-confetti";
 
@@ -237,7 +237,7 @@ export function SessionSummaryModal({
               key={reward}
               className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)]"
             >
-              <SparklesIcon size={13} />
+              <CheckIcon size={13} />
               {reward}
             </span>
           ))}

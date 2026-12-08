@@ -299,7 +299,7 @@ export function TypingLayer({
 
         if (isSnow) {
           if (!isSubtleEffects) {
-            // --- Keystroke Squeeze Stomp ---
+            // Keystroke squeeze stomp
             isStretchingRef.current = true;
             if (caretRef.current) {
               caretRef.current.style.transform = `translate3d(${newLeft - 0.5}px, ${newTop + (newHeight * 0.1)}px, 0) scaleY(1.25) scaleX(0.75)`;
@@ -317,7 +317,7 @@ export function TypingLayer({
             }, 75);
           }
 
-          // --- Crystal Flurry Particle Generation ---
+          // Crystal flurry particle generation
           const count = isSubtleEffects ? 1 : (dist > 15 ? 4 : 2);
           const stompDir = dx < 0 ? 1 : -1;
 
@@ -922,7 +922,7 @@ const CaretTrail = memo(forwardRef(({ particles, textContainerRef }: { particles
       // Only restart if the loop is genuinely dead.
       // Check both the flag AND whether a frame was produced recently.
       // If the loop claims to be running but hasn't produced a frame in 100ms,
-      // it's stale (race condition on mount) — force-restart.
+      // it's stale (race condition on mount), so force-restart.
       const loopAlive = isLoopRunning.current && (performance.now() - lastFrameTime.current < 100);
       if (!loopAlive) {
         if (animationFrameId.current) cancelAnimationFrame(animationFrameId.current);
@@ -985,7 +985,7 @@ function renderWordParts(
     const expectedChar = expectedChars[index];
     const typedChar = typedChars[index];
 
-    // Inline class resolution — avoids expensive twMerge parsing per character.
+    // Inline class resolution avoids expensive twMerge parsing per character.
     // "relative" is prepended directly since there are no Tailwind conflicts to resolve.
     let charClass: string;
     let isMistypedSpace = false;

@@ -42,8 +42,10 @@ interface AppState {
   desktopReady: boolean;
   /** Active toast notifications. */
   toasts: ToastItem[];
-  /** Optional custom keys/bigrams passed from Analytics into Practice Smart Drill. */
+  /** Optional custom keys/bigrams passed from Analytics into Practice Weak-Key Drill. */
   practiceDrillKeys: string[] | null;
+  /** Whether Weak Keys targeting is enabled independently of Easy/Medium/Hard difficulty. */
+  practiceWeakKeysEnabled: boolean;
   setDesktopReady: (ready: boolean) => void;
   setActiveTab: (tab: AppState["activeTab"]) => void;
   setBooks: (books: BookRecord[]) => void;
@@ -60,6 +62,7 @@ interface AppState {
   pushToast: (toast: Omit<ToastItem, "id"> & { id?: string }) => string;
   dismissToast: (id: string) => void;
   setPracticeDrillKeys: (keys: string[] | null) => void;
+  setPracticeWeakKeysEnabled: (enabled: boolean) => void;
 }
 
 
@@ -154,6 +157,27 @@ function normalizeAppSettings(settings: AppSettings): AppSettings {
   };
 }
 
+const WEAK_KEYS_STORAGE_KEY = "typeread_weak_keys_enabled";
+
+function readStoredWeakKeysEnabled(): boolean | null {
+  try {
+    const raw = window.localStorage.getItem(WEAK_KEYS_STORAGE_KEY);
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredWeakKeysEnabled(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(WEAK_KEYS_STORAGE_KEY, enabled ? "true" : "false");
+  } catch {
+    // Ignore storage quota or restriction errors.
+  }
+}
+
 const initialSettings = normalizeAppSettings(defaultSettings);
 
 export const useAppStore = create<AppState>((set) => ({
@@ -171,6 +195,7 @@ export const useAppStore = create<AppState>((set) => ({
   desktopReady: false,
   toasts: [],
   practiceDrillKeys: null,
+  practiceWeakKeysEnabled: readStoredWeakKeysEnabled() ?? false,
   setDesktopReady: (desktopReady) => set({ desktopReady }),
   setActiveTab: (activeTab) => set({ activeTab }),
   setBooks: (books) => set({ books }),
@@ -201,10 +226,18 @@ export const useAppStore = create<AppState>((set) => ({
     }),
   setSettings: (settings) => {
     const normalizedSettings = normalizeAppSettings(settings);
-    return set({
-      settings: normalizedSettings,
-      readerMode: normalizedSettings.readerMode,
-      interactionMode: normalizedSettings.interactionMode,
+    return set((state) => {
+      const storedWeak = readStoredWeakKeysEnabled();
+      const nextWeakKeysEnabled =
+        normalizedSettings.practiceWordBankType === "smart" && storedWeak === null
+          ? true
+          : state.practiceWeakKeysEnabled;
+      return {
+        settings: normalizedSettings,
+        readerMode: normalizedSettings.readerMode,
+        interactionMode: normalizedSettings.interactionMode,
+        practiceWeakKeysEnabled: nextWeakKeysEnabled,
+      };
     });
   },
   setAnalytics: (analytics) => set({ analytics }),
@@ -235,4 +268,8 @@ export const useAppStore = create<AppState>((set) => ({
       toasts: state.toasts.filter((item) => item.id !== id),
     })),
   setPracticeDrillKeys: (practiceDrillKeys) => set({ practiceDrillKeys }),
+  setPracticeWeakKeysEnabled: (practiceWeakKeysEnabled) => {
+    writeStoredWeakKeysEnabled(practiceWeakKeysEnabled);
+    set({ practiceWeakKeysEnabled });
+  },
 }));

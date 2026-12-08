@@ -50,7 +50,7 @@ export const demoBook: ParsedBook = {
   id: 1,
   title: "TypeRead Spec Demo",
   author: "Local Preview",
-  path: "/demo/design.md",
+  path: "/demo/sample.md",
   format: "md",
   coverPath: null,
   currentIndex: 0,

@@ -6,7 +6,7 @@ Welcome. TypeRead turns your library into a typing gym. Instead of random words,
 
 ## How to Practice
 1. **Type what you see**: The interface guides you word-by-word.
-2. **Handle Mistakes**: If you miss a key, it turns red. You can backspace to fix it or keep going—momentum is your primary goal.
+2. **Handle Mistakes**: If you miss a key, it turns red. You can backspace to fix it or keep going to maintain momentum.
 3. **Find your Flow**: Try to maintain a steady rhythm. The smoother your timing, the higher your **Rhythm Score**.
 
 ## Key Features
