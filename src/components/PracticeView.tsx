@@ -626,9 +626,9 @@ export function PracticeView({
               settings.theme === "frosted-glass"
                 ? "frosted-reading-surface"
                 : settings.theme === "nebula-drift" ||
-                    settings.theme === "rainy-window" ||
-                    settings.theme === "satin-heart" ||
-                    settings.theme === "everfrost-silence"
+                  settings.theme === "rainy-window" ||
+                  settings.theme === "satin-heart" ||
+                  settings.theme === "everfrost-silence"
                   ? "liquid-glass-soft"
                   : "border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_74%,transparent)]",
             )}

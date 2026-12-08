@@ -1016,13 +1016,13 @@ export function ReaderView({
           settings.theme === "frosted-glass"
             ? "bg-transparent"
             : cn(
-                "rounded-[34px] border border-white/5 shadow-panel",
-                settings.theme === "nebula-drift" ||
-                  settings.theme === "satin-heart" ||
-                  settings.theme === "everfrost-silence"
-                  ? "bg-[color-mix(in_srgb,var(--panel)_18%,transparent)]"
-                  : "bg-[color-mix(in_srgb,var(--panel)_40%,transparent)]",
-              ),
+              "rounded-[34px] border border-white/5 shadow-panel",
+              settings.theme === "nebula-drift" ||
+                settings.theme === "satin-heart" ||
+                settings.theme === "everfrost-silence"
+                ? "bg-[color-mix(in_srgb,var(--panel)_18%,transparent)]"
+                : "bg-[color-mix(in_srgb,var(--panel)_40%,transparent)]",
+            ),
         )}
       >
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_36%)]" />
@@ -1801,15 +1801,15 @@ function SpreadPage({
         style.theme === "frosted-glass"
           ? "frosted-reading-surface"
           : style.theme === "rainy-window" ||
-              style.theme === "satin-heart" ||
-              style.theme === "everfrost-silence"
+            style.theme === "satin-heart" ||
+            style.theme === "everfrost-silence"
             ? "liquid-glass-soft"
             : cn(
-                "border border-[var(--border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]",
-                style.theme === "nebula-drift"
-                  ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
-                  : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]",
-              ),
+              "border border-[var(--border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]",
+              style.theme === "nebula-drift"
+                ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
+                : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]",
+            ),
       )}
       style={{ fontSize: `${style.baseFontSize}px`, lineHeight: `${lineHeightPx}px` }}
     >
