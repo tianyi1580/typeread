@@ -2,6 +2,8 @@
 
 TypeRead is a local desktop application for reading books and practicing typing at the same time. Import your own books and either read them normally or type through them with live metrics and analytics.
 
+Website & downloads: [typeread-iota.vercel.app](https://typeread-iota.vercel.app)
+
 ## Features
 
 - **Local library**: Import `.epub`, `.md`, `.txt`, and `.pdf` files with chapter detection and local SQLite persistence.
@@ -30,17 +32,20 @@ typeread/
 │       ├── parser.rs      # EPUB, Markdown, TXT, and PDF parsing
 │       ├── analytics.rs   # Typing metrics and transition analysis
 │       └── models.rs      # Shared Rust data models
-└── src/
-    ├── components/        # Views and UI primitives
-    ├── hooks/             # Keystroke batching and effects hooks
-    ├── lib/               # Achievements, layouts, progression, Tauri IPC
-    ├── store/             # Zustand store
-    └── utils/             # Pagination and typing engine logic
+├── src/
+│   ├── components/        # Views and UI primitives
+│   ├── hooks/             # Keystroke batching and effects hooks
+│   ├── lib/               # Achievements, layouts, progression, Tauri IPC
+│   ├── store/             # Zustand store
+│   └── utils/             # Pagination and typing engine logic
+└── website/               # Standalone landing and download page (deployed on Vercel)
 ```
 
 ## Installation
 
-On macOS via Homebrew:
+Download the latest release from [typeread-iota.vercel.app](https://typeread-iota.vercel.app) or [GitHub Releases](https://github.com/tianyi1580/typeread/releases/latest).
+
+### macOS (Homebrew)
 
 ```bash
 brew tap tianyi1580/tap
@@ -53,6 +58,22 @@ To update:
 brew update
 brew upgrade --cask typeread
 ```
+
+### Windows
+
+Download and run the latest `x64` setup `.exe` from [GitHub Releases](https://github.com/tianyi1580/typeread/releases/latest).
+
+## Website
+
+The landing and download page lives in [`website/`](website/README.md) as a standalone Vite + React app deployed on Vercel at [typeread-iota.vercel.app](https://typeread-iota.vercel.app).
+
+```bash
+cd website
+npm install
+npm run dev
+```
+
+Release links fetch dynamically from GitHub Releases. Mac App Store and code-signing toggles live in `website/src/config/releases.ts`.
 
 ## Local Development
 

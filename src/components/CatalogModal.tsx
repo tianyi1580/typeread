@@ -49,6 +49,7 @@ export function CatalogModal({
   const [error, setError] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
   const [selectedForm, setSelectedForm] = useState<string>("all");
   const [selectedGenre, setSelectedGenre] = useState<string>("all");
   const [selectedLength, setSelectedLength] = useState<CatalogLengthFilter>("all");
@@ -88,7 +89,11 @@ export function CatalogModal({
   }, [desktopReady]);
 
   useEffect(() => {
-    if (!isOpen || !desktopReady) {
+    if (!isOpen) {
+      setSearchFocused(false);
+      return;
+    }
+    if (!desktopReady) {
       return;
     }
     if (!manifest) {
@@ -204,8 +209,11 @@ export function CatalogModal({
                 <input
                   ref={searchInputRef}
                   data-autofocus
+                  data-dismiss-on-escape={searchFocused && query ? "true" : undefined}
                   type="text"
                   value={query}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setSearchFocused(false)}
                   onChange={(event) => setQuery(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Escape" && query) {

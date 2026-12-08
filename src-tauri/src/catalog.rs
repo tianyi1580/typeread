@@ -650,10 +650,28 @@ mod tests {
                             let routes = routes.clone();
                             let count = count_clone.clone();
                             thread::spawn(move || {
+                                let _ = stream.set_nonblocking(false);
                                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                                let mut buf = [0u8; 4096];
-                                let n = stream.read(&mut buf).unwrap_or(0);
-                                let req = String::from_utf8_lossy(&buf[..n]);
+                                let mut req_buf = Vec::with_capacity(1024);
+                                let mut chunk = [0u8; 1024];
+                                loop {
+                                    match stream.read(&mut chunk) {
+                                        Ok(0) => break,
+                                        Ok(n) => {
+                                            req_buf.extend_from_slice(&chunk[..n]);
+                                            if req_buf.windows(4).any(|w| w == b"\r\n\r\n")
+                                                || req_buf.len() >= 16 * 1024
+                                            {
+                                                break;
+                                            }
+                                        }
+                                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
+                                            continue
+                                        }
+                                        Err(_) => break,
+                                    }
+                                }
+                                let req = String::from_utf8_lossy(&req_buf);
                                 let path = req
                                     .lines()
                                     .next()
@@ -720,6 +738,19 @@ mod tests {
 
     fn sample_epub_bytes() -> &'static [u8] {
         starter_books::STARTER_BOOKS[0].bytes
+    }
+
+    fn assert_extracted_dir_empty(extracted_dir: &Path) {
+        if extracted_dir.exists() {
+            assert_eq!(
+                fs::read_dir(extracted_dir)
+                    .expect("read extracted_books dir")
+                    .count(),
+                0,
+                "expected {} to contain no leftover files",
+                extracted_dir.display()
+            );
+        }
     }
 
     fn make_manifest_json(
@@ -837,6 +868,13 @@ mod tests {
             count_before_redownload
         );
 
+        // Deleting a downloaded catalog book removes its managed EPUB cleanly
+        state
+            .db
+            .delete_book(record.id)
+            .expect("delete downloaded catalog book");
+        assert!(!Path::new(&record.path).exists());
+
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -875,7 +913,7 @@ mod tests {
         .expect_err("corrupt size must fail");
         assert!(err.to_lowercase().contains("size"));
         let extracted_dir = state.app_data_dir.join("extracted_books");
-        assert_eq!(fs::read_dir(&extracted_dir).unwrap().count(), 0);
+        assert_extracted_dir_empty(&extracted_dir);
 
         // 2. Corrupt SHA-256: exact size, wrong hash
         let wrong_sha = "0".repeat(64);
@@ -906,7 +944,37 @@ mod tests {
         ))
         .expect_err("corrupt sha256 must fail");
         assert!(err2.contains("SHA-256"));
-        assert_eq!(fs::read_dir(&extracted_dir).unwrap().count(), 0);
+        assert_extracted_dir_empty(&extracted_dir);
+
+        // 3. Truncated (under-size) download must fail and clean up temp file
+        let manifest_under_size = make_manifest_json(
+            "meditations",
+            "meditations.epub",
+            "books/meditations.epub",
+            (epub.len() as u64) + 50,
+            &digest,
+        );
+        let mut routes3 = HashMap::new();
+        routes3.insert(
+            "/catalog.json".to_string(),
+            MockRouteResponse::ok("application/json", manifest_under_size),
+        );
+        routes3.insert(
+            "/books/meditations.epub".to_string(),
+            MockRouteResponse::ok("application/epub+zip", epub.to_vec()),
+        );
+        let server3 = MockHttpServer::start(routes3);
+        let catalog_url3 = format!("{}/catalog.json", server3.base_url);
+
+        let err3 = tauri::async_runtime::block_on(download_and_import_catalog_book(
+            None,
+            "meditations",
+            Some(&catalog_url3),
+            state.clone(),
+        ))
+        .expect_err("truncated size must fail");
+        assert!(err3.to_lowercase().contains("size"));
+        assert_extracted_dir_empty(&extracted_dir);
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -944,9 +1012,13 @@ mod tests {
         ))
         .expect_err("invalid epub should fail import");
         assert!(!err.is_empty());
+        assert!(
+            !err.contains("404") && !err.contains("Network request failed"),
+            "unexpected transport error instead of EPUB parse failure: {err}"
+        );
 
         let extracted_dir = state.app_data_dir.join("extracted_books");
-        assert_eq!(fs::read_dir(&extracted_dir).unwrap().count(), 0);
+        assert_extracted_dir_empty(&extracted_dir);
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -980,6 +1052,33 @@ mod tests {
         ))
         .expect_err("path traversal manifest must be rejected");
         assert!(err.contains("invalid relative path"));
+
+        // Duplicate book IDs in manifest must be rejected
+        let dup_book = CatalogBook {
+            id: "meditations".to_string(),
+            title: "Meditations".to_string(),
+            author: "Marcus Aurelius".to_string(),
+            form: "Essays & Philosophy".to_string(),
+            genre: "Philosophy".to_string(),
+            language: "en".to_string(),
+            year: 180,
+            description: "Stoic reflections.".to_string(),
+            source: "Standard Ebooks".to_string(),
+            filename: "meditations.epub".to_string(),
+            path: "books/meditations.epub".to_string(),
+            size_bytes: epub.len() as u64,
+            sha256: digest,
+            word_count: 1000,
+            char_count: 5000,
+            chapter_count: 12,
+        };
+        let dup_manifest = CatalogManifest {
+            version: 1,
+            generated_at: "2026-12-08T00:00:00Z".to_string(),
+            base_url: None,
+            books: vec![dup_book.clone(), dup_book],
+        };
+        assert!(validate_catalog_manifest(&dup_manifest).is_err());
 
         // Direct resolve_epub_url origin & traversal checks
         assert!(resolve_epub_url("https://tianyi1580.github.io/typeread/", "../evil.epub").is_err());

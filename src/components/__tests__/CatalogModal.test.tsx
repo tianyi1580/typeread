@@ -362,7 +362,13 @@ describe("CatalogModal", () => {
     fireEvent.change(screen.getByLabelText("Filter by length"), { target: { value: "medium" } });
     expect(screen.getByText("The Time Machine")).toBeTruthy();
 
-    const searchInput = screen.getByPlaceholderText("Search title, author, or topic…");
+    const searchInput = screen.getByPlaceholderText("Search title, author, or topic…") as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: "time" } });
+    expect(screen.getByText("The Time Machine")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear catalog search" }));
+    expect(searchInput.value).toBe("");
+
     fireEvent.change(searchInput, { target: { value: "nonexistent title xyz" } });
     expect(screen.getByText("No classics matched your filters")).toBeTruthy();
 
@@ -468,5 +474,42 @@ describe("CatalogModal", () => {
     const reopenedCard = screen.getByText("Jane Eyre").closest("article")!;
     const downloadingBtn = within(reopenedCard).getByRole("button", { name: /Downloading/ });
     expect((downloadingBtn as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("clears non-empty search on Escape when focused without closing, then closes on Escape when empty", async () => {
+    mockedFetchCatalog.mockResolvedValue(sampleManifest);
+    const onClose = vi.fn();
+
+    render(
+      <CatalogModal
+        isOpen={true}
+        onClose={onClose}
+        desktopReady={true}
+        libraryBooks={[]}
+        downloadingIds={{}}
+        onDownloadBook={vi.fn()}
+        onOpenBook={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Pride and Prejudice")).toBeTruthy();
+    });
+
+    const searchInput = screen.getByPlaceholderText("Search title, author, or topic…") as HTMLInputElement;
+    fireEvent.focus(searchInput);
+    fireEvent.change(searchInput, { target: { value: "austen" } });
+
+    expect(searchInput.getAttribute("data-dismiss-on-escape")).toBe("true");
+    expect(screen.queryByText("Meditations")).toBeNull();
+
+    fireEvent.keyDown(searchInput, { key: "Escape" });
+    expect(searchInput.value).toBe("");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(searchInput.getAttribute("data-dismiss-on-escape")).toBeNull();
+    expect(screen.getByText("Meditations")).toBeTruthy();
+
+    fireEvent.keyDown(searchInput, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

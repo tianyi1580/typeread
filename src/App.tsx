@@ -1211,7 +1211,10 @@ export default function App() {
         onSelectChapter={(idx) => setSelectedChapterIndex(idx)}
         onOpenSettings={() => setSettingsOpen(true)}
         onImportBooks={() => void handleImportBooks()}
-        onBrowseCatalog={() => setCatalogOpen(true)}
+        onBrowseCatalog={() => {
+          setSettingsOpen(false);
+          setCatalogOpen(true);
+        }}
         onStartSmartDrill={() => {
           setSettingsOpen(false);
           handleStartSmartDrill();
