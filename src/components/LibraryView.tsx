@@ -20,6 +20,7 @@ import {
 } from "./ui/icons";
 import { triggerOnboardingReplay } from "./OnboardingTutorial";
 import { api } from "../lib/tauri";
+import { useAppStore } from "../store/app-store";
 import { DEFAULT_THEME_NAME, themeMap } from "../theme";
 import { cn } from "../lib/utils";
 import type { BookRecord, ThemeName } from "../types";
@@ -72,6 +73,7 @@ export function LibraryView({
   const [showCoverManager, setShowCoverManager] = useState(false);
   const [imageToCrop, setImageToCrop] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
+  const [isSubmittingRename, setIsSubmittingRename] = useState(false);
   const [filter, setFilter] = useState<LibraryFilter>("all");
   const [sortBy, setSortBy] = useState<LibrarySort>("recent");
   const [layout, setLayout] = useState<LibraryLayout>("grid");
@@ -109,7 +111,8 @@ export function LibraryView({
     };
   }, [menuBookId]);
 
-  const emptyLibrary = allBooksCount === 0 && normalizedSearchQuery.length === 0;
+  const uniquePendingImports = useMemo(() => Array.from(new Set(pendingImports)), [pendingImports]);
+  const emptyLibrary = allBooksCount === 0 && normalizedSearchQuery.length === 0 && uniquePendingImports.length === 0;
 
   // Spotlight book: active book or most progressed in-progress book, or first book
   const spotlightBook = useMemo(() => {
@@ -133,7 +136,7 @@ export function LibraryView({
       if (book.pinned) pinned += 1;
       const p = Math.max(progressForBook(book, "type"), progressForBook(book, "read"));
       if (p >= 0.995) completed += 1;
-      else if (p > 0.002) inProgress += 1;
+      else if (p > 0) inProgress += 1;
     }
     return { all: books.length, pinned, inProgress, completed };
   }, [books]);
@@ -143,7 +146,7 @@ export function LibraryView({
       if (filter === "pinned") return book.pinned;
       const p = Math.max(progressForBook(book, "type"), progressForBook(book, "read"));
       if (filter === "completed") return p >= 0.995;
-      if (filter === "in-progress") return p > 0.002 && p < 0.995;
+      if (filter === "in-progress") return p > 0 && p < 0.995;
       return true;
     });
 
@@ -166,21 +169,28 @@ export function LibraryView({
   }, [books, currentBookId, filter, sortBy]);
 
   async function submitRename() {
-    if (!editingBook) {
+    if (!editingBook || isSubmittingRename) {
       return;
     }
 
     const nextTitle = draftTitle.trim();
-    if (!nextTitle || nextTitle === editingBook.title) {
+    if (!nextTitle) {
+      return;
+    }
+
+    if (nextTitle === editingBook.title) {
       setEditingBook(null);
       return;
     }
 
+    setIsSubmittingRename(true);
     try {
       await onRenameBook(editingBook.id, nextTitle);
       setEditingBook(null);
     } catch {
       // Keep modal open on error so user can retry.
+    } finally {
+      setIsSubmittingRename(false);
     }
   }
 
@@ -229,7 +239,7 @@ export function LibraryView({
                     <KeyboardIcon size={13} className="text-[var(--accent)]" />
                     {Math.round(progressForBook(spotlightBook, "type") * 100)}% typed
                   </span>
-                  {progressForBook(spotlightBook, "read") > progressForBook(spotlightBook, "type") && (
+                  {progressForBook(spotlightBook, "read") > 0 && (
                     <span className="inline-flex items-center gap-1.5 font-medium">
                       <BookOpenIcon size={13} />
                       {Math.round(progressForBook(spotlightBook, "read") * 100)}% read
@@ -238,7 +248,7 @@ export function LibraryView({
                   <div className="hidden h-1.5 w-36 overflow-hidden rounded-full bg-[var(--panel-soft)] sm:block">
                     <div
                       className="h-full rounded-full bg-[var(--accent)] transition-all duration-500"
-                      style={{ width: `${Math.max(2, Math.round(progressForBook(spotlightBook, "type") * 100))}%` }}
+                      style={{ width: `${Math.round(progressForBook(spotlightBook, "type") * 100)}%` }}
                     />
                   </div>
                 </div>
@@ -374,7 +384,7 @@ export function LibraryView({
             onImportBooks={onImportBooks}
             onShowTips={() => setShowTips(true)}
           />
-        ) : displayedBooks.length === 0 ? (
+        ) : displayedBooks.length === 0 && uniquePendingImports.length === 0 ? (
           <EmptySearchState
             query={normalizedSearchQuery}
             filter={filter}
@@ -392,7 +402,10 @@ export function LibraryView({
               return (
                 <div
                   key={book.id}
-                  className="group relative flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_90%,transparent)] px-4 py-3 transition hover:border-[var(--accent)]"
+                  className={cn(
+                    "group relative flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_90%,transparent)] px-4 py-3 transition hover:border-[var(--accent)]",
+                    menuBookId === book.id && "z-40",
+                  )}
                 >
                   <button
                     type="button"
@@ -426,7 +439,7 @@ export function LibraryView({
                       <KeyboardIcon size={13} className="text-[var(--accent)]" />
                       {Math.round(typeProgress * 100)}%
                     </span>
-                    {readProgress > typeProgress && (
+                    {readProgress > 0 && (
                       <span className="inline-flex min-w-[64px] items-center justify-end gap-1.5 tabular-nums">
                         <BookOpenIcon size={13} />
                         {Math.round(readProgress * 100)}%
@@ -434,7 +447,7 @@ export function LibraryView({
                     )}
                   </div>
 
-                  <div className="relative z-20 flex items-center gap-2">
+                  <div className={cn("relative flex items-center gap-2", menuBookId === book.id ? "z-40" : "z-20")}>
                     <Button
                       variant="secondary"
                       onClick={() => onOpenBook(book.id, "type")}
@@ -447,6 +460,7 @@ export function LibraryView({
                       isOpen={menuBookId === book.id}
                       menuRef={menuBookId === book.id ? menuRef : undefined}
                       alwaysVisible
+                      desktopReady={desktopReady}
                       onToggle={() => setMenuBookId((cur) => (cur === book.id ? null : book.id))}
                       onTogglePinned={async () => {
                         setMenuBookId(null);
@@ -472,6 +486,23 @@ export function LibraryView({
                 </div>
               );
             })}
+
+            {uniquePendingImports.map((path, idx) => (
+              <div
+                key={`pending-list-${idx}-${path}`}
+                className="flex items-center justify-between gap-4 rounded-2xl border border-dashed border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_40%,transparent)] px-4 py-3"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                  <div className="flex aspect-[2/3] w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--panel-soft)]">
+                    <div className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--accent-soft)] border-t-[var(--accent)]" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[var(--text)]">{fileNameFromPath(path)}</p>
+                    <p className="mt-0.5 animate-pulse text-xs font-medium text-[var(--accent)]">Importing…</p>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         ) : (
           /* Grid View: True 2:3 Covers + Unoccluded Metadata Below */
@@ -487,6 +518,7 @@ export function LibraryView({
                     "group relative isolate flex flex-col rounded-[22px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_92%,transparent)] text-left shadow-panel transition duration-200 hover:-translate-y-1 hover:border-[var(--accent)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]",
                     themeName === "frosted-glass" &&
                       "border-white/[0.09] border-t-white/[0.17] bg-[linear-gradient(180deg,rgba(36,36,40,0.68)_0%,rgba(20,20,22,0.74)_100%)]",
+                    menuBookId === book.id && "z-40",
                   )}
                 >
                   <button
@@ -520,6 +552,7 @@ export function LibraryView({
                       book={book}
                       isOpen={menuBookId === book.id}
                       menuRef={menuBookId === book.id ? menuRef : undefined}
+                      desktopReady={desktopReady}
                       onToggle={() => setMenuBookId((cur) => (cur === book.id ? null : book.id))}
                       onTogglePinned={async () => {
                         setMenuBookId(null);
@@ -562,7 +595,7 @@ export function LibraryView({
                             <KeyboardIcon size={12} className="text-[var(--accent)]" />
                             {Math.round(typeProgress * 100)}%
                           </span>
-                          {readProgress > typeProgress && (
+                          {readProgress > 0 && (
                             <span className="inline-flex items-center gap-1 text-[var(--accent)]" title="Reading progress">
                               <BookOpenIcon size={12} />
                               {Math.round(readProgress * 100)}%
@@ -587,9 +620,9 @@ export function LibraryView({
               );
             })}
 
-            {pendingImports.map((path) => (
+            {uniquePendingImports.map((path, idx) => (
               <article
-                key={path}
+                key={`pending-grid-${idx}-${path}`}
                 className="flex flex-col overflow-hidden rounded-[22px] border border-dashed border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_40%,transparent)]"
               >
                 <div className="flex aspect-[2/3] w-full items-center justify-center bg-[color-mix(in_srgb,var(--panel-soft)_60%,transparent)]">
@@ -609,7 +642,11 @@ export function LibraryView({
 
       <Modal
         isOpen={Boolean(editingBook)}
-        onClose={() => setEditingBook(null)}
+        onClose={() => {
+          if (!isSubmittingRename) {
+            setEditingBook(null);
+          }
+        }}
         ariaLabelledBy="rename-book-title"
         panelClassName="w-full max-w-md p-6"
       >
@@ -623,19 +660,29 @@ export function LibraryView({
               autoFocus
               data-autofocus
               value={draftTitle}
+              disabled={isSubmittingRename}
               onChange={(event) => setDraftTitle(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
+                  event.preventDefault();
                   void submitRename();
                 }
               }}
               className="mt-4 w-full rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] px-4 py-3 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
+            {draftTitle.trim().length === 0 && (
+              <p className="mt-2 text-xs text-[var(--danger)]">Book title cannot be empty.</p>
+            )}
             <div className="mt-6 flex justify-end gap-2.5">
-              <Button variant="ghost" onClick={() => setEditingBook(null)}>
+              <Button variant="ghost" disabled={isSubmittingRename} onClick={() => setEditingBook(null)}>
                 Cancel
               </Button>
-              <Button onClick={() => void submitRename()}>Save</Button>
+              <Button
+                disabled={isSubmittingRename || draftTitle.trim().length === 0}
+                onClick={() => void submitRename()}
+              >
+                {isSubmittingRename ? "Saving…" : "Save"}
+              </Button>
             </div>
           </>
         )}
@@ -649,9 +696,25 @@ export function LibraryView({
         onChange={(event) => {
           const file = event.target.files?.[0];
           if (file) {
+            if (!file.type.startsWith("image/")) {
+              useAppStore.getState().pushToast({
+                variant: "error",
+                title: "Invalid cover image",
+                description: "Please select an image file (PNG, JPG, WebP, or GIF).",
+              });
+              event.target.value = "";
+              return;
+            }
             const reader = new FileReader();
             reader.onload = () => {
               setImageToCrop(reader.result as string);
+            };
+            reader.onerror = () => {
+              useAppStore.getState().pushToast({
+                variant: "error",
+                title: "Failed to read image",
+                description: "Could not read the selected cover file.",
+              });
             };
             reader.readAsDataURL(file);
           }
@@ -673,18 +736,34 @@ export function LibraryView({
           onAdjust={async () => {
             if (coverEditingBook.coverPath) {
               try {
-                const base64 = await api.getBookCover(coverEditingBook.coverPath);
-                setImageToCrop(base64);
+                const rawPath = coverEditingBook.coverPath;
+                const resolved =
+                  rawPath.startsWith("data:") || rawPath.startsWith("http")
+                    ? rawPath
+                    : await api.getBookCover(rawPath);
+                if (!resolved) {
+                  throw new Error("Empty cover response");
+                }
+                setImageToCrop(resolved);
                 setShowCoverManager(false);
               } catch (e) {
                 console.error("Failed to load current cover for adjustment", e);
+                useAppStore.getState().pushToast({
+                  variant: "error",
+                  title: "Failed to load cover",
+                  description: "Could not load the current cover image for adjustment.",
+                });
               }
             }
           }}
           onRemove={async () => {
-            await onUpdateCover(coverEditingBook.id, "");
-            setCoverEditingBook(null);
-            setShowCoverManager(false);
+            try {
+              await onUpdateCover(coverEditingBook.id, "");
+              setCoverEditingBook(null);
+              setShowCoverManager(false);
+            } catch {
+              // Keep modal open on failure so user sees the error toast and can retry.
+            }
           }}
         />
       )}
@@ -752,12 +831,9 @@ function BookArtwork({
   compact?: boolean;
 }) {
   const theme = themeMap[themeName] ?? themeMap[DEFAULT_THEME_NAME];
+  const monogramChar = (Array.from(book.title.trim())[0] ?? "").toLocaleUpperCase();
 
-  if (book.coverPath) {
-    return <CoverImage path={book.coverPath} title={book.title} />;
-  }
-
-  return (
+  const fallbackArtwork = (
     <div
       className={cn(
         "relative h-full w-full overflow-hidden",
@@ -792,11 +868,17 @@ function BookArtwork({
           )}
           style={{ color: theme.accent }}
         >
-          {book.title.charAt(0).toUpperCase()}
+          {monogramChar}
         </span>
       </div>
     </div>
   );
+
+  if (book.coverPath) {
+    return <CoverImage path={book.coverPath} title={book.title} fallback={fallbackArtwork} />;
+  }
+
+  return fallbackArtwork;
 }
 
 function BookMenuDropdown({
@@ -804,6 +886,7 @@ function BookMenuDropdown({
   isOpen,
   menuRef,
   alwaysVisible = false,
+  desktopReady,
   onToggle,
   onTogglePinned,
   onEditName,
@@ -814,6 +897,7 @@ function BookMenuDropdown({
   isOpen: boolean;
   menuRef?: React.RefObject<HTMLDivElement>;
   alwaysVisible?: boolean;
+  desktopReady: boolean;
   onToggle: () => void;
   onTogglePinned: () => Promise<void>;
   onEditName: () => void;
@@ -845,9 +929,11 @@ function BookMenuDropdown({
         <div
           ref={menuRef}
           role="menu"
-          className="absolute right-0 top-10 z-30 min-w-[176px] rounded-[20px] border border-[var(--border)] bg-[var(--panel-popout)] p-1.5 shadow-2xl backdrop-blur-2xl"
+          className="absolute right-0 top-10 z-30 min-w-[196px] rounded-[20px] border border-[var(--border)] bg-[var(--panel-popout)] p-1.5 shadow-2xl backdrop-blur-2xl"
         >
           <BookActionButton
+            disabled={!desktopReady}
+            hint={!desktopReady ? "Desktop Only" : undefined}
             onClick={async (event) => {
               event.stopPropagation();
               await onTogglePinned();
@@ -856,6 +942,8 @@ function BookMenuDropdown({
             {book.pinned ? "Unpin Book" : "Pin to Top"}
           </BookActionButton>
           <BookActionButton
+            disabled={!desktopReady}
+            hint={!desktopReady ? "Desktop Only" : undefined}
             onClick={(event) => {
               event.stopPropagation();
               onEditName();
@@ -864,6 +952,8 @@ function BookMenuDropdown({
             Rename
           </BookActionButton>
           <BookActionButton
+            disabled={!desktopReady}
+            hint={!desktopReady ? "Desktop Only" : undefined}
             onClick={(event) => {
               event.stopPropagation();
               onEditCover();
@@ -873,6 +963,8 @@ function BookMenuDropdown({
           </BookActionButton>
           <BookActionButton
             danger
+            disabled={!desktopReady}
+            hint={!desktopReady ? "Desktop Only" : undefined}
             onClick={async (event) => {
               event.stopPropagation();
               await onDelete();
@@ -1158,23 +1250,40 @@ function EmptySearchState({
 function BookActionButton({
   children,
   danger = false,
+  disabled = false,
+  hint,
   onClick,
 }: {
   children: ReactNode;
   danger?: boolean;
+  disabled?: boolean;
+  hint?: string;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void | Promise<void>;
 }) {
   return (
     <button
       type="button"
       role="menuitem"
-      onClick={onClick}
+      disabled={disabled}
+      title={disabled ? "Available in the desktop app" : undefined}
+      onClick={(event) => {
+        if (disabled) {
+          event.stopPropagation();
+          return;
+        }
+        void onClick(event);
+      }}
       className={cn(
-        "flex w-full items-center rounded-xl px-3 py-2 text-left text-xs font-medium transition hover:bg-[var(--accent-soft)]",
-        danger && "text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_14%,transparent)]",
+        "flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium transition",
+        disabled
+          ? "cursor-not-allowed opacity-50 text-[var(--text-muted)]"
+          : danger
+            ? "text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_14%,transparent)]"
+            : "hover:bg-[var(--accent-soft)]",
       )}
     >
-      {children}
+      <span>{children}</span>
+      {hint && <span className="text-[10px] font-semibold text-[var(--text-muted)]">{hint}</span>}
     </button>
   );
 }
@@ -1191,8 +1300,9 @@ function progressForBook(book: BookRecord, type: "type" | "read" = "type") {
 
   const chapter = type === "type" ? book.currentChapter : book.readChapter;
   const index = type === "type" ? book.currentIndex : book.readIndex;
-  if (chapter === 0 && index > 0) {
-    return Math.max(0, Math.min(1, index / book.totalChars));
+  if (chapter > 0 || index > 0) {
+    const ratio = index > 0 ? Math.max(0, Math.min(1, index / book.totalChars)) : 0;
+    return chapter > 0 ? Math.max(0.01, ratio) : ratio;
   }
 
   return 0;
@@ -1208,16 +1318,36 @@ function CoverManagementModal({
   book: BookRecord;
   onClose: () => void;
   onUpload: () => void;
-  onAdjust: () => void;
-  onRemove: () => void;
+  onAdjust: () => void | Promise<void>;
+  onRemove: () => void | Promise<void>;
 }) {
+  const [busy, setBusy] = useState(false);
+
+  const runAction = async (fn: () => void | Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <Modal isOpen={true} onClose={onClose} ariaLabelledBy="cover-manager-title" panelClassName="w-full max-w-sm p-7">
+    <Modal
+      isOpen={true}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      ariaLabelledBy="cover-manager-title"
+      panelClassName="w-full max-w-sm p-7"
+    >
       <button
         type="button"
         onClick={onClose}
+        disabled={busy}
         aria-label="Close cover manager"
-        className="absolute right-5 top-5 rounded-full p-1.5 text-[var(--text-muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
+        className="absolute right-5 top-5 rounded-full p-1.5 text-[var(--text-muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)] disabled:opacity-40"
       >
         <CloseIcon size={16} />
       </button>
@@ -1232,7 +1362,15 @@ function CoverManagementModal({
       <div className="mb-6 flex justify-center">
         <div className="aspect-[2/3] w-32 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--panel-soft)] shadow-inner">
           {book.coverPath ? (
-            <CoverImage path={book.coverPath} title={book.title} />
+            <CoverImage
+              path={book.coverPath}
+              title={book.title}
+              fallback={
+                <div className="flex h-full w-full items-center justify-center text-[var(--text-muted)]">
+                  <BookOpenIcon size={28} />
+                </div>
+              }
+            />
           ) : (
             <div className="flex h-full w-full items-center justify-center text-[var(--text-muted)]">
               <BookOpenIcon size={28} />
@@ -1242,18 +1380,23 @@ function CoverManagementModal({
       </div>
 
       <div className="flex flex-col gap-2.5">
-        <Button onClick={onUpload} className="h-11 w-full rounded-2xl font-semibold">
+        <Button onClick={onUpload} disabled={busy} className="h-11 w-full rounded-2xl font-semibold">
           Upload New Cover
         </Button>
 
         {book.coverPath && (
-          <Button variant="secondary" onClick={onAdjust} className="h-11 w-full rounded-2xl">
+          <Button variant="secondary" onClick={() => void runAction(onAdjust)} disabled={busy} className="h-11 w-full rounded-2xl">
             Adjust Current Crop
           </Button>
         )}
 
         {book.coverPath && (
-          <Button variant="ghost" onClick={onRemove} className="h-10 w-full rounded-2xl text-[var(--danger)]">
+          <Button
+            variant="ghost"
+            onClick={() => void runAction(onRemove)}
+            disabled={busy}
+            className="h-10 w-full rounded-2xl text-[var(--danger)]"
+          >
             Remove Custom Cover
           </Button>
         )}
@@ -1262,11 +1405,14 @@ function CoverManagementModal({
   );
 }
 
-function CoverImage({ path, title }: { path: string; title?: string }) {
+function CoverImage({ path, title, fallback }: { path: string; title?: string; fallback?: ReactNode }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [hasError, setHasError] = useState(false);
 
   useEffect(() => {
     let active = true;
+    setUrl(null);
+    setHasError(false);
     if (!path) return;
     if (path.startsWith("http") || path.startsWith("data:")) {
       setUrl(path);
@@ -1274,17 +1420,37 @@ function CoverImage({ path, title }: { path: string; title?: string }) {
       api
         .getBookCover(path)
         .then((result) => {
-          if (active) setUrl(result);
+          if (active) {
+            if (result) {
+              setUrl(result);
+            } else {
+              setHasError(true);
+            }
+          }
         })
-        .catch(console.error);
+        .catch(() => {
+          if (active) {
+            setHasError(true);
+          }
+        });
     }
     return () => {
       active = false;
     };
   }, [path]);
 
+  if (hasError) {
+    return fallback ? <>{fallback}</> : <div className="h-full w-full bg-[var(--panel-soft)]" />;
+  }
   if (!url) return <div className="h-full w-full animate-pulse bg-[var(--panel-soft)]" />;
-  return <img src={url} alt={title ? `Cover of ${title}` : ""} className="h-full w-full object-cover" />;
+  return (
+    <img
+      src={url}
+      alt={title ? `Cover of ${title}` : ""}
+      onError={() => setHasError(true)}
+      className="h-full w-full object-cover"
+    />
+  );
 }
 
 function fileNameFromPath(path: string) {
@@ -1304,20 +1470,39 @@ function CoverEditorModal({
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
   const [saving, setSaving] = useState(false);
+  const [mediaError, setMediaError] = useState(false);
+
+  useEffect(() => {
+    setMediaError(false);
+    setCroppedAreaPixels(null);
+  }, [image]);
 
   const onCropComplete = useCallback((_croppedArea: Area, areaPixels: Area) => {
     setCroppedAreaPixels(areaPixels);
   }, []);
 
   const handleSave = async () => {
-    if (!croppedAreaPixels) return;
+    if (!croppedAreaPixels || mediaError || saving) return;
     setSaving(true);
     try {
       const croppedImage = await getCroppedImg(image, croppedAreaPixels);
       const base64Data = croppedImage.split(",")[1];
+      if (!base64Data) {
+        useAppStore.getState().pushToast({
+          variant: "error",
+          title: "Failed to process cover",
+          description: "Could not encode the cropped cover image.",
+        });
+        return;
+      }
       await onSave(base64Data);
     } catch (e) {
       console.error(e);
+      useAppStore.getState().pushToast({
+        variant: "error",
+        title: "Failed to save cover",
+        description: e instanceof Error ? e.message : "Could not process the selected cover image.",
+      });
     } finally {
       setSaving(false);
     }
@@ -1326,7 +1511,9 @@ function CoverEditorModal({
   return (
     <Modal
       isOpen={true}
-      onClose={onClose}
+      onClose={() => {
+        if (!saving) onClose();
+      }}
       ariaLabelledBy="crop-cover-title"
       panelClassName="flex h-[80vh] w-full max-w-3xl flex-col overflow-hidden p-0"
     >
@@ -1340,23 +1527,43 @@ function CoverEditorModal({
         <button
           type="button"
           onClick={onClose}
+          disabled={saving}
           aria-label="Close cover editor"
-          className="rounded-full p-2 text-[var(--text-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--text)]"
+          className="rounded-full p-2 text-[var(--text-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--text)] disabled:opacity-40"
         >
           <CloseIcon size={18} />
         </button>
       </div>
 
       <div className="relative flex-1 bg-[#0b0b0d]">
-        <Cropper
-          image={image}
-          crop={crop}
-          zoom={zoom}
-          aspect={2 / 3}
-          onCropChange={setCrop}
-          onCropComplete={onCropComplete}
-          onZoomChange={setZoom}
-        />
+        {mediaError ? (
+          <div className="flex h-full flex-col items-center justify-center p-6 text-center text-sm text-zinc-300">
+            <p className="font-semibold text-rose-400">Unable to load image</p>
+            <p className="mt-1 text-xs text-zinc-400">Please choose a valid PNG, JPG, WebP, or GIF file.</p>
+          </div>
+        ) : (
+          <Cropper
+            image={image}
+            crop={crop}
+            zoom={zoom}
+            aspect={2 / 3}
+            onCropChange={setCrop}
+            onCropComplete={onCropComplete}
+            onZoomChange={setZoom}
+            onMediaLoaded={() => setMediaError(false)}
+            mediaProps={{
+              onError: () => {
+                setMediaError(true);
+                setCroppedAreaPixels(null);
+                useAppStore.getState().pushToast({
+                  variant: "error",
+                  title: "Invalid cover image",
+                  description: "Could not decode the selected image file.",
+                });
+              },
+            }}
+          />
+        )}
       </div>
 
       <div className="border-t border-[var(--border)] px-7 py-5">
@@ -1370,15 +1577,20 @@ function CoverEditorModal({
               max={3}
               step={0.05}
               aria-label="Zoom"
+              disabled={mediaError}
               onChange={(e) => setZoom(Number(e.target.value))}
               className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-[var(--border)] accent-[var(--accent)]"
             />
           </label>
           <div className="flex justify-end gap-2.5">
-            <Button variant="ghost" onClick={onClose} className="h-10 px-5">
+            <Button variant="ghost" onClick={onClose} disabled={saving} className="h-10 px-5">
               Cancel
             </Button>
-            <Button onClick={handleSave} disabled={saving} className="h-10 px-6 font-semibold">
+            <Button
+              onClick={handleSave}
+              disabled={saving || mediaError || !croppedAreaPixels}
+              className="h-10 px-6 font-semibold"
+            >
               {saving ? "Saving…" : "Apply Cover"}
             </Button>
           </div>

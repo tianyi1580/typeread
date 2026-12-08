@@ -1,4 +1,5 @@
-import React, { useMemo, useRef, useEffect, memo } from "react";
+import React, { useRef, useEffect, memo } from "react";
+import { useEffectiveEffects } from "../hooks/useEffectiveEffects";
 
 /**
  * Shared keyframes for the nebula theme.
@@ -18,6 +19,9 @@ export const NebulaBackground = memo(function NebulaBackground({
 }: {
   density?: number;
 }) {
+  const effectiveEffects = useEffectiveEffects();
+  const animated = effectiveEffects !== "off";
+
   return (
     <div className="fixed inset-0 z-0 overflow-hidden bg-[#050614]">
       <style>{NEBULA_STYLES}</style>
@@ -26,8 +30,12 @@ export const NebulaBackground = memo(function NebulaBackground({
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,#0a0b1e_0%,#050614_100%)]" />
 
       {/* High-performance Canvas Starfield Layers - Restored depth */}
-      <CelestialParticles count={Math.floor(170 * density)} size={2} opacity={0.4} speed={80} />
-      <CelestialParticles count={Math.floor(85 * density)} size={3} opacity={0.6} speed={60} twinkle />
+      {animated && density > 0 && (
+        <>
+          <CelestialParticles count={Math.floor(170 * density)} size={2} opacity={0.4} speed={80} />
+          <CelestialParticles count={Math.floor(85 * density)} size={3} opacity={0.6} speed={60} twinkle />
+        </>
+      )}
 
       {/* Dynamic Nebula Blobs - Optimized with smaller base size + scale to reduce blur cost */}
       <NebulaBlob
@@ -36,6 +44,7 @@ export const NebulaBackground = memo(function NebulaBackground({
         initialX="-10%"
         initialY="-10%"
         duration={45}
+        animated={animated}
       />
       <NebulaBlob
         color="rgba(30, 64, 175, 0.15)"
@@ -43,6 +52,7 @@ export const NebulaBackground = memo(function NebulaBackground({
         initialX="40%"
         initialY="20%"
         duration={60}
+        animated={animated}
       />
       <NebulaBlob
         color="rgba(219, 39, 119, 0.1)"
@@ -50,6 +60,7 @@ export const NebulaBackground = memo(function NebulaBackground({
         initialX="10%"
         initialY="50%"
         duration={50}
+        animated={animated}
       />
       <NebulaBlob
         color="rgba(79, 70, 229, 0.15)"
@@ -57,6 +68,7 @@ export const NebulaBackground = memo(function NebulaBackground({
         initialX="-5%"
         initialY="35%"
         duration={55}
+        animated={animated}
       />
 
       {/* Static Noise Overlay - Memoized to prevent re-calculations */}
@@ -267,17 +279,19 @@ const NebulaBlob = memo(function NebulaBlob({
   size,
   initialX,
   initialY,
-  duration
+  duration,
+  animated = true,
 }: {
-  color: string,
-  size: string,
-  initialX: string,
-  initialY: string,
-  duration: number
+  color: string;
+  size: string;
+  initialX: string;
+  initialY: string;
+  duration: number;
+  animated?: boolean;
 }) {
   return (
     <div
-      className="absolute rounded-full pointer-events-none transform-gpu"
+      className="nebula-blob absolute rounded-full pointer-events-none transform-gpu"
       style={{
         width: size,
         height: size,
@@ -288,8 +302,8 @@ const NebulaBlob = memo(function NebulaBlob({
         filter: "blur(80px)",
         opacity: 0.8,
         mixBlendMode: "screen",
-        animation: `nebula-float ${duration}s ease-in-out infinite`,
-        willChange: "transform",
+        animation: animated ? `nebula-float ${duration}s ease-in-out infinite` : "none",
+        willChange: animated ? "transform" : "auto",
       } as React.CSSProperties}
     />
   );

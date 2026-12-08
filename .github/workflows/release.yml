@@ -7,7 +7,101 @@ on:
   workflow_dispatch: # Allows manual triggering from the Actions tab
 
 jobs:
+  create-release:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create_release.outputs.release_id }}
+      version: ${{ steps.verify_versions.outputs.version }}
+      tag: ${{ steps.verify_versions.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify version consistency
+        id: verify_versions
+        run: |
+          node -e '
+            const fs = require("fs");
+
+            const pkgVersion = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const tauriVersion = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8")).version;
+
+            const cargoToml = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
+            const pkgHeaderIdx = cargoToml.search(/^\[package\][^\S\r\n]*(?:#.*)?$/m);
+            if (pkgHeaderIdx === -1) {
+              throw new Error("Missing [package] section in src-tauri/Cargo.toml");
+            }
+            const afterHeader = cargoToml.slice(pkgHeaderIdx);
+            const nextSectionRel = afterHeader.slice(1).search(/^\s*\[/m);
+            const pkgSection = nextSectionRel === -1 ? afterHeader : afterHeader.slice(0, 1 + nextSectionRel);
+            const cargoTomlMatch = pkgSection.match(/^version\s*=\s*"([^"]+)"/m);
+            if (!cargoTomlMatch) {
+              throw new Error("Missing version in [package] section of src-tauri/Cargo.toml");
+            }
+            const cargoTomlVersion = cargoTomlMatch[1];
+
+            const cargoLock = fs.readFileSync("src-tauri/Cargo.lock", "utf8");
+            const cargoLockMatch = cargoLock.match(/\[\[package\]\]\r?\nname = "typeread"\r?\nversion = "([^"]+)"/);
+            if (!cargoLockMatch) {
+              throw new Error("Missing typeread package version in src-tauri/Cargo.lock");
+            }
+            const cargoLockVersion = cargoLockMatch[1];
+
+            const versions = {
+              "package.json": pkgVersion,
+              "src-tauri/tauri.conf.json": tauriVersion,
+              "src-tauri/Cargo.toml": cargoTomlVersion,
+              "src-tauri/Cargo.lock": cargoLockVersion,
+            };
+
+            const unique = new Set(Object.values(versions));
+            if (unique.size !== 1 || !pkgVersion) {
+              console.error("Version mismatch detected:", versions);
+              process.exit(1);
+            }
+
+            const ref = process.env.GITHUB_REF || "";
+            const refName = process.env.GITHUB_REF_NAME || "";
+            if (ref.startsWith("refs/tags/v") && refName !== `v${pkgVersion}`) {
+              console.error(`Tag mismatch: git tag is "${refName}", expected "v${pkgVersion}"`);
+              process.exit(1);
+            }
+
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${pkgVersion}\ntag=v${pkgVersion}\n`);
+            console.log(`Verified consistent version ${pkgVersion}`);
+          '
+
+      - name: Create or reuse draft GitHub release
+        id: create_release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const tag = '${{ steps.verify_versions.outputs.tag }}';
+            const { data: releases } = await github.rest.repos.listReleases({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 30,
+            });
+            const existingDraft = releases.find((r) => r.draft && r.tag_name === tag);
+            if (existingDraft) {
+              console.log(`Reusing existing draft release ${existingDraft.id} for ${tag}`);
+              core.setOutput('release_id', String(existingDraft.id));
+              return;
+            }
+            const { data: release } = await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: tag,
+              name: `TypeRead ${tag}`,
+              body: 'See the assets below to download for your platform.',
+              draft: true,
+              prerelease: false,
+            });
+            core.setOutput('release_id', String(release.id));
+
   publish-tauri:
+    needs: create-release
     permissions:
       contents: write
     strategy:
@@ -27,54 +121,103 @@ jobs:
 
       - name: install Rust stable
         uses: dtolnay/rust-toolchain@stable
-
-      - name: install dependencies (ubuntu only)
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev libayatana-appindicator3-dev librsvg2-dev
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'x86_64-apple-darwin,aarch64-apple-darwin' || 'x86_64-pc-windows-msvc' }}
 
       - name: install frontend dependencies
-        run: npm install
+        run: npm ci
 
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: v__VERSION__ # tauri-action replaces this with the version from tauri.conf.json
-          releaseName: "TypeRead v__VERSION__"
-          releaseBody: "See the assets below to download for your platform."
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.platform == 'windows-latest' && '--target x86_64-pc-windows-msvc' || '' }}
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          args: ${{ matrix.platform == 'macos-latest' && '--target universal-apple-darwin' || '--target x86_64-pc-windows-msvc' }}
 
       - name: Generate Homebrew Cask Snippet (macOS only)
         if: matrix.platform == 'macos-latest'
         run: |
-          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          DMG_PATH=$(find src-tauri/target -name "*$VERSION*.dmg" | head -n 1)
+          VERSION="${{ needs.create-release.outputs.version }}"
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+          DMG_PATH=$(find src-tauri/target -type f -path "*/universal-apple-darwin/release/bundle/dmg/*${VERSION}*.dmg" | head -n 1)
+          if [ -z "$DMG_PATH" ]; then
+            DMG_PATH=$(find src-tauri/target -type f -path "*/release/bundle/dmg/*${VERSION}*.dmg" | head -n 1)
+          fi
+          if [ -z "$DMG_PATH" ]; then
+            echo "Error: No DMG found for version $VERSION under src-tauri/target/**/release/bundle/dmg/" >&2
+            exit 1
+          fi
+
           DMG_NAME=$(basename "$DMG_PATH")
           SHA256=$(shasum -a 256 "$DMG_PATH" | awk '{ print $1 }')
-          
-          echo "Generating Homebrew Cask for v$VERSION..."
-          
+
+          echo "Generating Homebrew Cask for v$VERSION ($DMG_NAME)..."
+
           cat <<EOF > homebrew-cask-snippet.txt
           cask "typeread" do
             version "$VERSION"
             sha256 "$SHA256"
+
             url "https://github.com/tianyi1580/typeread/releases/download/v#{version}/$DMG_NAME"
             name "TypeRead"
             desc "A minimalist, beautiful typing practice app for readers"
             homepage "https://github.com/tianyi1580/typeread"
+
             app "TypeRead.app"
+
+            # Bypasses the "damaged" warning by removing the quarantine flag after install
             postflight do
               system_command "xattr", args: ["-rd", "com.apple.quarantine", "#{appdir}/TypeRead.app"]
             end
+
+            zap trash: [
+              "~/Library/Application Support/com.tianyima.typeread",
+              "~/Library/Caches/com.tianyima.typeread",
+              "~/Library/Preferences/com.tianyima.typeread.plist",
+            ]
           end
           EOF
-          
-      - name: Checkout Homebrew Tap Repo
+
+      - name: Upload Homebrew Snippet
         if: matrix.platform == 'macos-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: homebrew-cask-${{ env.APP_VERSION }}
+          path: homebrew-cask-snippet.txt
+
+  publish-and-homebrew:
+    needs: [create-release, publish-tauri]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Homebrew Snippet
+        uses: actions/download-artifact@v4
+        with:
+          name: homebrew-cask-${{ needs.create-release.outputs.version }}
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        run: |
+          gh api --method PATCH "repos/${{ github.repository }}/releases/${RELEASE_ID}" -F draft=false --silent
+
+      - name: Verify DMG asset is downloadable
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: |
+          DMG_URL=$(grep -oE 'https://[^"]+\.dmg' homebrew-cask-snippet.txt | sed "s/#{version}/$VERSION/g" | head -n 1)
+          if [ -z "$DMG_URL" ]; then
+            echo "Error: Could not extract DMG URL from homebrew-cask-snippet.txt" >&2
+            exit 1
+          fi
+          echo "Verifying downloadability of $DMG_URL..."
+          curl --retry 5 --retry-delay 3 --retry-all-errors -fsSLI "$DMG_URL"
+
+      - name: Checkout Homebrew Tap Repo
         uses: actions/checkout@v4
         with:
           repository: tianyi1580/homebrew-tap
@@ -82,7 +225,8 @@ jobs:
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
       - name: Update Homebrew Cask
-        if: matrix.platform == 'macos-latest'
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
         run: |
           mkdir -p homebrew-tap/Casks
           cp homebrew-cask-snippet.txt homebrew-tap/Casks/typeread.rb
@@ -90,12 +234,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add Casks/typeread.rb
-          git commit -m "Update typeread to v$(node -p "require('../src-tauri/tauri.conf.json').version")" || exit 0
+          git diff --cached --quiet && echo "No changes to Casks/typeread.rb" && exit 0
+          git commit -m "Update typeread to v${VERSION}"
           git push
-
-      - name: Upload Homebrew Snippet
-        if: matrix.platform == 'macos-latest'
-        uses: actions/upload-artifact@v4
-        with:
-          name: homebrew-cask-v${{ strategy.job-index }}
-          path: homebrew-cask-snippet.txt

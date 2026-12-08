@@ -121,10 +121,12 @@ export function SettingsView({
             : "bg-[color-mix(in_srgb,var(--panel-soft)_80%,transparent)]",
         )}
       >
-        <p className="px-2 text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">Preferences</p>
-        <h2 id="settings-title" className="mt-1 px-2 text-2xl font-bold tracking-tight">
-          Settings
-        </h2>
+        <div className="pr-12 lg:pr-0">
+          <p className="px-2 text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--text-muted)]">Preferences</p>
+          <h2 id="settings-title" className="mt-1 px-2 text-2xl font-bold tracking-tight">
+            Settings
+          </h2>
+        </div>
 
         <nav className="mt-6 flex gap-1.5 lg:flex-col">
           <SidebarButton active={section === "appearance"} onClick={() => setSection("appearance")}>
@@ -402,7 +404,7 @@ export function SettingsView({
                     <span className="mb-2 text-xs font-medium text-[var(--text-muted)]">Preview</span>
                     <div className="font-reader liquid-glass-soft flex h-12 items-center rounded-2xl px-5 text-sm">
                       <span>
-                        Sphinx of <span style={{ color: settings.successColor }}>black quartz</span>, judge my vow.
+                        Sphinx of <span style={{ color: "var(--success)" }}>black quartz</span>, judge my vow.
                       </span>
                     </div>
                   </div>
@@ -424,9 +426,9 @@ export function SettingsView({
                         <span
                           className="rounded-sm px-0.5"
                           style={{
-                            backgroundColor: `${settings.errorColor}33`,
-                            color: settings.errorColor,
-                            borderBottom: `2px solid ${settings.errorColor}`,
+                            backgroundColor: "color-mix(in srgb, var(--danger) 20%, transparent)",
+                            color: "var(--danger)",
+                            borderBottom: "2px solid var(--danger)",
                           }}
                         >
                           quartz

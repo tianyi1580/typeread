@@ -69,6 +69,60 @@ const SHIFT_MAP: Record<string, string> = {
 
 const SHIFTED_CHARS = new Set(Object.values(SHIFT_MAP));
 
+const UNSHIFT_MAP: Record<string, string> = Object.fromEntries(
+  Object.entries(SHIFT_MAP).map(([base, shifted]) => [shifted, base]),
+);
+
+function resolveBaseKey(key: string): string {
+  return UNSHIFT_MAP[key] ?? key.toLowerCase();
+}
+
+function resolveShiftedKey(key: string): string {
+  return SHIFT_MAP[key] ?? key.toUpperCase();
+}
+
+function resolveKeyAccuracyRecord(
+  key: string,
+  accuracyMap: Map<string, KeyAccuracy>,
+): KeyAccuracy | undefined {
+  const exact = accuracyMap.get(key);
+  if (exact && exact.total > 0) {
+    return exact;
+  }
+  const baseKey = resolveBaseKey(key);
+  if (baseKey !== key) {
+    const fallback = accuracyMap.get(baseKey);
+    if (fallback && fallback.total > 0) {
+      return fallback;
+    }
+  }
+  return exact;
+}
+
+function resolveDriftsForKey(
+  key: string,
+  confusions: ConfusionPair[],
+  accuracyMap: Map<string, KeyAccuracy>,
+): ConfusionPair[] {
+  const exactDrifts = confusions
+    .filter((pair) => pair.expected === key)
+    .sort((left, right) => right.count - left.count);
+  if (exactDrifts.length > 0) {
+    return exactDrifts;
+  }
+  const exactAcc = accuracyMap.get(key);
+  if (exactAcc && exactAcc.total > 0) {
+    return [];
+  }
+  const baseKey = resolveBaseKey(key);
+  if (baseKey === key) {
+    return [];
+  }
+  return confusions
+    .filter((pair) => pair.expected === baseKey)
+    .sort((left, right) => right.count - left.count);
+}
+
 interface ChartPointInput {
   at: number;
   value: number;
@@ -131,6 +185,24 @@ export function AnalyticsView({
     };
   }, [settings, showShift]);
 
+  useEffect(() => {
+    if (!selectedKey || heatmapView !== "keyboard") return;
+    const validKeys = new Set<string>([" "]);
+    for (const row of layout.rows) {
+      for (const ch of row) {
+        validKeys.add(ch);
+      }
+    }
+    if (validKeys.has(selectedKey)) return;
+
+    const candidate = showShift ? resolveShiftedKey(selectedKey) : resolveBaseKey(selectedKey);
+    if (validKeys.has(candidate)) {
+      setSelectedKey(candidate);
+    } else {
+      setSelectedKey(null);
+    }
+  }, [heatmapView, layout, selectedKey, showShift]);
+
   const profile = analytics?.profile ?? buildProfileProgress(0, 0, 100);
   const nextReward = useMemo(
     () => LEVEL_REWARDS.find((reward) => reward.level > profile.level) ?? null,
@@ -144,6 +216,14 @@ export function AnalyticsView({
       .sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
   }, [analytics]);
 
+  const excludedSessionCount = analytics
+    ? Math.max(0, analytics.sessionPoints.length - filteredSessionPoints.length)
+    : 0;
+  const displaySessionCount =
+    !analytics || filteredSessionPoints.length === 0
+      ? 0
+      : Math.max(filteredSessionPoints.length, (analytics.sessions ?? 0) - excludedSessionCount);
+
   const sessionPoints = useMemo<ChartPointInput[]>(() => {
     if (!analytics) return [];
     const raw =
@@ -155,30 +235,40 @@ export function AnalyticsView({
 
   const lifetimePoints = useMemo<ChartPointInput[]>(() => {
     if (!analytics) return [];
-    const now = new Date();
-    const filtered = analytics.history.filter((d) => {
-      if (timeRange === "all") return true;
-      const date = new Date(d.day);
-      const diffDays = (now.getTime() - date.getTime()) / (1000 * 3600 * 24);
-      return diffDays <= Number(timeRange);
-    });
+    const now = Date.now();
+    const parseLocalDay = (dayStr: string): Date | null => {
+      const local = new Date(`${dayStr}T00:00:00`);
+      if (!Number.isNaN(local.getTime())) return local;
+      const fallback = new Date(dayStr);
+      return Number.isNaN(fallback.getTime()) ? null : fallback;
+    };
 
-    if (filtered.length === 0) return [];
-    filtered.sort((a, b) => new Date(a.day).getTime() - new Date(b.day).getTime());
-    const firstDate = new Date(filtered[0].day).getTime();
+    const withDates = analytics.history
+      .map((d) => ({ entry: d, date: parseLocalDay(d.day) }))
+      .filter((item): item is { entry: (typeof analytics.history)[number]; date: Date } => {
+        if (!item.date) return false;
+        if (timeRange === "all") return true;
+        const diffDays = (now - item.date.getTime()) / (1000 * 3600 * 24);
+        return diffDays <= Number(timeRange);
+      });
 
-    return filtered.map((d) => {
-      const parsed = new Date(`${d.day}T00:00:00`);
-      const formattedLabel = isNaN(parsed.getTime())
-        ? d.day
-        : parsed.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-      return {
-        at: (new Date(d.day).getTime() - firstDate) / (1000 * 3600 * 24),
-        value: lifetimeMetric === "wpm" ? d.wpm : lifetimeMetric === "accuracy" ? d.accuracy : d.wordsTyped,
-        label: formattedLabel,
-      };
-    });
+    if (withDates.length === 0) return [];
+    withDates.sort((a, b) => a.date.getTime() - b.date.getTime());
+
+    return withDates.map(({ entry: d, date }) => ({
+      at: date.getTime(),
+      value: lifetimeMetric === "wpm" ? d.wpm : lifetimeMetric === "accuracy" ? d.accuracy : d.wordsTyped,
+      label: date.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+    }));
   }, [analytics, lifetimeMetric, timeRange]);
+
+  const accuracyMap = useMemo(() => {
+    const map = new Map<string, KeyAccuracy>();
+    for (const acc of analytics?.keyAccuracies || []) {
+      map.set(acc.key, acc);
+    }
+    return map;
+  }, [analytics?.keyAccuracies]);
 
   const filterTransitionRows = (rows: TransitionStat[]) =>
     excludeSpaceTransitions ? rows.filter((row) => !row.combo.includes(" ")) : rows;
@@ -243,7 +333,7 @@ export function AnalyticsView({
           <HeroMetric label="Total XP" value={profile.totalXp.toLocaleString()} />
           <HeroMetric label="Streak" value={`${profile.streakDays}d`} />
           <HeroMetric label="Rested Buffer" value={`${profile.restedWordsAvailable.toLocaleString()} words`} />
-          <HeroMetric label="Sessions" value={(analytics?.sessions ?? 0).toLocaleString()} />
+          <HeroMetric label="Sessions" value={displaySessionCount.toLocaleString()} />
         </div>
       </div>
     </Card>
@@ -279,12 +369,10 @@ export function AnalyticsView({
   }
 
   const latestSession = filteredSessionPoints[0];
+
   const activeKey = selectedKey ?? analytics.aggregateConfusions[0]?.expected ?? null;
   const selectedDrifts = activeKey
-    ? analytics.aggregateConfusions
-        .filter((pair) => pair.expected === activeKey)
-        .sort((left, right) => right.count - left.count)
-        .slice(0, 8)
+    ? resolveDriftsForKey(activeKey, analytics.aggregateConfusions, accuracyMap).slice(0, 8)
     : [];
 
   const drillComboTargets = filterTransitionRows(analytics.aggregateTransitions.errorProne)
@@ -887,19 +975,79 @@ function SessionGraph({
   }
 
   const minAt = points[0]?.at ?? 0;
-  const maxAt = points[points.length - 1]?.at ?? minAt + 1;
+  const maxAt = points[points.length - 1]?.at ?? minAt;
   const values = points.map((point) => point.value);
   const minValue = 0;
   const maxValue = values.length > 0 ? Math.max(...values, unit === "%" ? 100 : 80) : unit === "%" ? 100 : 80;
 
   const chartPoints = points.map((point) => ({
-    x: padding.left + ((point.at - minAt) / Math.max(maxAt - minAt, 0.0001)) * (width - padding.left - padding.right),
+    x:
+      points.length === 1 || maxAt <= minAt
+        ? padding.left
+        : padding.left + ((point.at - minAt) / (maxAt - minAt)) * (width - padding.left - padding.right),
     y:
       height -
       padding.bottom -
       ((point.value - minValue) / Math.max(maxValue - minValue, 1)) * (height - padding.top - padding.bottom),
     raw: point,
   }));
+
+  const xTicks = (() => {
+    if (points.length === 1 || maxAt <= minAt) {
+      return [
+        {
+          ratio: 0,
+          x: padding.left,
+          label:
+            xAxisType === "time"
+              ? "0.0s"
+              : (points[0]?.label ??
+                new Date(minAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })),
+        },
+      ];
+    }
+
+    const ratios = [0, 0.25, 0.5, 0.75, 1];
+    if (xAxisType === "time") {
+      return ratios.map((ratio) => ({
+        ratio,
+        x: padding.left + ratio * (width - padding.left - padding.right),
+        label: `${(((maxAt - minAt) * ratio) / 1000).toFixed(1)}s`,
+      }));
+    }
+
+    const candidates = ratios.map((ratio) => {
+      const tickAt = minAt + ratio * (maxAt - minAt);
+      const label =
+        ratio === 0 && points[0]?.label
+          ? points[0].label
+          : ratio === 1 && points[points.length - 1]?.label
+            ? points[points.length - 1].label!
+            : new Date(tickAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      return {
+        ratio,
+        x: padding.left + ratio * (width - padding.left - padding.right),
+        label,
+      };
+    });
+
+    const firstLabel = candidates[0].label;
+    const lastLabel = candidates[candidates.length - 1].label;
+    const deduped: typeof candidates = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const tick = candidates[i];
+      if (i === 0) {
+        deduped.push(tick);
+      } else if (i === candidates.length - 1) {
+        if (tick.label !== firstLabel && tick.label !== deduped[deduped.length - 1]?.label) {
+          deduped.push(tick);
+        }
+      } else if (tick.label !== deduped[deduped.length - 1]?.label && tick.label !== lastLabel) {
+        deduped.push(tick);
+      }
+    }
+    return deduped;
+  })();
 
   const pointsToPath = (pts: { x: number; y: number }[]) => {
     if (pts.length === 0) return "";
@@ -979,28 +1127,17 @@ function SessionGraph({
           );
         })}
 
-        {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
-          const x = padding.left + ratio * (width - padding.left - padding.right);
-          let label = "";
-          if (xAxisType === "time") {
-            label = `${(((maxAt - minAt) * ratio) / 1000).toFixed(1)}s`;
-          } else {
-            const idx = Math.min(points.length - 1, Math.round(ratio * (points.length - 1)));
-            label = points[idx]?.label ?? `Day ${Math.round((maxAt - minAt) * ratio)}`;
-          }
-
-          return (
-            <text
-              key={`x-${ratio}`}
-              x={x}
-              y={height - padding.bottom + 22}
-              textAnchor="middle"
-              className="fill-[var(--text-muted)] text-[11px] font-semibold tabular-nums"
-            >
-              {label}
-            </text>
-          );
-        })}
+        {xTicks.map((tick) => (
+          <text
+            key={`x-${tick.ratio}`}
+            x={tick.x}
+            y={height - padding.bottom + 22}
+            textAnchor="middle"
+            className="fill-[var(--text-muted)] text-[11px] font-semibold tabular-nums"
+          >
+            {tick.label}
+          </text>
+        ))}
 
         <line
           x1={padding.left}
@@ -1109,20 +1246,40 @@ function KeyboardHeatmap({
   for (const pair of confusions) {
     counts.set(pair.expected, (counts.get(pair.expected) ?? 0) + pair.count);
   }
-  const peak = Math.max(...counts.values(), 1);
   const offsets = [0, 22, 38, 56];
 
-  const accuracyMap = new Map<string, { correct: number; total: number }>();
+  const accuracyMap = new Map<string, KeyAccuracy>();
   for (const acc of keyAccuracies || []) {
-    accuracyMap.set(acc.key, { correct: acc.correct, total: acc.total });
+    accuracyMap.set(acc.key, acc);
   }
 
+  const resolveKeyDriftCount = (key: string) => {
+    const exactCount = counts.get(key);
+    if (exactCount !== undefined && exactCount > 0) {
+      return exactCount;
+    }
+    const exactAcc = accuracyMap.get(key);
+    if (exactAcc && exactAcc.total > 0) {
+      return 0;
+    }
+    const baseKey = resolveBaseKey(key);
+    return baseKey !== key ? (counts.get(baseKey) ?? 0) : 0;
+  };
+
+  let peak = 1;
+  for (const row of layout.rows) {
+    for (const ch of row) {
+      peak = Math.max(peak, resolveKeyDriftCount(ch));
+    }
+  }
+  peak = Math.max(peak, resolveKeyDriftCount(" "));
+
   const resolveKeyStyle = (key: string) => {
-    const accObj = accuracyMap.get(key) || accuracyMap.get(key.toLowerCase());
+    const accObj = resolveKeyAccuracyRecord(key, accuracyMap);
     const total = accObj?.total ?? 0;
     const hasData = total > 0;
     const accuracy = hasData ? (accObj!.correct / total) * 100 : 100;
-    const count = counts.get(key) ?? 0;
+    const count = resolveKeyDriftCount(key);
 
     if (mode === "accuracy") {
       if (!hasData) {
@@ -1169,14 +1326,14 @@ function KeyboardHeatmap({
   return (
     <div className="flex flex-col gap-3">
       {layout.rows.map((row, rowIndex) => (
-        <div key={`${row}-${rowIndex}`} className="flex gap-2.5" style={{ paddingLeft: `${offsets[rowIndex] ?? 0}px` }}>
-          {[...row].map((key) => {
+        <div key={`row-${rowIndex}`} className="flex gap-2.5" style={{ paddingLeft: `${offsets[rowIndex] ?? 0}px` }}>
+          {[...row].map((key, keyIndex) => {
             const isActive = selectedKey === key;
             const style = resolveKeyStyle(key);
 
             return (
               <button
-                key={`${rowIndex}-${key}`}
+                key={`${rowIndex}-${keyIndex}-${key}`}
                 type="button"
                 onClick={() => onSelectKey(key)}
                 className={cn(
@@ -1228,7 +1385,19 @@ function DirectionalPanel({
   keyAccuracies: KeyAccuracy[];
 }) {
   const positions = useMemo(() => buildKeyPositions(layout), [layout]);
-  const selectedPosition = selectedKey ? positions.get(selectedKey) : null;
+  const accuracyMap = useMemo(() => {
+    const map = new Map<string, KeyAccuracy>();
+    for (const acc of keyAccuracies || []) {
+      map.set(acc.key, acc);
+    }
+    return map;
+  }, [keyAccuracies]);
+  const selectedPosition = selectedKey
+    ? (positions.get(selectedKey) ??
+      positions.get(resolveShiftedKey(selectedKey)) ??
+      positions.get(resolveBaseKey(selectedKey)) ??
+      null)
+    : null;
   const displayKeyLabel = selectedKey === " " ? "Space" : selectedKey;
 
   return (
@@ -1261,9 +1430,7 @@ function DirectionalPanel({
           {mode === "accuracy" ? (
             selectedKey ? (
               (() => {
-                const accObj =
-                  keyAccuracies?.find((a) => a.key === selectedKey) ??
-                  keyAccuracies?.find((a) => a.key === selectedKey.toLowerCase());
+                const accObj = resolveKeyAccuracyRecord(selectedKey, accuracyMap);
                 const total = accObj?.total ?? 0;
                 const accuracy = total > 0 ? (accObj!.correct / total) * 100 : null;
                 return (
@@ -1291,8 +1458,8 @@ function DirectionalPanel({
                     {drifts.map((drift) => {
                       const target =
                         positions.get(drift.typed) ??
-                        positions.get(drift.typed.toLowerCase()) ??
-                        positions.get(drift.typed.toUpperCase());
+                        positions.get(resolveShiftedKey(drift.typed)) ??
+                        positions.get(resolveBaseKey(drift.typed));
                       if (!target) return null;
                       return (
                         <g key={`${drift.expected}-${drift.typed}`}>

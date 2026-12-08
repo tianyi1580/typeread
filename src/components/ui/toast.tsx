@@ -7,7 +7,6 @@ import { AlertCircleIcon, CheckIcon, CloseIcon, SparklesIcon } from "./icons";
 
 export function ToastViewport() {
   const toasts = useAppStore((state) => state.toasts);
-  const dismissToast = useAppStore((state) => state.dismissToast);
 
   if (toasts.length === 0) {
     return null;
@@ -20,14 +19,14 @@ export function ToastViewport() {
       className="pointer-events-none fixed bottom-5 right-5 z-[140] flex w-full max-w-sm flex-col gap-2.5 px-4 sm:px-0"
     >
       {toasts.map((toast) => (
-        <ToastCard key={toast.id} toast={toast} onDismiss={() => dismissToast(toast.id)} />
+        <ToastCard key={toast.id} toast={toast} />
       ))}
     </div>,
     document.body,
   );
 }
 
-function ToastCard({ toast, onDismiss }: { toast: ToastItem; onDismiss: () => void }) {
+function ToastCard({ toast }: { toast: ToastItem }) {
   useEffect(() => {
     if (toast.variant === "loading") {
       return;
@@ -36,9 +35,15 @@ function ToastCard({ toast, onDismiss }: { toast: ToastItem; onDismiss: () => vo
     if (duration <= 0) {
       return;
     }
-    const timer = window.setTimeout(onDismiss, duration);
+    const timer = window.setTimeout(() => {
+      useAppStore.getState().dismissToast(toast.id);
+    }, duration);
     return () => window.clearTimeout(timer);
-  }, [toast.durationMs, toast.id, toast.variant, onDismiss]);
+  }, [toast.durationMs, toast.id, toast.variant]);
+
+  const handleDismiss = () => {
+    useAppStore.getState().dismissToast(toast.id);
+  };
 
   return (
     <div
@@ -72,7 +77,7 @@ function ToastCard({ toast, onDismiss }: { toast: ToastItem; onDismiss: () => vo
             type="button"
             onClick={() => {
               toast.onAction?.();
-              onDismiss();
+              handleDismiss();
             }}
             className="mt-2 inline-flex items-center rounded-full bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)] transition hover:brightness-105"
           >
@@ -84,7 +89,7 @@ function ToastCard({ toast, onDismiss }: { toast: ToastItem; onDismiss: () => vo
       {toast.variant !== "loading" && (
         <button
           type="button"
-          onClick={onDismiss}
+          onClick={handleDismiss}
           aria-label="Dismiss notification"
           className="shrink-0 rounded-full p-1 text-[var(--text-muted)] transition hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
         >

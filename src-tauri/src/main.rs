@@ -370,11 +370,19 @@ async fn import_database(state: tauri::State<'_, AppState>) -> Result<(), String
 #[tauri::command]
 async fn clear_session_history(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let state_inner = state.inner().clone();
+    let db_clone = state_inner.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        state_inner.db.clear_session_history().map_err(to_message)
+        db_clone.clear_session_history().map_err(to_message)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+
+    {
+        let mut live = state_inner.live_sessions.lock().unwrap();
+        live.clear();
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -390,6 +398,10 @@ async fn delete_library(state: tauri::State<'_, AppState>) -> Result<(), String>
     {
         let mut cache = state_inner.parsed_cache.lock().unwrap();
         cache.clear();
+    }
+    {
+        let mut live = state_inner.live_sessions.lock().unwrap();
+        live.clear();
     }
 
     ensure_default_book(&state_inner, &state_inner.app_data_dir)
@@ -648,7 +660,7 @@ fn apply_window_vibrancy_on_main_thread(
             )
             .map_err(|e| format!("Failed to apply macOS window vibrancy: {e}"))?;
         }
-        return Ok(true);
+        Ok(true)
     }
 
     #[cfg(target_os = "windows")]
@@ -661,7 +673,7 @@ fn apply_window_vibrancy_on_main_thread(
             window_vibrancy::apply_acrylic(window, Some((12, 12, 13, 155)))
                 .map_err(|e| format!("Failed to apply Windows Acrylic vibrancy: {e}"))?;
         }
-        return Ok(true);
+        Ok(true)
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -706,6 +718,10 @@ fn main() {
                 .map(|s| s.theme == "frosted-glass")
                 .unwrap_or(true);
             if let Some(main_window) = app.get_webview_window("main") {
+                #[cfg(target_os = "windows")]
+                {
+                    let _ = main_window.set_decorations(false);
+                }
                 if let Err(err) = apply_window_vibrancy_on_main_thread(&main_window, use_vibrancy) {
                     eprintln!("Warning: {err}");
                 }
@@ -741,40 +757,62 @@ fn main() {
         .expect("failed to run application");
 }
 
+fn update_book_cover_inner(
+    db: &Database,
+    covers_dir: &Path,
+    book_id: i64,
+    image_data_base64: &str,
+) -> Result<(), String> {
+    use base64::{engine::general_purpose, Engine as _};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COVER_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    db.get_book(book_id)
+        .map_err(to_message)?
+        .ok_or_else(|| "Book not found.".to_string())?;
+
+    if image_data_base64.is_empty() {
+        db.update_book_cover(book_id, None).map_err(to_message)?;
+        return Ok(());
+    }
+
+    let data = general_purpose::STANDARD
+        .decode(image_data_base64)
+        .map_err(|e| format!("Failed to decode base64: {}", e))?;
+
+    let seq = COVER_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let ts_millis = chrono::Utc::now().timestamp_millis();
+    let file_name = format!("cover_{book_id}_{ts_millis}_{seq}.png");
+    let cover_path = covers_dir.join(&file_name);
+
+    if let Err(e) = fs::write(&cover_path, &data) {
+        let _ = fs::remove_file(&cover_path);
+        return Err(format!("Failed to write cover data: {}", e));
+    }
+
+    if let Err(err) = db.update_book_cover(book_id, Some(&cover_path.to_string_lossy())) {
+        let _ = fs::remove_file(&cover_path);
+        return Err(to_message(err));
+    }
+
+    Ok(())
+}
+
 #[tauri::command]
 async fn update_book_cover(
     book_id: i64,
     image_data_base64: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    use base64::{engine::general_purpose, Engine as _};
-    use std::io::Write;
-
     let state_inner = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if image_data_base64.is_empty() {
-            state_inner.db.update_book_cover(book_id, None).map_err(to_message)?;
-            return Ok(());
-        }
-
-        let data = general_purpose::STANDARD
-            .decode(image_data_base64)
-            .map_err(|e| format!("Failed to decode base64: {}", e))?;
-
-        let file_name = format!("cover_{}_{}.png", book_id, chrono::Utc::now().timestamp());
-        let cover_path = state_inner.covers_dir.join(&file_name);
-
-        let mut file = std::fs::File::create(&cover_path)
-            .map_err(|e| format!("Failed to create cover file: {}", e))?;
-        file.write_all(&data)
-            .map_err(|e| format!("Failed to write cover data: {}", e))?;
-
-        state_inner
-            .db
-            .update_book_cover(book_id, Some(&cover_path.to_string_lossy()))
-            .map_err(to_message)?;
-
-        Ok::<(), String>(())
+        update_book_cover_inner(
+            &state_inner.db,
+            &state_inner.covers_dir,
+            book_id,
+            &image_data_base64,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -954,6 +992,72 @@ mod tests {
         assert!(resolve_safe_cover_path(&covers_dir, &inside).is_ok());
         assert!(resolve_safe_cover_path(&covers_dir, &outside).is_err());
         assert_eq!(infer_image_mime(&inside, &[0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg");
+
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn process_keystroke_batch_evicts_oldest_when_exceeding_max_live_sessions() -> Result<()> {
+        let db_path = test_db_path("eviction")?;
+        let db = Database::new(&db_path)?;
+        let live_sessions = Mutex::new(HashMap::new());
+
+        for i in 0..=MAX_LIVE_SESSIONS {
+            let mut payload = test_payload();
+            payload.session_key = format!("session-{i}");
+            payload.finalize_session = None;
+            let res = process_keystroke_batch_inner(&live_sessions, &db, payload)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            assert_eq!(res.buffered_events, 1);
+            assert!(res.saved_session.is_none());
+        }
+
+        let guard = live_sessions.lock().expect("live sessions lock");
+        assert_eq!(guard.len(), MAX_LIVE_SESSIONS);
+        assert!(guard.contains_key(&format!("session-{MAX_LIVE_SESSIONS}")));
+        drop(guard);
+
+        let _ = fs::remove_dir_all(db_path.parent().unwrap_or_else(|| Path::new(".")));
+        Ok(())
+    }
+
+    #[test]
+    fn infer_image_mime_detects_magic_bytes_and_extensions() {
+        assert_eq!(
+            infer_image_mime(Path::new("x.bin"), &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
+            "image/png"
+        );
+        assert_eq!(
+            infer_image_mime(Path::new("x.bin"), b"RIFF\x00\x00\x00\x00WEBP"),
+            "image/webp"
+        );
+        assert_eq!(infer_image_mime(Path::new("x.bin"), b"GIF89a"), "image/gif");
+        assert_eq!(infer_image_mime(Path::new("x.svg"), b"<svg/>"), "image/svg+xml");
+        assert_eq!(infer_image_mime(Path::new("x.unknown"), b"???"), "image/png");
+    }
+
+    #[test]
+    fn update_book_cover_inner_rejects_missing_book_without_orphan_file() -> Result<()> {
+        let db_path = test_db_path("cover-orphan")?;
+        let base = db_path.parent().unwrap().to_path_buf();
+        let covers_dir = base.join("covers");
+        fs::create_dir_all(&covers_dir)?;
+        let db = Database::new(&db_path)?;
+
+        // Missing book_id must fail and leave covers_dir empty
+        let err = update_book_cover_inner(&db, &covers_dir, 9999, "AQID")
+            .expect_err("nonexistent book_id must fail");
+        assert!(err.contains("Book not found."));
+        assert_eq!(fs::read_dir(&covers_dir)?.count(), 0);
+
+        // Valid book_id writes cover and links it
+        let book = db.upsert_book("Cover Book", None, "/tmp/cov.txt", "txt", None, 10)?;
+        update_book_cover_inner(&db, &covers_dir, book.id, "AQID")
+            .map_err(|e| anyhow::anyhow!(e))?;
+        assert_eq!(fs::read_dir(&covers_dir)?.count(), 1);
+        let updated = db.get_book(book.id)?.expect("book exists");
+        assert!(updated.cover_path.is_some());
 
         let _ = fs::remove_dir_all(&base);
         Ok(())

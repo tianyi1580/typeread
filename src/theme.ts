@@ -1,7 +1,76 @@
 import type { AppFont, AppSettings, ReadFont, ThemeName } from "./types";
 
 const DEFAULT_SUCCESS_COLOR = "#a6da95";
-const DEFAULT_ERROR_COLOR = "#ed8796";
+const DEFAULT_ERROR_COLORS = new Set(["#ed8796", "#aa3d2b"]);
+
+function parseHexToRgb(color: string): [number, number, number] | null {
+  const trimmed = color.trim();
+  const hexMatch = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(trimmed);
+  if (hexMatch) {
+    const raw = hexMatch[1];
+    const full = raw.length === 3 ? raw.split("").map((ch) => ch + ch).join("") : raw;
+    return [
+      parseInt(full.slice(0, 2), 16),
+      parseInt(full.slice(2, 4), 16),
+      parseInt(full.slice(4, 6), 16),
+    ];
+  }
+  const rgbMatch = /^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)/i.exec(trimmed);
+  if (rgbMatch) {
+    return [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])];
+  }
+  return null;
+}
+
+function getRelativeLuminance(rgb: [number, number, number]): number {
+  const linearize = (channel: number) => {
+    const s = Math.max(0, Math.min(255, channel)) / 255;
+    return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * linearize(rgb[0]) + 0.7152 * linearize(rgb[1]) + 0.0722 * linearize(rgb[2]);
+}
+
+function resolveContrastForeground(bgColor: string): string {
+  const rgb = parseHexToRgb(bgColor);
+  if (!rgb) {
+    return "#ffffff";
+  }
+  const lum = getRelativeLuminance(rgb);
+  const darkLum = getRelativeLuminance([0x11, 0x11, 0x18]);
+  const whiteContrast = (1.0 + 0.05) / (lum + 0.05);
+  const darkContrast = (Math.max(lum, darkLum) + 0.05) / (Math.min(lum, darkLum) + 0.05);
+  return darkContrast >= whiteContrast ? "#111118" : "#ffffff";
+}
+
+let lastRequestedEffectsIntensity: AppSettings["effectsIntensity"] = "full";
+let reducedMotionListenerAttached = false;
+
+function getPrefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+function ensureReducedMotionSync() {
+  if (
+    reducedMotionListenerAttached ||
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
+    return;
+  }
+  const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const sync = (matches: boolean) => {
+    document.documentElement.setAttribute(
+      "data-effects",
+      matches ? "off" : (lastRequestedEffectsIntensity ?? "full"),
+    );
+  };
+  mq.addEventListener("change", (event) => sync(event.matches));
+  reducedMotionListenerAttached = true;
+}
 
 export interface ThemeDefinition {
   name: string;
@@ -72,7 +141,7 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     accentForeground: "#141617",
     accentSoft: "rgba(250, 189, 47, 0.14)",
     success: "#b8bb26",
-    danger: "#fb4934",
+    danger: "#fc5d4a",
     shadow: "rgba(0, 0, 0, 0.44)",
   },
   sepia: {
@@ -170,11 +239,11 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     text: "#fde4ec",
     textMuted: "#e0b8bc",
     textRead: "#f0cbd3",
-    accent: "#f48fb1",
+    accent: "#f8a8c4",
     accentForeground: "#231411",
-    accentSoft: "rgba(244, 143, 177, 0.18)",
+    accentSoft: "rgba(248, 168, 196, 0.18)",
     success: "#a5d6a7",
-    danger: "#ff8a80",
+    danger: "#ffa299",
     shadow: "rgba(38, 28, 25, 0.45)",
   },
   "nebula-drift": {
@@ -224,7 +293,7 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     accent: "#d62952",
     accentForeground: "#ffffff",
     accentSoft: "rgba(214, 41, 82, 0.11)",
-    success: "#228b57",
+    success: "#187747",
     danger: "#9f1239",
     shadow: "rgba(180, 100, 130, 0.12)",
   },
@@ -291,12 +360,13 @@ export function applyTheme(settings: AppSettings) {
       ? settings.successColor
       : theme.success;
   const errorColor =
-    settings.errorColor && settings.errorColor.toLowerCase() !== DEFAULT_ERROR_COLOR
+    settings.errorColor && !DEFAULT_ERROR_COLORS.has(settings.errorColor.toLowerCase())
       ? settings.errorColor
       : theme.danger;
 
   root.style.setProperty("--success", successColor);
   root.style.setProperty("--danger", errorColor);
+  root.style.setProperty("--danger-fg", resolveContrastForeground(errorColor));
   root.style.setProperty("--shadow", theme.shadow);
 
   // Keep UI chrome decoupled in Inter while scoping reader/typing typography to --reader-font-*
@@ -305,5 +375,10 @@ export function applyTheme(settings: AppSettings) {
   root.style.setProperty("--reader-font-size", `${settings.baseFontSize}px`);
   root.style.setProperty("--reader-line-height", settings.lineHeight.toString());
   root.setAttribute("data-theme", settings.theme);
-  root.setAttribute("data-effects", settings.effectsIntensity ?? "full");
+  lastRequestedEffectsIntensity = settings.effectsIntensity ?? "full";
+  ensureReducedMotionSync();
+  root.setAttribute(
+    "data-effects",
+    getPrefersReducedMotion() ? "off" : lastRequestedEffectsIntensity,
+  );
 }

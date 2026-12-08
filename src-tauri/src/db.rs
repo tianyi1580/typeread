@@ -1,12 +1,14 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result};
-use chrono::{NaiveDate, Utc};
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use chrono::{DateTime, Local, NaiveDate, Utc};
+use rusqlite::{backup::Backup, params, Connection, OptionalExtension};
 
 use crate::analytics::{group_transition_stats, FinalizedAnalytics};
 use crate::models::{
@@ -41,25 +43,34 @@ struct TransitionAggregate {
 impl TransitionAggregate {
     fn merge_stat(&mut self, stat: &TransitionStat) {
         if stat.samples <= 0 {
+            if stat.error_rate.is_finite() && stat.error_rate > 0.0 {
+                self.error_count += 1;
+            }
             return;
         }
 
-        let clamped_rate = stat.error_rate.clamp(0.0, 0.999_999);
+        let avg_ms = sanitize_float(stat.average_ms, 0.0);
+        let dev_ms = sanitize_float(stat.deviation_ms, 0.0);
+        let clamped_rate = if stat.error_rate.is_finite() {
+            stat.error_rate.clamp(0.0, 0.999_999)
+        } else {
+            0.0
+        };
         let total_attempts = (stat.samples as f64 / (1.0 - clamped_rate)).round() as i64;
         let stat_errors = (total_attempts - stat.samples).max(0);
 
-        let stat_variance = stat.deviation_ms * stat.deviation_ms;
+        let stat_variance = dev_ms * dev_ms;
         let stat_m2 = stat_variance * (stat.samples as f64 - 1.0).max(0.0);
         if self.count == 0 {
             self.count = stat.samples;
-            self.mean = stat.average_ms;
+            self.mean = avg_ms;
             self.m2 = stat_m2;
-            self.error_count = stat_errors;
+            self.error_count += stat_errors;
             return;
         }
 
         let combined_count = self.count + stat.samples;
-        let delta = stat.average_ms - self.mean;
+        let delta = avg_ms - self.mean;
         self.mean += delta * stat.samples as f64 / combined_count as f64;
         self.m2 += stat_m2
             + delta * delta * self.count as f64 * stat.samples as f64 / combined_count as f64;
@@ -821,7 +832,7 @@ impl Database {
         if let Some(p) = progress {
             conn.execute(
                 "UPDATE books SET current_index = ?2, current_chapter = ?3, type_progress = ?4 WHERE id = ?1",
-                params![book_id, current_index, current_chapter, p.clamp(0.0, 1.0)],
+                params![book_id, current_index, current_chapter, sanitize_progress(p)],
             )
             .context("failed to update typing progress")?;
         } else {
@@ -845,7 +856,7 @@ impl Database {
         if let Some(p) = progress {
             conn.execute(
                 "UPDATE books SET read_index = ?2, read_chapter = ?3, read_progress = ?4 WHERE id = ?1",
-                params![book_id, read_index, read_chapter, p.clamp(0.0, 1.0)],
+                params![book_id, read_index, read_chapter, sanitize_progress(p)],
             )
             .context("failed to update reading progress")?;
         } else {
@@ -893,10 +904,7 @@ impl Database {
                     )
                     .unwrap_or(0);
                 if remaining_refs == 0 {
-                    let old_file = PathBuf::from(previous);
-                    if old_file.exists() {
-                        let _ = fs::remove_file(old_file);
-                    }
+                    remove_file_if_within_app_subdir(&self.path, "covers", &previous);
                 }
             }
         }
@@ -951,20 +959,12 @@ impl Database {
                 )
                 .unwrap_or(0);
             if remaining_refs == 0 {
-                let cover = PathBuf::from(path);
-                if cover.exists() {
-                    let _ = fs::remove_file(cover);
-                }
+                remove_file_if_within_app_subdir(&self.path, "covers", &path);
             }
         }
 
         if let Some(path) = book_path {
-            if path.contains("extracted_books") {
-                let book_file = PathBuf::from(path);
-                if book_file.exists() {
-                    let _ = fs::remove_file(book_file);
-                }
-            }
+            remove_file_if_within_app_subdir(&self.path, "extracted_books", &path);
         }
 
         Ok(())
@@ -1030,19 +1030,11 @@ impl Database {
         tx.commit()?;
 
         for path in cover_paths {
-            let cover = PathBuf::from(path);
-            if cover.exists() {
-                let _ = fs::remove_file(cover);
-            }
+            remove_file_if_within_app_subdir(&self.path, "covers", &path);
         }
 
         for path in book_paths {
-            if path.contains("extracted_books") {
-                let extracted = PathBuf::from(path);
-                if extracted.exists() {
-                    let _ = fs::remove_file(extracted);
-                }
-            }
+            remove_file_if_within_app_subdir(&self.path, "extracted_books", &path);
         }
 
         Ok(())
@@ -1059,32 +1051,49 @@ impl Database {
 
         let before =
             load_profile(&tx).context("failed to load profile during session finalization")?;
-        let day = session.end_time.get(..10).unwrap_or("").to_string();
-        let same_day = before.last_active_day.as_deref() == Some(day.as_str());
-        let streak_days = if same_day {
-            before.streak_days.max(1)
-        } else {
-            next_streak_days(before.last_active_day.as_deref(), &day, before.streak_days)
-        };
-        let rested_words_available = if same_day {
-            before.rested_words_available
-        } else {
-            100
-        };
+        let day = local_day_from_timestamp(&session.end_time);
+        let (streak_days, rested_words_available, next_last_active_day) =
+            if session.words_typed < 5 {
+                (
+                    before.streak_days,
+                    before.rested_words_available,
+                    before.last_active_day.clone(),
+                )
+            } else {
+                let same_day = before.last_active_day.as_deref() == Some(day.as_str());
+                let next_streak = if same_day {
+                    before.streak_days.max(1)
+                } else {
+                    next_streak_days(before.last_active_day.as_deref(), &day, before.streak_days)
+                };
+                let next_rested = if same_day {
+                    before.rested_words_available
+                } else {
+                    100
+                };
+                (next_streak, next_rested, Some(day))
+            };
 
-        let accuracy_multiplier = accuracy_multiplier(session.accuracy);
-        let cadence_multiplier = if finalized.deep_analytics.rhythm_score >= 90.0 {
-            1.15
-        } else {
-            1.0
-        };
+        let safe_wpm = sanitize_float(session.wpm, 0.0).max(0.0);
+        let safe_accuracy = sanitize_float(session.accuracy, 0.0).clamp(0.0, 100.0);
+        let safe_rhythm = sanitize_float(finalized.deep_analytics.rhythm_score, 0.0).clamp(0.0, 100.0);
+        let safe_focus = sanitize_float(finalized.deep_analytics.focus_score, 0.0).clamp(0.0, 100.0);
+        let safe_cadence_cv = sanitize_float(finalized.deep_analytics.cadence_cv, 0.0).max(0.0);
+
+        let accuracy_multiplier = accuracy_multiplier(safe_accuracy);
+        let cadence_multiplier = if safe_rhythm >= 90.0 { 1.15 } else { 1.0 };
         let endurance_multiplier = 1.0 + finalized.endurance_segments as f64 * 0.05;
-        let base_xp = (session.words_typed as f64
+        let base_xp = (session.words_typed.max(0) as f64
             * accuracy_multiplier
             * cadence_multiplier
             * endurance_multiplier)
             .round() as i64;
-        let rested_words_consumed = rested_words_available.min(session.words_typed.max(0));
+        let is_short_session = session.words_typed < 5;
+        let rested_words_consumed = if is_short_session {
+            0
+        } else {
+            rested_words_available.min(session.words_typed.max(0))
+        };
         let rested_bonus_xp = (rested_words_consumed as f64
             * accuracy_multiplier
             * cadence_multiplier
@@ -1100,7 +1109,7 @@ impl Database {
         let total_xp = before.total_xp + xp_gained;
         let level_before = level_from_xp(before.total_xp);
         let level_after = level_from_xp(total_xp);
-        let remaining_rested_words = if is_practice_session {
+        let remaining_rested_words = if is_practice_session || is_short_session {
             rested_words_available
         } else {
             (rested_words_available - rested_words_consumed).max(0)
@@ -1115,7 +1124,12 @@ impl Database {
                 rested_words_available = ?4
             WHERE id = 1
             "#,
-            params![total_xp, streak_days, day, remaining_rested_words],
+            params![
+                total_xp,
+                streak_days,
+                next_last_active_day,
+                remaining_rested_words
+            ],
         )?;
 
         tx.execute(
@@ -1152,12 +1166,12 @@ impl Database {
                 session.words_typed,
                 session.chars_typed,
                 session.errors,
-                session.wpm,
-                session.accuracy,
+                safe_wpm,
+                safe_accuracy,
                 session.duration_seconds,
                 xp_gained,
-                finalized.deep_analytics.rhythm_score,
-                finalized.deep_analytics.focus_score
+                safe_rhythm,
+                safe_focus
             ],
         )
         .context("failed to persist typing session")?;
@@ -1208,7 +1222,7 @@ impl Database {
                 recent_wpm_json,
                 confusion_json,
                 transition_stats_json,
-                finalized.deep_analytics.cadence_cv,
+                safe_cadence_cv,
                 finalized.deep_analytics.active_typing_seconds,
                 key_accuracy_json
             ],
@@ -1217,13 +1231,15 @@ impl Database {
 
 
         let total_words_after: i64 = tx.query_row(
-            "SELECT CAST(COALESCE(SUM(words_typed), 0) AS INTEGER) FROM typing_sessions",
+            "SELECT CAST(COALESCE(SUM(words_typed), 0) AS INTEGER) FROM typing_sessions WHERE words_typed >= 5 AND source NOT IN ('read', 'reader')",
             [],
             |row| row.get(0),
         )?;
         let existing_achievements = load_achievement_keys(&tx)?;
         let newly_earned_achievements = build_new_achievements(
             session,
+            safe_wpm,
+            safe_accuracy,
             total_words_after,
             &existing_achievements,
             &session.end_time,
@@ -1236,6 +1252,11 @@ impl Database {
         }
 
         tx.commit()?;
+
+        let mut deep_analytics = finalized.deep_analytics.clone();
+        deep_analytics.rhythm_score = safe_rhythm;
+        deep_analytics.focus_score = safe_focus;
+        deep_analytics.cadence_cv = safe_cadence_cv;
 
         let profile = build_profile_progress(total_xp, streak_days, remaining_rested_words);
         Ok(SessionSummaryResponse {
@@ -1250,7 +1271,7 @@ impl Database {
             unlocked_rewards: reward_messages(level_before, level_after),
             newly_earned_achievements,
             profile,
-            deep_analytics: finalized.deep_analytics.clone(),
+            deep_analytics,
             session_point: SessionPoint {
                 id: session_id,
                 book_id: session.book_id,
@@ -1261,11 +1282,11 @@ impl Database {
                 duration_seconds: session.duration_seconds,
                 words_typed: session.words_typed,
                 chars_typed: session.chars_typed,
-                wpm: session.wpm,
-                accuracy: session.accuracy,
+                wpm: safe_wpm,
+                accuracy: safe_accuracy,
                 xp_gained,
-                rhythm_score: finalized.deep_analytics.rhythm_score,
-                focus_score: finalized.deep_analytics.focus_score,
+                rhythm_score: safe_rhythm,
+                focus_score: safe_focus,
             },
         })
     }
@@ -1297,8 +1318,8 @@ impl Database {
                     row.get::<_, i64>(0)?,
                     row.get::<_, i64>(1)?,
                     row.get::<_, i64>(2)?,
-                    row.get::<_, f64>(3)?,
-                    row.get::<_, f64>(4)?,
+                    sanitize_float(row.get::<_, f64>(3)?, 0.0).max(0.0),
+                    sanitize_float(row.get::<_, f64>(4)?, 100.0).clamp(0.0, 100.0),
                     row.get::<_, i64>(5)?,
                 ))
             },
@@ -1307,28 +1328,52 @@ impl Database {
         let mut history_stmt = conn.prepare(
             r#"
             SELECT
-                substr(start_time, 1, 10) AS day,
-                AVG(wpm),
-                AVG(accuracy),
-                COUNT(*),
-                CAST(COALESCE(SUM(words_typed), 0) AS INTEGER)
+                start_time,
+                wpm,
+                accuracy,
+                words_typed
             FROM typing_sessions
             WHERE words_typed >= 5 AND source NOT IN ('read', 'reader')
-            GROUP BY substr(start_time, 1, 10)
-            ORDER BY day ASC
             "#,
         )?;
-        let history = history_stmt
-            .query_map([], |row| {
-                Ok(crate::models::DailyMetric {
-                    day: row.get(0)?,
-                    wpm: row.get(1)?,
-                    accuracy: row.get(2)?,
-                    sessions: row.get(3)?,
-                    words_typed: row.get(4)?,
-                })
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut history_buckets: BTreeMap<String, (f64, f64, i64, i64)> = BTreeMap::new();
+        let history_rows = history_stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, f64>(1)?,
+                row.get::<_, f64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+        for row in history_rows {
+            let (start_time, wpm, accuracy, words_typed) = row?;
+            let day = local_day_from_timestamp(&start_time);
+            let entry = history_buckets.entry(day).or_insert((0.0, 0.0, 0, 0));
+            entry.0 += sanitize_float(wpm, 0.0);
+            entry.1 += sanitize_float(accuracy, 0.0);
+            entry.2 += 1;
+            entry.3 += words_typed;
+        }
+        let history = history_buckets
+            .into_iter()
+            .map(
+                |(day, (sum_wpm, sum_accuracy, count, words_typed))| crate::models::DailyMetric {
+                    day,
+                    wpm: if count > 0 {
+                        sum_wpm / count as f64
+                    } else {
+                        0.0
+                    },
+                    accuracy: if count > 0 {
+                        sum_accuracy / count as f64
+                    } else {
+                        100.0
+                    },
+                    sessions: count,
+                    words_typed,
+                },
+            )
+            .collect::<Vec<_>>();
 
         let mut session_stmt = conn.prepare(
             r#"
@@ -1369,11 +1414,11 @@ impl Database {
                     duration_seconds: row.get(6)?,
                     words_typed: row.get(7)?,
                     chars_typed: row.get(8)?,
-                    wpm: row.get(9)?,
-                    accuracy: row.get(10)?,
+                    wpm: sanitize_float(row.get::<_, f64>(9)?, 0.0).max(0.0),
+                    accuracy: sanitize_float(row.get::<_, f64>(10)?, 0.0).clamp(0.0, 100.0),
                     xp_gained: row.get(11)?,
-                    rhythm_score: row.get(12)?,
-                    focus_score: row.get(13)?,
+                    rhythm_score: sanitize_float(row.get::<_, f64>(12)?, 0.0).clamp(0.0, 100.0),
+                    focus_score: sanitize_float(row.get::<_, f64>(13)?, 0.0).clamp(0.0, 100.0),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1457,7 +1502,7 @@ impl Database {
                     reader_mode: row.get(3)?,
                     interaction_mode: row.get(4)?,
                     base_font_size: row.get(5)?,
-                    line_height: row.get(6)?,
+                    line_height: sanitize_float(row.get::<_, f64>(6)?, 1.7),
                     tab_to_skip: row.get::<_, i64>(7)? == 1,
                     ignore_quotation_marks: row.get::<_, i64>(8)? == 1,
                     ignored_characters: row.get(9)?,
@@ -1511,7 +1556,7 @@ impl Database {
                 settings.reader_mode,
                 settings.interaction_mode,
                 settings.base_font_size,
-                settings.line_height,
+                sanitize_float(settings.line_height, 1.7),
                 if settings.tab_to_skip { 1 } else { 0 },
                 if settings.ignore_quotation_marks {
                     1
@@ -1536,15 +1581,64 @@ impl Database {
     }
 
     pub fn export_to(&self, destination: &Path) -> Result<()> {
-        if destination.exists() {
-            fs::remove_file(destination)
-                .with_context(|| format!("failed to replace {}", destination.display()))?;
+        let self_canon = canonicalize_for_compare(&self.path);
+        let dest_canon = canonicalize_for_compare(destination);
+        if self_canon == dest_canon {
+            anyhow::bail!("cannot export database over the active database file");
         }
 
+        if let Some(parent) = destination.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).with_context(|| {
+                    format!("failed to create export directory {}", parent.display())
+                })?;
+            }
+        }
+
+        let temp_path = unique_sibling_temp_path(destination, "export-tmp");
+        struct TempFileGuard(PathBuf);
+        impl Drop for TempFileGuard {
+            fn drop(&mut self) {
+                let _ = fs::remove_file(&self.0);
+            }
+        }
+        let guard = TempFileGuard(temp_path.clone());
+
         let conn = self.connection()?;
-        let quoted = destination.to_string_lossy().replace('\'', "''");
-        conn.execute_batch(&format!("VACUUM INTO '{quoted}'"))
+        let temp_path_str = temp_path
+            .to_str()
+            .context("export destination path must be valid UTF-8")?;
+        conn.execute("VACUUM INTO ?1", params![temp_path_str])
             .with_context(|| format!("failed to export database to {}", destination.display()))?;
+        drop(conn);
+
+        #[cfg(target_os = "windows")]
+        {
+            let prev_backup = if destination.exists() {
+                let bak = unique_sibling_temp_path(destination, "export-bak");
+                fs::rename(destination, &bak)
+                    .with_context(|| format!("failed to replace {}", destination.display()))?;
+                Some(bak)
+            } else {
+                None
+            };
+            if let Err(err) = fs::rename(&temp_path, destination) {
+                if let Some(bak) = prev_backup {
+                    let _ = fs::rename(&bak, destination);
+                }
+                return Err(err).with_context(|| {
+                    format!("failed to finalize export to {}", destination.display())
+                });
+            }
+            if let Some(bak) = prev_backup {
+                let _ = fs::remove_file(&bak);
+            }
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        fs::rename(&temp_path, destination)
+            .with_context(|| format!("failed to finalize export to {}", destination.display()))?;
+        std::mem::forget(guard);
         Ok(())
     }
 
@@ -1553,7 +1647,65 @@ impl Database {
             anyhow::bail!("database import source does not exist");
         }
 
-        validate_database_file(source)?;
+        let stage_dir = StageTempDir::new("db-import")?;
+        let staged_source = stage_dir.path.join("staged.sqlite");
+        fs::copy(source, &staged_source).with_context(|| {
+            format!("failed to stage database import from {}", source.display())
+        })?;
+
+        let source_wal = sibling_path_with_suffix(source, "-wal");
+        let has_wal = source_wal.exists();
+        if has_wal {
+            fs::copy(&source_wal, stage_dir.path.join("staged.sqlite-wal")).with_context(|| {
+                format!(
+                    "failed to stage WAL sidecar from {}",
+                    source_wal.display()
+                )
+            })?;
+        }
+
+        let metadata = fs::metadata(&staged_source)
+            .with_context(|| format!("failed to validate database at {}", source.display()))?;
+        if metadata.len() == 0 {
+            anyhow::bail!(
+                "failed to validate database at {}: database file is empty",
+                source.display()
+            );
+        }
+
+        {
+            let staged_conn = Connection::open(&staged_source)
+                .with_context(|| format!("failed to validate database at {}", source.display()))?;
+            if has_wal {
+                staged_conn
+                    .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                    .with_context(|| {
+                        format!("failed to validate database at {}", source.display())
+                    })?;
+            }
+            validate_open_connection(&staged_conn, source)?;
+        }
+
+        let staged_db = Database {
+            path: staged_source.clone(),
+        };
+        staged_db
+            .init()
+            .context("failed to initialize imported database schema")?;
+        staged_db
+            .list_books()
+            .context("failed to verify imported books table")?;
+        staged_db
+            .get_settings()
+            .context("failed to verify imported settings table")?;
+        staged_db
+            .analytics()
+            .context("failed to verify imported analytics")?;
+
+        let clean_staged = stage_dir.path.join("clean.sqlite");
+        staged_db
+            .export_to(&clean_staged)
+            .context("failed to compact staged import database")?;
 
         let backup_path = sibling_path_with_suffix(&self.path, ".import-backup");
         let had_existing_database = self.path.exists();
@@ -1563,19 +1715,15 @@ impl Database {
         }
 
         let import_result = (|| -> Result<()> {
-            remove_database_sidecars(&self.path);
-            if self.path.exists() {
-                fs::remove_file(&self.path)
-                    .with_context(|| format!("failed to replace {}", self.path.display()))?;
-            }
-            fs::copy(source, &self.path)
-                .with_context(|| format!("failed to import database from {}", source.display()))?;
+            replace_database_online(&clean_staged, &self.path).with_context(|| {
+                format!("failed to import database from {}", source.display())
+            })?;
             self.init()
         })();
 
         if let Err(import_error) = import_result {
             if had_existing_database {
-                restore_database_from_backup(&self.path, &backup_path).with_context(|| {
+                replace_database_online(&backup_path, &self.path).with_context(|| {
                     format!(
                         "database import failed and backup restore also failed after: {import_error:#}"
                     )
@@ -1674,9 +1822,9 @@ impl Database {
                             &serde_json::from_str::<Vec<TransitionStat>>(&row.get::<_, String>(4)?)
                                 .unwrap_or_default(),
                         ),
-                        rhythm_score: row.get(5)?,
-                        cadence_cv: row.get(6)?,
-                        focus_score: row.get(7)?,
+                        rhythm_score: sanitize_float(row.get::<_, f64>(5)?, 0.0).clamp(0.0, 100.0),
+                        cadence_cv: sanitize_float(row.get::<_, f64>(6)?, 0.0).max(0.0),
+                        focus_score: sanitize_float(row.get::<_, f64>(7)?, 0.0).clamp(0.0, 100.0),
                         active_typing_seconds: row.get(8)?,
                         key_accuracies: serde_json::from_str::<Vec<crate::models::KeyAccuracy>>(
                             &row.get::<_, String>(9)?,
@@ -1804,12 +1952,15 @@ fn map_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
     let read_index: i64 = row.get(8)?;
     let read_chapter: i64 = row.get(9)?;
     let total_chars: i64 = row.get(10)?;
-    let raw_type_progress: f64 = row.get(14).unwrap_or(0.0);
-    let raw_read_progress: f64 = row.get(15).unwrap_or(0.0);
+    let average_wpm = sanitize_float(row.get(12)?, 0.0);
+    let raw_type_progress = sanitize_float(row.get(14).unwrap_or(0.0), 0.0);
+    let raw_read_progress = sanitize_float(row.get(15).unwrap_or(0.0), 0.0);
 
     let type_progress = if raw_type_progress > 0.0 {
         raw_type_progress.clamp(0.0, 1.0)
-    } else if total_chars > 0 && current_chapter == 0 && current_index > 0 {
+    } else if total_chars > 0 && current_chapter > 0 {
+        ((current_index.max(0) as f64 / total_chars as f64).max(0.01)).clamp(0.0, 1.0)
+    } else if total_chars > 0 && current_index > 0 {
         (current_index as f64 / total_chars as f64).clamp(0.0, 1.0)
     } else {
         0.0
@@ -1817,7 +1968,9 @@ fn map_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
 
     let read_progress = if raw_read_progress > 0.0 {
         raw_read_progress.clamp(0.0, 1.0)
-    } else if total_chars > 0 && read_chapter == 0 && read_index > 0 {
+    } else if total_chars > 0 && read_chapter > 0 {
+        ((read_index.max(0) as f64 / total_chars as f64).max(0.01)).clamp(0.0, 1.0)
+    } else if total_chars > 0 && read_index > 0 {
         (read_index as f64 / total_chars as f64).clamp(0.0, 1.0)
     } else {
         0.0
@@ -1838,7 +1991,7 @@ fn map_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
         read_progress,
         total_chars,
         pinned: row.get::<_, i64>(11)? == 1,
-        average_wpm: row.get(12)?,
+        average_wpm,
         added_at: row.get(13)?,
     })
 }
@@ -1869,6 +2022,8 @@ fn load_achievement_keys(conn: &Connection) -> Result<HashSet<String>> {
 
 fn build_new_achievements(
     session: &TypingSessionInput,
+    safe_wpm: f64,
+    safe_accuracy: f64,
     total_words_after: i64,
     existing: &HashSet<String>,
     earned_at: &str,
@@ -1883,7 +2038,7 @@ fn build_new_achievements(
 
     let mut keys = Vec::<String>::new();
     for threshold in speed_thresholds {
-        if session.wpm >= threshold as f64 {
+        if safe_wpm >= threshold as f64 {
             keys.push(format!("speed-{threshold}"));
         }
     }
@@ -1897,7 +2052,7 @@ fn build_new_achievements(
             keys.push(format!("words-{threshold}"));
         }
     }
-    if (session.accuracy - 100.0).abs() <= f64::EPSILON {
+    if (safe_accuracy - 100.0).abs() <= f64::EPSILON {
         keys.push("accuracy-100".to_string());
     }
 
@@ -1968,7 +2123,7 @@ fn build_profile_progress(
 
 fn level_from_xp(total_xp: i64) -> i64 {
     let mut level = 1_i64;
-    while xp_threshold_for_level(level + 1) <= total_xp {
+    while level < 10_000 && xp_threshold_for_level(level + 1) <= total_xp {
         level += 1;
     }
     level
@@ -2030,28 +2185,179 @@ fn reward_messages(level_before: i64, level_after: i64) -> Vec<String> {
         .collect()
 }
 
-fn validate_database_file(path: &Path) -> Result<()> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .with_context(|| format!("failed to open database at {}", path.display()))?;
-    conn.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))
-        .with_context(|| format!("failed to validate database at {}", path.display()))?;
-    Ok(())
-}
-
-fn restore_database_from_backup(target: &Path, backup: &Path) -> Result<()> {
-    remove_database_sidecars(target);
-    if target.exists() {
-        fs::remove_file(target)
-            .with_context(|| format!("failed to replace {}", target.display()))?;
+fn sanitize_float(value: f64, fallback: f64) -> f64 {
+    if value.is_finite() {
+        value
+    } else {
+        fallback
     }
-    fs::copy(backup, target)
-        .with_context(|| format!("failed to restore database from {}", backup.display()))?;
+}
+
+fn sanitize_progress(value: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn local_day_from_timestamp(timestamp: &str) -> String {
+    if let Ok(dt) = DateTime::parse_from_rfc3339(timestamp) {
+        return dt.with_timezone(&Local).format("%Y-%m-%d").to_string();
+    }
+    timestamp.get(..10).unwrap_or("").to_string()
+}
+
+fn canonicalize_for_compare(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        let resolved_parent = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        if let Ok(canon_parent) = fs::canonicalize(resolved_parent) {
+            return canon_parent.join(name);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn unique_sibling_temp_path(path: &Path, label: &str) -> PathBuf {
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    sibling_path_with_suffix(path, &format!(".{label}-{}-{nanos}-{seq}", std::process::id()))
+}
+
+struct StageTempDir {
+    path: PathBuf,
+}
+
+impl StageTempDir {
+    fn new(label: &str) -> Result<Self> {
+        static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
+        let seq = STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "typeread-{label}-{}-{nanos}-{seq}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path)
+            .with_context(|| format!("failed to create staging directory {}", path.display()))?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for StageTempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn validate_open_connection(conn: &Connection, source_label: &Path) -> Result<()> {
+    let quick_check: String = conn
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .with_context(|| format!("failed to validate database at {}", source_label.display()))?;
+    if !quick_check.eq_ignore_ascii_case("ok") {
+        anyhow::bail!(
+            "failed to validate database at {}: integrity check returned {}",
+            source_label.display(),
+            quick_check
+        );
+    }
+
+    let mut table_stmt = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .with_context(|| format!("failed to validate database at {}", source_label.display()))?;
+    let tables: HashSet<String> = table_stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .with_context(|| format!("failed to validate database at {}", source_label.display()))?
+        .collect::<std::result::Result<HashSet<_>, _>>()
+        .with_context(|| format!("failed to validate database at {}", source_label.display()))?;
+
+    let required_schema: &[(&str, &[&str])] = &[
+        ("books", &["id", "title", "path", "format", "added_at"]),
+        ("typing_sessions", &["id", "words_typed", "wpm", "accuracy"]),
+        ("settings", &["id", "theme"]),
+        ("profile_progress", &["id", "total_xp"]),
+    ];
+
+    for (table, required_cols) in required_schema {
+        if !tables.contains(*table) {
+            anyhow::bail!(
+                "failed to validate database at {}: missing required table '{}'",
+                source_label.display(),
+                table
+            );
+        }
+        let mut col_stmt = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .with_context(|| {
+                format!("failed to validate database at {}", source_label.display())
+            })?;
+        let cols: HashSet<String> = col_stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .with_context(|| {
+                format!("failed to validate database at {}", source_label.display())
+            })?
+            .collect::<std::result::Result<HashSet<_>, _>>()
+            .with_context(|| {
+                format!("failed to validate database at {}", source_label.display())
+            })?;
+        for col in *required_cols {
+            if !cols.contains(*col) {
+                anyhow::bail!(
+                    "failed to validate database at {}: table '{}' is missing required column '{}'",
+                    source_label.display(),
+                    table,
+                    col
+                );
+            }
+        }
+    }
+
     Ok(())
 }
 
-fn remove_database_sidecars(path: &Path) {
-    let _ = fs::remove_file(sibling_path_with_suffix(path, "-wal"));
-    let _ = fs::remove_file(sibling_path_with_suffix(path, "-shm"));
+fn remove_file_if_within_app_subdir(db_path: &Path, subdir: &str, target: &str) {
+    let Some(base_dir) = db_path.parent() else {
+        return;
+    };
+    let Ok(allowed_dir) = base_dir.join(subdir).canonicalize() else {
+        return;
+    };
+    let Ok(canonical_target) = Path::new(target).canonicalize() else {
+        return;
+    };
+    if canonical_target.starts_with(&allowed_dir) && canonical_target.is_file() {
+        let _ = fs::remove_file(&canonical_target);
+    }
+}
+
+fn replace_database_online(source: &Path, target: &Path) -> Result<()> {
+    let src_conn = Connection::open(source)
+        .with_context(|| format!("failed to open source database {}", source.display()))?;
+    let mut dst_conn = Connection::open(target)
+        .with_context(|| format!("failed to open target database {}", target.display()))?;
+    dst_conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    {
+        let backup = Backup::new(&src_conn, &mut dst_conn)
+            .with_context(|| format!("failed to initialize SQLite backup into {}", target.display()))?;
+        backup
+            .run_to_completion(100, std::time::Duration::from_millis(10), None)
+            .with_context(|| format!("failed to copy database pages into {}", target.display()))?;
+    }
+    let _ = dst_conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    Ok(())
 }
 
 fn sibling_path_with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -2317,5 +2623,812 @@ mod tests {
         let reopened = Database::new(&db_path)?;
         assert_eq!(reopened.get_settings()?.effects_intensity, "subtle");
         Ok(())
+    }
+
+    #[test]
+    fn legacy_v1_schema_upgrades_preserving_books_settings_and_sessions() -> Result<()> {
+        let temp = TestDir::new("legacy-v1-upgrade")?;
+        let db_path = temp.db_path("typeread.sqlite");
+
+        {
+            let conn = Connection::open(&db_path)?;
+            conn.execute_batch(
+                r#"
+                PRAGMA foreign_keys = OFF;
+                PRAGMA user_version = 0;
+
+                CREATE TABLE books (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    author TEXT,
+                    path TEXT NOT NULL UNIQUE,
+                    format TEXT NOT NULL,
+                    cover_path TEXT,
+                    current_index INTEGER NOT NULL DEFAULT 0,
+                    current_chapter INTEGER NOT NULL DEFAULT 0,
+                    total_chars INTEGER NOT NULL DEFAULT 0,
+                    added_at TEXT NOT NULL
+                );
+
+                CREATE TABLE typing_sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    book_id INTEGER NOT NULL REFERENCES books(id),
+                    source TEXT NOT NULL DEFAULT 'book',
+                    source_label TEXT NOT NULL DEFAULT '',
+                    start_time TEXT NOT NULL,
+                    end_time TEXT NOT NULL,
+                    words_typed INTEGER NOT NULL DEFAULT 0,
+                    chars_typed INTEGER NOT NULL DEFAULT 0,
+                    errors INTEGER NOT NULL DEFAULT 0,
+                    wpm REAL NOT NULL DEFAULT 0,
+                    accuracy REAL NOT NULL DEFAULT 0,
+                    duration_seconds INTEGER NOT NULL DEFAULT 0,
+                    xp_gained INTEGER NOT NULL DEFAULT 0,
+                    rhythm_score REAL NOT NULL DEFAULT 0,
+                    focus_score REAL NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE session_analytics (
+                    session_id INTEGER PRIMARY KEY,
+                    macro_wpm_json TEXT NOT NULL DEFAULT '[]'
+                );
+
+                CREATE TABLE profile_progress (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    total_xp INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE achievements (
+                    achievement_key TEXT PRIMARY KEY,
+                    earned_at TEXT NOT NULL
+                );
+
+                CREATE TABLE settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    theme TEXT NOT NULL,
+                    type_font TEXT NOT NULL,
+                    reader_mode TEXT NOT NULL,
+                    interaction_mode TEXT NOT NULL,
+                    enter_to_skip INTEGER NOT NULL DEFAULT 0
+                );
+
+                INSERT INTO books (id, title, author, path, format, current_index, current_chapter, total_chars, added_at)
+                VALUES (1, 'Legacy Novel', 'Ada', '/tmp/legacy.epub', 'epub', 250, 0, 1000, '2025-01-01T00:00:00Z');
+
+                INSERT INTO typing_sessions (id, book_id, source, source_label, start_time, end_time, words_typed, chars_typed, errors, wpm, accuracy, duration_seconds, xp_gained, rhythm_score, focus_score)
+                VALUES
+                    (1, 1, 'book', 'Legacy Novel', '2025-01-02T10:00:00Z', '2025-01-02T10:02:00Z', 120, 600, 2, 60.0, 99.6, 120, 180, 92.0, 98.0),
+                    (2, -1, 'type-test', 'Quick Test', '2025-01-03T10:00:00Z', '2025-01-03T10:01:00Z', 50, 250, 1, 50.0, 99.0, 60, 0, 88.0, 100.0);
+
+                INSERT INTO session_analytics (session_id, macro_wpm_json) VALUES (1, '[]');
+                INSERT INTO profile_progress (id, total_xp) VALUES (1, 1500);
+                INSERT INTO settings (id, theme, type_font, reader_mode, interaction_mode, enter_to_skip)
+                VALUES (1, 'catppuccin-macchiato', 'fira-code', 'scroll', 'read', 0);
+                "#,
+            )?;
+        }
+
+        let db = Database::new(&db_path)?;
+        let books = db.list_books()?;
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0].title, "Legacy Novel");
+        assert!(!books[0].pinned);
+        assert_eq!(books[0].read_index, 0);
+        assert_eq!(books[0].read_chapter, 0);
+        assert!((books[0].type_progress - 0.25).abs() < 1e-6);
+
+        let settings = db.get_settings()?;
+        assert_eq!(settings.theme, "frosted-glass");
+        assert_eq!(settings.font, "fira-code");
+        assert_eq!(settings.read_font, "inter");
+        assert!(!settings.tab_to_skip);
+        assert_eq!(settings.effects_intensity, "full");
+
+        let conn = db.connection()?;
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        assert_eq!(version, 2);
+
+        let migrated_null_book_id: Option<i64> = conn.query_row(
+            "SELECT book_id FROM typing_sessions WHERE id = 2",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(migrated_null_book_id, None);
+
+        let has_enter_to_skip: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('settings') WHERE name = 'enter_to_skip'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(has_enter_to_skip, 0);
+
+        let summary = db.analytics()?;
+        assert_eq!(summary.sessions, 2);
+        assert_eq!(summary.total_words_typed, 170);
+        assert_eq!(summary.profile.total_xp, 1500);
+        Ok(())
+    }
+
+    #[test]
+    fn app_settings_json_deserializes_legacy_payload_without_effects_intensity() {
+        let legacy_json = r##"{
+            "theme": "dracula",
+            "font": "jetbrains-mono",
+            "readFont": "inter",
+            "readerMode": "spread",
+            "interactionMode": "type",
+            "baseFontSize": 18,
+            "lineHeight": 1.7,
+            "tabToSkip": true,
+            "ignoreQuotationMarks": false,
+            "ignoredCharacters": "",
+            "focusMode": true,
+            "keyboardLayout": "qwerty-us",
+            "customKeyboardLayout": "",
+            "smoothCaret": false,
+            "typeTestDuration": 60,
+            "versusBotCpm": 300,
+            "practiceWordBankType": "easy",
+            "errorColor": "#ed8796",
+            "successColor": "#a6da95"
+        }"##;
+
+        let parsed: AppSettings =
+            serde_json::from_str(legacy_json).expect("legacy AppSettings JSON should deserialize");
+        assert_eq!(parsed.theme, "dracula");
+        assert_eq!(parsed.effects_intensity, "full");
+    }
+
+    #[test]
+    fn clear_session_history_and_delete_library_preserve_settings_and_clean_files() -> Result<()> {
+        let temp = TestDir::new("clear-and-delete")?;
+        let db = Database::new(temp.db_path("typeread.sqlite"))?;
+
+        let mut custom_settings = db.get_settings()?;
+        custom_settings.theme = "nord".to_string();
+        db.save_settings(&custom_settings)?;
+
+        let covers_dir = temp.path.join("covers");
+        fs::create_dir_all(&covers_dir)?;
+        let shared_cover = covers_dir.join("shared_cover.png");
+        let unique_cover = covers_dir.join("unique_cover.png");
+        let outside_file = temp.db_path("outside_secret.png");
+        fs::write(&shared_cover, b"png1")?;
+        fs::write(&unique_cover, b"png2")?;
+        fs::write(&outside_file, b"keep")?;
+
+        let b1 = db.upsert_book(
+            "Book One",
+            None,
+            "/tmp/b1.epub",
+            "epub",
+            Some(&shared_cover.to_string_lossy()),
+            500,
+        )?;
+        let b2 = db.upsert_book(
+            "Book Two",
+            None,
+            "/tmp/b2.epub",
+            "epub",
+            Some(&shared_cover.to_string_lossy()),
+            500,
+        )?;
+        let b3 = db.upsert_book(
+            "Book Three",
+            None,
+            "/tmp/b3.epub",
+            "epub",
+            Some(&unique_cover.to_string_lossy()),
+            500,
+        )?;
+
+        let context = SessionContext {
+            book_id: Some(b1.id),
+            source: "book".to_string(),
+            source_label: "Book One".to_string(),
+            keyboard_layout: crate::models::KeyboardLayoutDefinition {
+                id: "qwerty-us".to_string(),
+                name: "QWERTY".to_string(),
+                rows: vec![],
+            },
+        };
+        let finalized = FinalizedAnalytics {
+            deep_analytics: DeepAnalytics {
+                macro_wpm: vec![],
+                macro_accuracy: vec![],
+                recent_wpm: vec![],
+                confusion_pairs: vec![],
+                transitions: crate::models::TransitionGroups::default(),
+                rhythm_score: 95.0,
+                cadence_cv: 0.05,
+                focus_score: 100.0,
+                active_typing_seconds: 60,
+                key_accuracies: vec![],
+            },
+            transition_stats: vec![],
+            endurance_segments: 0,
+        };
+        let session = TypingSessionInput {
+            book_id: Some(b1.id),
+            source: "book".to_string(),
+            source_label: "Book One".to_string(),
+            start_time: "2026-04-26T10:00:00Z".to_string(),
+            end_time: "2026-04-26T10:01:00Z".to_string(),
+            words_typed: 100,
+            chars_typed: 500,
+            errors: 0,
+            wpm: 100.0,
+            accuracy: 100.0,
+            duration_seconds: 60,
+        };
+        db.finalize_session(&session, &context, &finalized)?;
+
+        // Delete b1: shared cover must remain because b2 still references it
+        db.delete_book(b1.id)?;
+        assert!(shared_cover.exists());
+        assert_eq!(db.list_books()?.len(), 2);
+
+        // Delete b3: unique cover must be removed
+        db.delete_book(b3.id)?;
+        assert!(!unique_cover.exists());
+
+        // Clear session history: books & settings stay, XP/sessions/achievements reset
+        db.clear_session_history()?;
+        let analytics = db.analytics()?;
+        assert_eq!(analytics.sessions, 0);
+        assert_eq!(analytics.profile.total_xp, 0);
+        assert_eq!(analytics.profile.streak_days, 0);
+        assert_eq!(analytics.profile.rested_words_available, 100);
+        assert!(analytics.achievements.is_empty());
+        assert_eq!(db.list_books()?.len(), 1);
+        assert_eq!(db.get_settings()?.theme, "nord");
+
+        // Also verify out-of-scope cover paths cannot be deleted
+        let b_outside = db.upsert_book(
+            "Outside Book",
+            None,
+            "/tmp/outside.epub",
+            "epub",
+            Some(&outside_file.to_string_lossy()),
+            100,
+        )?;
+        db.delete_book(b_outside.id)?;
+        assert!(outside_file.exists(), "files outside covers_dir must never be deleted");
+
+        // Re-seed session & delete library: removes b2 & shared_cover, preserves settings
+        let b2_check = db.get_book(b2.id)?.expect("b2 exists");
+        assert_eq!(b2_check.title, "Book Two");
+        db.delete_library()?;
+        assert!(db.list_books()?.is_empty());
+        assert!(!shared_cover.exists());
+        assert_eq!(db.get_settings()?.theme, "nord");
+        Ok(())
+    }
+
+    #[test]
+    fn gain_one_level_and_xp_progression_match_frontend_formulas() -> Result<()> {
+        let temp = TestDir::new("gain-level")?;
+        let db = Database::new(temp.db_path("typeread.sqlite"))?;
+
+        for expected_level in 2..=16 {
+            db.gain_one_level()?;
+            let profile = db.analytics()?.profile;
+            assert_eq!(profile.level, expected_level);
+            assert_eq!(profile.total_xp, xp_threshold_for_level(expected_level));
+        }
+
+        // Verify exact formula parity with src/lib/progression.ts for levels 1..=150
+        for lvl in 1..=150 {
+            let expected_xp = if lvl <= 1 {
+                0
+            } else {
+                (1000.0 * (lvl as f64).powf(1.5)).round() as i64
+            };
+            assert_eq!(xp_threshold_for_level(lvl), expected_xp);
+            assert_eq!(level_from_xp(expected_xp), lvl);
+            if expected_xp > 0 {
+                assert_eq!(level_from_xp(expected_xp - 1), lvl - 1);
+            }
+        }
+
+        assert_eq!(title_for_level(1), "Initiate");
+        assert_eq!(title_for_level(10), "Scribe");
+        assert_eq!(title_for_level(25), "Archivist");
+        assert_eq!(title_for_level(50), "Lexicon");
+        assert_eq!(title_for_level(100), "Grandmaster");
+        assert_eq!(reward_messages(1, 2), vec!["Custom correct colors unlocked"]);
+        assert_eq!(reward_messages(9, 10).len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn finalize_session_computes_xp_rested_words_streaks_and_achievements() -> Result<()> {
+        let temp = TestDir::new("session-math")?;
+        let db = Database::new(temp.db_path("typeread.sqlite"))?;
+        let book = db.upsert_book("Test Book", None, "/tmp/test.txt", "txt", None, 2000)?;
+
+        let context = SessionContext {
+            book_id: Some(book.id),
+            source: "book".to_string(),
+            source_label: "Test Book".to_string(),
+            keyboard_layout: crate::models::KeyboardLayoutDefinition {
+                id: "qwerty-us".to_string(),
+                name: "QWERTY".to_string(),
+                rows: vec![],
+            },
+        };
+        let high_rhythm_finalized = FinalizedAnalytics {
+            deep_analytics: DeepAnalytics {
+                macro_wpm: vec![],
+                macro_accuracy: vec![],
+                recent_wpm: vec![],
+                confusion_pairs: vec![],
+                transitions: crate::models::TransitionGroups::default(),
+                rhythm_score: 92.0,
+                cadence_cv: 0.08,
+                focus_score: 100.0,
+                active_typing_seconds: 60,
+                key_accuracies: vec![],
+            },
+            transition_stats: vec![],
+            endurance_segments: 1,
+        };
+
+        // Anchor timestamps to local noon so the test is deterministic in every timezone
+        let local_offset = *Local::now().offset();
+        let day1_start = NaiveDate::from_ymd_opt(2026, 4, 26)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_local_timezone(local_offset)
+            .single()
+            .unwrap()
+            .to_rfc3339();
+        let day1_end = NaiveDate::from_ymd_opt(2026, 4, 26)
+            .unwrap()
+            .and_hms_opt(12, 1, 0)
+            .unwrap()
+            .and_local_timezone(local_offset)
+            .single()
+            .unwrap()
+            .to_rfc3339();
+        let day1_p_start = NaiveDate::from_ymd_opt(2026, 4, 26)
+            .unwrap()
+            .and_hms_opt(13, 0, 0)
+            .unwrap()
+            .and_local_timezone(local_offset)
+            .single()
+            .unwrap()
+            .to_rfc3339();
+        let day1_p_end = NaiveDate::from_ymd_opt(2026, 4, 26)
+            .unwrap()
+            .and_hms_opt(13, 1, 0)
+            .unwrap()
+            .and_local_timezone(local_offset)
+            .single()
+            .unwrap()
+            .to_rfc3339();
+        let day2_start = NaiveDate::from_ymd_opt(2026, 4, 27)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_local_timezone(local_offset)
+            .single()
+            .unwrap()
+            .to_rfc3339();
+        let day2_end = NaiveDate::from_ymd_opt(2026, 4, 27)
+            .unwrap()
+            .and_hms_opt(12, 1, 0)
+            .unwrap()
+            .and_local_timezone(local_offset)
+            .single()
+            .unwrap()
+            .to_rfc3339();
+
+        // Day 1: 40 words, 100% acc (2.0), cadence >=90 (1.15), endurance 1 (1.05) -> mult = 2.415
+        // base_xp = round(40 * 2.415) = 97, rested_bonus = 97 -> 194 XP, rested left = 60
+        let s1 = TypingSessionInput {
+            book_id: Some(book.id),
+            source: "book".to_string(),
+            source_label: "Test Book".to_string(),
+            start_time: day1_start,
+            end_time: day1_end,
+            words_typed: 40,
+            chars_typed: 200,
+            errors: 0,
+            wpm: 75.0,
+            accuracy: 100.0,
+            duration_seconds: 60,
+        };
+        let r1 = db.finalize_session(&s1, &context, &high_rhythm_finalized)?;
+        assert_eq!(r1.xp_gained, 194);
+        assert_eq!(r1.rested_bonus_xp, 97);
+        assert_eq!(r1.profile.streak_days, 1);
+        assert_eq!(r1.profile.rested_words_available, 60);
+        let keys1: HashSet<_> = r1
+            .newly_earned_achievements
+            .iter()
+            .map(|a| a.key.as_str())
+            .collect();
+        assert!(keys1.contains("speed-30"));
+        assert!(keys1.contains("speed-50"));
+        assert!(keys1.contains("speed-70"));
+        assert!(keys1.contains("duration-1"));
+        assert!(keys1.contains("accuracy-100"));
+
+        // Practice session (book_id: None) grants 0 XP and preserves rested words
+        let practice = TypingSessionInput {
+            book_id: None,
+            source: "type-test".to_string(),
+            source_label: "Type Test".to_string(),
+            start_time: day1_p_start,
+            end_time: day1_p_end,
+            words_typed: 60,
+            chars_typed: 300,
+            errors: 3,
+            wpm: 60.0,
+            accuracy: 98.0,
+            duration_seconds: 60,
+        };
+        let rp = db.finalize_session(&practice, &context, &high_rhythm_finalized)?;
+        assert_eq!(rp.xp_gained, 0);
+        assert_eq!(rp.profile.rested_words_available, 60);
+        assert_eq!(rp.profile.streak_days, 1);
+
+        // Next consecutive day refills rested words to 100 and increments streak to 2
+        let s2 = TypingSessionInput {
+            book_id: Some(book.id),
+            source: "book".to_string(),
+            source_label: "Test Book".to_string(),
+            start_time: day2_start,
+            end_time: day2_end,
+            words_typed: 10,
+            chars_typed: 50,
+            errors: 2,
+            wpm: 40.0,
+            accuracy: 95.0,
+            duration_seconds: 60,
+        };
+        let r2 = db.finalize_session(&s2, &context, &high_rhythm_finalized)?;
+        assert_eq!(r2.profile.streak_days, 2);
+        assert_eq!(r2.profile.rested_words_available, 90);
+
+        // Streak boundary helper checks
+        assert_eq!(next_streak_days(None, "2026-04-26", 0), 1);
+        assert_eq!(next_streak_days(Some("2026-04-26"), "2026-04-26", 4), 4);
+        assert_eq!(next_streak_days(Some("2026-04-26"), "2026-04-27", 4), 5);
+        assert_eq!(next_streak_days(Some("2026-04-26"), "2026-04-28", 4), 1);
+        assert_eq!(next_streak_days(Some("2026-04-26"), "2026-04-25", 4), 1);
+        assert_eq!(next_streak_days(Some("2026-04-26"), "bad-date", 4), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn export_to_overwrites_existing_destination_cleanly() -> Result<()> {
+        let temp = TestDir::new("export-overwrite")?;
+        let db = Database::new(temp.db_path("main.sqlite"))?;
+        db.upsert_book("Exported", None, "/tmp/e.txt", "txt", None, 42)?;
+
+        let dest = temp.db_path("backup.sqlite");
+        fs::write(&dest, b"stale garbage")?;
+        db.export_to(&dest)?;
+
+        let reimported = Database::new(&dest)?;
+        let books = reimported.list_books()?;
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0].title, "Exported");
+        Ok(())
+    }
+
+    #[test]
+    fn import_from_rejects_zero_byte_unrelated_and_incompatible_databases() -> Result<()> {
+        let temp = TestDir::new("import-validation")?;
+        let db = Database::new(temp.db_path("app.sqlite"))?;
+        db.upsert_book("Keep Me", None, "/tmp/keep.txt", "txt", None, 10)?;
+
+        // 1. 0-byte file
+        let zero_db = temp.db_path("zero.sqlite");
+        fs::write(&zero_db, b"")?;
+        let err_zero = db.import_from(&zero_db).expect_err("0-byte file must fail");
+        assert!(err_zero.to_string().contains("failed to validate database"));
+        assert_eq!(db.list_books()?.len(), 1);
+        assert_eq!(db.list_books()?[0].title, "Keep Me");
+
+        // 2. Unrelated SQLite DB
+        let unrelated_db = temp.db_path("unrelated.sqlite");
+        {
+            let conn = Connection::open(&unrelated_db)?;
+            conn.execute_batch("CREATE TABLE unrelated (id INTEGER PRIMARY KEY);")?;
+        }
+        let err_unrelated = db
+            .import_from(&unrelated_db)
+            .expect_err("unrelated sqlite db must fail");
+        assert!(err_unrelated
+            .to_string()
+            .contains("failed to validate database"));
+        assert_eq!(db.list_books()?[0].title, "Keep Me");
+
+        // 3. Incompatible books schema
+        let bad_schema_db = temp.db_path("bad_schema.sqlite");
+        {
+            let conn = Connection::open(&bad_schema_db)?;
+            conn.execute_batch(
+                r#"
+                CREATE TABLE books (wrong_col TEXT);
+                CREATE TABLE typing_sessions (id INTEGER);
+                CREATE TABLE settings (id INTEGER);
+                CREATE TABLE profile_progress (id INTEGER);
+                "#,
+            )?;
+        }
+        let err_schema = db
+            .import_from(&bad_schema_db)
+            .expect_err("incompatible books schema must fail");
+        assert!(err_schema
+            .to_string()
+            .contains("failed to validate database"));
+        assert_eq!(db.list_books()?[0].title, "Keep Me");
+        Ok(())
+    }
+
+    #[test]
+    fn import_from_preserves_uncheckpointed_wal_data() -> Result<()> {
+        let src_dir = TestDir::new("wal-source")?;
+        let src_path = src_dir.db_path("wal_src.sqlite");
+        let src_db = Database::new(&src_path)?;
+        src_db.upsert_book("Committed Book", None, "/tmp/c.txt", "txt", None, 50)?;
+
+        // Keep an active connection open and disable auto-checkpoint so new data stays in -wal
+        let conn = src_db.connection()?;
+        conn.execute_batch("PRAGMA wal_autocheckpoint = 0;")?;
+        conn.execute(
+            "INSERT INTO books (title, author, path, format, total_chars, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params!["Uncheckpointed WAL Book", Option::<String>::None, "/tmp/wal.txt", "txt", 99_i64, "2026-04-26T00:00:00Z"],
+        )?;
+        assert!(sibling_path_with_suffix(&src_path, "-wal").exists());
+
+        let dst_dir = TestDir::new("wal-target")?;
+        let dst_db = Database::new(dst_dir.db_path("target.sqlite"))?;
+        dst_db.import_from(&src_path)?;
+
+        let titles: Vec<String> = dst_db
+            .list_books()?
+            .into_iter()
+            .map(|b| b.title)
+            .collect();
+        assert!(titles.contains(&"Committed Book".to_string()));
+        assert!(titles.contains(&"Uncheckpointed WAL Book".to_string()));
+        drop(conn);
+        Ok(())
+    }
+
+    #[test]
+    fn export_to_rejects_self_path_without_destroying_database() -> Result<()> {
+        let temp = TestDir::new("self-export")?;
+        let db_path = temp.db_path("self.sqlite");
+        let db = Database::new(&db_path)?;
+        db.upsert_book("Important Book", None, "/tmp/imp.txt", "txt", None, 10)?;
+
+        let err = db
+            .export_to(&db_path)
+            .expect_err("exporting over self.path must fail");
+        assert!(err.to_string().contains("active database"));
+        let books = db.list_books()?;
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0].title, "Important Book");
+        Ok(())
+    }
+
+    #[test]
+    fn float_sanitization_and_chapter_progress_fallback() -> Result<()> {
+        let temp = TestDir::new("float-sanitize")?;
+        let db = Database::new(temp.db_path("typeread.sqlite"))?;
+        let book = db.upsert_book("Float Book", None, "/tmp/float.txt", "txt", None, 1000)?;
+
+        db.update_progress(book.id, 0, 0, Some(f64::NAN))?;
+        db.update_read_progress(book.id, 0, 0, Some(f64::INFINITY))?;
+        let loaded = db.get_book(book.id)?.expect("book exists");
+        assert_eq!(loaded.type_progress, 0.0);
+        assert_eq!(loaded.read_progress, 0.0);
+
+        db.update_progress(book.id, 10, 0, Some(f64::NAN))?;
+        db.update_read_progress(book.id, 10, 0, Some(f64::INFINITY))?;
+        let loaded_fallback = db.get_book(book.id)?.expect("book exists");
+        assert!((loaded_fallback.type_progress - 0.01).abs() < 1e-6);
+        assert!((loaded_fallback.read_progress - 0.01).abs() < 1e-6);
+
+        // Chapter > 0 with 0.0 stored progress falls back to non-zero progress
+        db.update_progress(book.id, 0, 2, Some(0.0))?;
+        db.update_read_progress(book.id, 0, 1, Some(0.0))?;
+        let loaded_ch = db.get_book(book.id)?.expect("book exists");
+        assert!(loaded_ch.type_progress > 0.0);
+        assert!(loaded_ch.read_progress > 0.0);
+
+        let context = SessionContext {
+            book_id: Some(book.id),
+            source: "book".to_string(),
+            source_label: "Float Book".to_string(),
+            keyboard_layout: crate::models::KeyboardLayoutDefinition {
+                id: "qwerty-us".to_string(),
+                name: "QWERTY".to_string(),
+                rows: vec![],
+            },
+        };
+        let finalized = FinalizedAnalytics {
+            deep_analytics: DeepAnalytics {
+                macro_wpm: vec![],
+                macro_accuracy: vec![],
+                recent_wpm: vec![],
+                confusion_pairs: vec![],
+                transitions: crate::models::TransitionGroups::default(),
+                rhythm_score: f64::NAN,
+                cadence_cv: f64::NAN,
+                focus_score: f64::NEG_INFINITY,
+                active_typing_seconds: 10,
+                key_accuracies: vec![],
+            },
+            transition_stats: vec![],
+            endurance_segments: 0,
+        };
+        let session = TypingSessionInput {
+            book_id: Some(book.id),
+            source: "book".to_string(),
+            source_label: "Float Book".to_string(),
+            start_time: "2026-04-26T10:00:00Z".to_string(),
+            end_time: "2026-04-26T10:01:00Z".to_string(),
+            words_typed: 10,
+            chars_typed: 50,
+            errors: 0,
+            wpm: f64::NAN,
+            accuracy: f64::INFINITY,
+            duration_seconds: 60,
+        };
+        let res = db.finalize_session(&session, &context, &finalized)?;
+        assert_eq!(res.session_point.wpm, 0.0);
+        assert_eq!(res.session_point.accuracy, 0.0);
+        assert_eq!(res.deep_analytics.rhythm_score, 0.0);
+        assert_eq!(res.deep_analytics.focus_score, 0.0);
+        assert_eq!(res.deep_analytics.cadence_cv, 0.0);
+
+        // Infinite WPM must never unlock speed achievements
+        let inf_session = TypingSessionInput {
+            wpm: f64::INFINITY,
+            accuracy: f64::NAN,
+            ..session
+        };
+        let inf_res = db.finalize_session(&inf_session, &context, &finalized)?;
+        assert_eq!(inf_res.session_point.wpm, 0.0);
+        assert!(
+            !inf_res
+                .newly_earned_achievements
+                .iter()
+                .any(|a| a.key.starts_with("speed-")),
+            "f64::INFINITY wpm must not unlock speed achievements"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn local_day_short_sessions_achievements_and_level_cap() -> Result<()> {
+        let temp = TestDir::new("short-session-and-local")?;
+        let db = Database::new(temp.db_path("typeread.sqlite"))?;
+        let book = db.upsert_book("Streak Book", None, "/tmp/streak.txt", "txt", None, 1000)?;
+
+        // Verify local_day_from_timestamp matches chrono::Local and falls back cleanly
+        let sample_ts = "2026-04-26T23:30:00Z";
+        let expected_local = DateTime::parse_from_rfc3339(sample_ts)
+            .unwrap()
+            .with_timezone(&Local)
+            .format("%Y-%m-%d")
+            .to_string();
+        assert_eq!(local_day_from_timestamp(sample_ts), expected_local);
+        assert_eq!(local_day_from_timestamp("2026-04-26-custom"), "2026-04-26");
+
+        let context = SessionContext {
+            book_id: Some(book.id),
+            source: "book".to_string(),
+            source_label: "Streak Book".to_string(),
+            keyboard_layout: crate::models::KeyboardLayoutDefinition {
+                id: "qwerty-us".to_string(),
+                name: "QWERTY".to_string(),
+                rows: vec![],
+            },
+        };
+        let finalized = FinalizedAnalytics {
+            deep_analytics: DeepAnalytics {
+                macro_wpm: vec![],
+                macro_accuracy: vec![],
+                recent_wpm: vec![],
+                confusion_pairs: vec![],
+                transitions: crate::models::TransitionGroups::default(),
+                rhythm_score: 85.0,
+                cadence_cv: 0.15,
+                focus_score: 100.0,
+                active_typing_seconds: 10,
+                key_accuracies: vec![],
+            },
+            transition_stats: vec![],
+            endurance_segments: 0,
+        };
+
+        // 1. < 5 word session must NOT mutate streak_days or last_active_day
+        let short_session = TypingSessionInput {
+            book_id: Some(book.id),
+            source: "book".to_string(),
+            source_label: "Streak Book".to_string(),
+            start_time: "2026-04-26T10:00:00Z".to_string(),
+            end_time: "2026-04-26T10:00:10Z".to_string(),
+            words_typed: 4,
+            chars_typed: 20,
+            errors: 0,
+            wpm: 40.0,
+            accuracy: 100.0,
+            duration_seconds: 10,
+        };
+        let r_short = db.finalize_session(&short_session, &context, &finalized)?;
+        assert_eq!(r_short.profile.streak_days, 0);
+        assert!(r_short.newly_earned_achievements.is_empty());
+
+        // 2. 96-word session -> total qualifying words = 96 (4-word session excluded), so words-100 must NOT unlock
+        let s96 = TypingSessionInput {
+            words_typed: 96,
+            chars_typed: 480,
+            start_time: "2026-04-26T11:00:00Z".to_string(),
+            end_time: "2026-04-26T11:02:00Z".to_string(),
+            duration_seconds: 120,
+            ..short_session.clone()
+        };
+        let r96 = db.finalize_session(&s96, &context, &finalized)?;
+        assert_eq!(r96.profile.streak_days, 1);
+        assert!(!r96
+            .newly_earned_achievements
+            .iter()
+            .any(|a| a.key == "words-100"));
+        assert_eq!(db.analytics()?.total_words_typed, 96);
+
+        // 3. Another qualifying 5-word session -> total qualifying = 101 -> words-100 unlocks
+        let s5 = TypingSessionInput {
+            words_typed: 5,
+            chars_typed: 25,
+            start_time: "2026-04-26T12:00:00Z".to_string(),
+            end_time: "2026-04-26T12:00:10Z".to_string(),
+            duration_seconds: 10,
+            ..short_session
+        };
+        let r5 = db.finalize_session(&s5, &context, &finalized)?;
+        assert!(r5
+            .newly_earned_achievements
+            .iter()
+            .any(|a| a.key == "words-100"));
+
+        // 4. level_from_xp respects 10000 upper guard matching src/lib/progression.ts
+        assert_eq!(level_from_xp(i64::MAX), 10_000);
+        Ok(())
+    }
+
+    #[test]
+    fn transition_aggregate_retains_error_only_records() {
+        let mut agg = TransitionAggregate::default();
+        agg.merge_stat(&TransitionStat {
+            combo: "xy".to_string(),
+            samples: 0,
+            average_ms: 0.0,
+            deviation_ms: 0.0,
+            error_rate: 1.0,
+        });
+        let stat_only_err = agg.to_stat("xy".to_string());
+        assert_eq!(stat_only_err.samples, 0);
+        assert!((stat_only_err.error_rate - 1.0).abs() < f64::EPSILON);
+
+        agg.merge_stat(&TransitionStat {
+            combo: "xy".to_string(),
+            samples: 1,
+            average_ms: 100.0,
+            deviation_ms: 0.0,
+            error_rate: 0.0,
+        });
+        let combined = agg.to_stat("xy".to_string());
+        assert_eq!(combined.samples, 1);
+        assert!((combined.error_rate - 0.5).abs() < f64::EPSILON);
     }
 }

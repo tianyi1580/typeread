@@ -16,28 +16,41 @@ function getVersion() {
     return pkg.version;
 }
 
-function findDmgRecursively(dir, version) {
-    if (!fs.existsSync(dir)) return null;
+function collectDmgsRecursively(dir, version, results = []) {
+    if (!fs.existsSync(dir)) return results;
     const files = fs.readdirSync(dir, { withFileTypes: true });
     for (const file of files) {
         const fullPath = path.join(dir, file.name);
         if (file.isDirectory()) {
-            const found = findDmgRecursively(fullPath, version);
-            if (found) return found;
-        } else if (file.name.endsWith('.dmg') && file.name.includes(version)) {
-            return fullPath;
+            collectDmgsRecursively(fullPath, version, results);
+        } else if (file.isFile() && file.name.endsWith('.dmg') && file.name.includes(version)) {
+            results.push(fullPath);
         }
     }
-    return null;
+    return results;
 }
 
 function getLatestDmg(version) {
-    const dmgPath = findDmgRecursively(TARGET_DIR, version);
-    if (!dmgPath) {
+    const allDmgs = collectDmgsRecursively(TARGET_DIR, version);
+    const releaseBundleMarker = `${path.sep}release${path.sep}bundle${path.sep}dmg${path.sep}`;
+    const releaseDmgs = allDmgs.filter((p) => p.includes(releaseBundleMarker));
+    const candidates = releaseDmgs.length > 0 ? releaseDmgs : allDmgs;
+
+    if (candidates.length === 0) {
         console.error(`Error: No DMG found for version ${version} in ${TARGET_DIR}`);
         process.exit(1);
     }
-    return dmgPath;
+
+    candidates.sort((a, b) => {
+        const aUniversal = path.basename(a).includes('universal') ? 1 : 0;
+        const bUniversal = path.basename(b).includes('universal') ? 1 : 0;
+        if (aUniversal !== bUniversal) {
+            return bUniversal - aUniversal;
+        }
+        return fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs;
+    });
+
+    return candidates[0];
 }
 
 function calculateSha256(filePath) {
@@ -78,7 +91,7 @@ end
 `;
 
 const outputPath = path.join(__dirname, '../typeread.rb');
-fs.writeFileSync(outputPath, caskTemplate.trim());
+fs.writeFileSync(outputPath, caskTemplate.trim() + '\n');
 
 console.log(`\n✅ Success! Generated Homebrew Cask for v${version}`);
 console.log(`SHA256: ${sha256}`);

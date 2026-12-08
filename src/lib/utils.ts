@@ -18,6 +18,9 @@ export function cn(...inputs: ClassValue[]) {
  * @returns Formatted time string.
  */
 export function formatDuration(totalSeconds: number) {
+  if (!Number.isFinite(totalSeconds)) {
+    return "00:00";
+  }
   const roundedSeconds = Math.max(0, Math.floor(totalSeconds));
   const hours = Math.floor(roundedSeconds / 3600);
   const minutes = Math.floor((roundedSeconds % 3600) / 60);
@@ -35,7 +38,7 @@ export function formatDuration(totalSeconds: number) {
  * @returns Formatted percentage string.
  */
 export function formatPercent(value: number) {
-  if (isNaN(value)) {
+  if (!Number.isFinite(value)) {
     return "0.0%";
   }
   return `${value.toFixed(1)}%`;
@@ -50,6 +53,9 @@ export function formatPercent(value: number) {
  * @returns The clamped value.
  */
 export function clamp(value: number, min: number, max: number) {
+  if (Number.isNaN(value)) {
+    return min;
+  }
   return Math.min(max, Math.max(min, value));
 }
 

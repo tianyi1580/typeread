@@ -544,7 +544,10 @@ export function TypingLayer({
             interactionMode={interactionMode}
             smoothCaret={effectiveSmoothCaret}
             botCursorIndex={
-              botCursorIndex !== null && botCursorIndex !== undefined && botCursorIndex >= token.start && botCursorIndex <= token.end
+              botCursorIndex !== null &&
+              botCursorIndex !== undefined &&
+              botCursorIndex >= token.start &&
+              (index === tokens.length - 1 ? botCursorIndex <= token.end : botCursorIndex < tokens[index + 1].start)
                 ? botCursorIndex
                 : null
             }

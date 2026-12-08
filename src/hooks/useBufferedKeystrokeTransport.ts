@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { buildProfileProgress, rewardMessagesForLevelRange } from "../lib/progression";
+import { clamp } from "../lib/utils";
+import { useAppStore } from "../store/app-store";
 import type {
+  ConfusionPair,
+  DeepAnalytics,
+  KeyAccuracy,
   KeystrokeEvent,
   ProcessKeystrokeBatchInput,
   ProcessKeystrokeBatchResult,
   SessionContext,
   SessionSummaryResponse,
+  TransitionStat,
   TypingSessionInput,
+  WpmSample,
 } from "../types";
+
+const MAX_DEMO_BUFFERED_EVENTS = 10_000;
 
 /**
  * Options for the useBufferedKeystrokeTransport hook.
@@ -22,6 +32,190 @@ interface BufferedKeystrokeTransportOptions {
   onError?: (message: string) => void;
 }
 
+export function buildLocalSessionSummary(
+  finalizeSession: TypingSessionInput,
+  events: KeystrokeEvent[],
+): SessionSummaryResponse {
+  const typingEvents = events.filter(
+    (event) => event.type === "char" || event.type === "space" || event.type === "enter",
+  );
+
+  const intervals: number[] = [];
+  for (let i = 1; i < typingEvents.length; i += 1) {
+    const gap = typingEvents[i].at - typingEvents[i - 1].at;
+    if (gap > 0 && gap < 10_000) {
+      intervals.push(gap);
+    }
+  }
+
+  const meanInterval =
+    intervals.length > 0 ? intervals.reduce((sum, v) => sum + v, 0) / intervals.length : 0;
+  const variance =
+    intervals.length > 1
+      ? intervals.reduce((sum, v) => sum + (v - meanInterval) ** 2, 0) / intervals.length
+      : 0;
+  const cadenceCv = meanInterval > 0 ? Math.sqrt(variance) / meanInterval : 0;
+  const rhythmScore =
+    intervals.length > 0 ? clamp(Math.round((1 - Math.min(cadenceCv, 1)) * 100), 0, 100) : 100;
+  const longPauses = intervals.filter((gap) => gap >= 2000).length;
+  const focusScore =
+    intervals.length > 0
+      ? clamp(Math.round(100 - (longPauses / intervals.length) * 100), 0, 100)
+      : 100;
+
+  const macroWpm: WpmSample[] = [];
+  const macroAccuracy: WpmSample[] = [];
+  if (typingEvents.length >= 2) {
+    const startAt = typingEvents[0].at;
+    const endAt = typingEvents[typingEvents.length - 1].at;
+    const span = Math.max(1000, endAt - startAt);
+    const bucketCount = Math.min(12, Math.max(2, Math.floor(typingEvents.length / 4)));
+    const bucketWidth = span / bucketCount;
+
+    for (let b = 0; b < bucketCount; b += 1) {
+      const lo = startAt + b * bucketWidth;
+      const hi = b === bucketCount - 1 ? endAt + 1 : startAt + (b + 1) * bucketWidth;
+      const slice = typingEvents.filter((e) => e.at >= lo && e.at < hi);
+      if (slice.length === 0) continue;
+      const correct = slice.filter((e) => e.isCorrect).length;
+      const minutes = Math.max(bucketWidth / 60_000, 1 / 60);
+      macroWpm.push({
+        at: Math.round(lo),
+        value: Math.min(350, Number(((correct / 5) / minutes).toFixed(1))),
+      });
+      macroAccuracy.push({
+        at: Math.round(lo),
+        value: Number(((correct / slice.length) * 100).toFixed(1)),
+      });
+    }
+  }
+
+  const keyAccMap = new Map<string, { correct: number; total: number }>();
+  const confusionMap = new Map<string, ConfusionPair>();
+  const transitionMap = new Map<string, { samples: number[]; errors: number }>();
+
+  for (let i = 0; i < typingEvents.length; i += 1) {
+    const ev = typingEvents[i];
+    const exp = ev.expected ?? "";
+    if (exp) {
+      const entry = keyAccMap.get(exp) ?? { correct: 0, total: 0 };
+      entry.total += 1;
+      if (ev.isCorrect) entry.correct += 1;
+      keyAccMap.set(exp, entry);
+
+      if (!ev.isCorrect && ev.char) {
+        const key = `${exp}->${ev.char}`;
+        const existing = confusionMap.get(key) ?? { expected: exp, typed: ev.char, count: 0 };
+        existing.count += 1;
+        confusionMap.set(key, existing);
+      }
+    }
+
+    if (i > 0 && typingEvents[i - 1].expected && exp) {
+      const gap = ev.at - typingEvents[i - 1].at;
+      if (gap > 0 && gap < 2500) {
+        const combo = `${typingEvents[i - 1].expected}${exp}`;
+        const tEntry = transitionMap.get(combo) ?? { samples: [], errors: 0 };
+        tEntry.samples.push(gap);
+        if (!ev.isCorrect) tEntry.errors += 1;
+        transitionMap.set(combo, tEntry);
+      }
+    }
+  }
+
+  const transitionStats: TransitionStat[] = Array.from(transitionMap.entries())
+    .filter(([, v]) => v.samples.length >= 2)
+    .map(([combo, v]) => {
+      const avg = v.samples.reduce((s, x) => s + x, 0) / v.samples.length;
+      const dev = Math.sqrt(
+        v.samples.reduce((s, x) => s + (x - avg) ** 2, 0) / v.samples.length,
+      );
+      return {
+        combo,
+        samples: v.samples.length,
+        averageMs: avg,
+        deviationMs: dev,
+        errorRate: v.errors / v.samples.length,
+      };
+    });
+
+  const fastest = [...transitionStats].sort((a, b) => a.averageMs - b.averageMs).slice(0, 5);
+  const slowest = [...transitionStats].sort((a, b) => b.averageMs - a.averageMs).slice(0, 5);
+  const errorProne = [...transitionStats]
+    .filter((t) => t.errorRate > 0)
+    .sort((a, b) => b.errorRate - a.errorRate || b.averageMs - a.averageMs)
+    .slice(0, 5);
+
+  const keyAccuracies: KeyAccuracy[] = Array.from(keyAccMap.entries()).map(([key, v]) => ({
+    key,
+    correct: v.correct,
+    total: v.total,
+  }));
+
+  const deepAnalytics: DeepAnalytics = {
+    macroWpm,
+    macroAccuracy,
+    recentWpm: macroWpm.slice(-12),
+    confusionPairs: Array.from(confusionMap.values()).sort((a, b) => b.count - a.count).slice(0, 6),
+    transitions: { fastest, slowest, errorProne },
+    rhythmScore,
+    cadenceCv: Number(cadenceCv.toFixed(2)),
+    focusScore,
+    activeTypingSeconds: Math.max(1, Math.round(finalizeSession.durationSeconds)),
+    keyAccuracies,
+  };
+
+  const accuracyMultiplier =
+    finalizeSession.accuracy >= 98 ? 1.2 : finalizeSession.accuracy >= 95 ? 1.1 : 1;
+  const cadenceMultiplier = rhythmScore >= 85 ? 1.15 : rhythmScore >= 70 ? 1.05 : 1;
+  const enduranceMultiplier = finalizeSession.wordsTyped >= 100 ? 1.15 : 1;
+  const xpGained = Math.max(
+    10,
+    Math.round(finalizeSession.wordsTyped * 1.4 * accuracyMultiplier * cadenceMultiplier * enduranceMultiplier),
+  );
+
+  const currentProfile = useAppStore.getState().analytics?.profile;
+  const baseTotalXp = currentProfile?.totalXp ?? 0;
+  const levelBefore = currentProfile?.level ?? 1;
+  const nextProfile = buildProfileProgress(
+    baseTotalXp + xpGained,
+    currentProfile?.streakDays ?? 1,
+    Math.max(0, (currentProfile?.restedWordsAvailable ?? 0) - finalizeSession.wordsTyped),
+  );
+  const unlockedRewards = rewardMessagesForLevelRange(levelBefore, nextProfile.level);
+  const sessionId = Date.now();
+
+  return {
+    sessionId,
+    xpGained,
+    restedBonusXp: 0,
+    accuracyMultiplier,
+    cadenceMultiplier,
+    enduranceMultiplier,
+    levelBefore,
+    levelAfter: nextProfile.level,
+    unlockedRewards,
+    newlyEarnedAchievements: [],
+    profile: nextProfile,
+    deepAnalytics,
+    sessionPoint: {
+      id: sessionId,
+      bookId: finalizeSession.bookId,
+      title: finalizeSession.sourceLabel,
+      source: finalizeSession.source,
+      startTime: finalizeSession.startTime,
+      endTime: finalizeSession.endTime,
+      durationSeconds: finalizeSession.durationSeconds,
+      wordsTyped: finalizeSession.wordsTyped,
+      charsTyped: finalizeSession.charsTyped,
+      wpm: finalizeSession.wpm,
+      accuracy: finalizeSession.accuracy,
+      xpGained,
+      rhythmScore,
+      focusScore,
+    },
+  };
+}
 
 export function useBufferedKeystrokeTransport({
   desktopReady,
@@ -35,6 +229,7 @@ export function useBufferedKeystrokeTransport({
   const onErrorRef = useRef(onError);
   const sessionKeyRef = useRef<string | null>(null);
   const pendingEventsRef = useRef<KeystrokeEvent[]>([]);
+  const failedPrefixRef = useRef<{ sessionKey: string; events: KeystrokeEvent[] } | null>(null);
   const flushQueueRef = useRef(Promise.resolve<ProcessKeystrokeBatchResult | undefined>(undefined));
 
   useEffect(() => {
@@ -54,72 +249,112 @@ export function useBufferedKeystrokeTransport({
   const resetTransport = useCallback(() => {
     sessionKeyRef.current = null;
     pendingEventsRef.current = [];
+    failedPrefixRef.current = null;
   }, []);
 
   // Keep these callbacks stable so Reader/Practice listeners do not rebind every render.
-  const flushPending = useCallback(async (finalizeSession?: TypingSessionInput): Promise<SessionSummaryResponse | undefined> => {
-    if (!desktopReadyRef.current) {
-      return undefined;
-    }
-
-    if (!sessionKeyRef.current && !finalizeSession) {
-      return undefined;
-    }
-
-    const execute = async () => {
-      const sessionKey = ensureSessionKey();
-      const events = pendingEventsRef.current;
-      if (events.length === 0 && !finalizeSession) {
-        return undefined;
-      }
-
-      pendingEventsRef.current = [];
-
-      try {
-        return await processBatchRef.current({
-          sessionKey,
-          context: contextRef.current,
-          events,
-          finalizeSession,
-        });
-      } catch (caught) {
-        if (events.length > 0) {
-          pendingEventsRef.current = [...events, ...pendingEventsRef.current];
+  const flushPending = useCallback(
+    async (finalizeSession?: TypingSessionInput): Promise<SessionSummaryResponse | undefined> => {
+      if (!desktopReadyRef.current) {
+        if (!finalizeSession) {
+          return undefined;
         }
-        const message = typeof caught === "string" ? caught : caught instanceof Error ? caught.message : "Failed to sync keystroke analytics.";
-        onErrorRef.current?.(message);
+        const capturedEvents = pendingEventsRef.current;
+        pendingEventsRef.current = [];
+        sessionKeyRef.current = null;
+        return buildLocalSessionSummary(finalizeSession, capturedEvents);
+      }
+
+      if (!sessionKeyRef.current && !finalizeSession) {
         return undefined;
       }
-    };
 
-    const queued = flushQueueRef.current.then(execute, execute);
-    flushQueueRef.current = queued.then(
-      () => undefined,
-      () => undefined,
-    );
-    const result = await queued;
-    if (finalizeSession && result?.savedSession) {
-      resetTransport();
-    }
-    return result?.savedSession;
-  }, [ensureSessionKey, resetTransport]);
+      const capturedEvents = pendingEventsRef.current;
+      if (capturedEvents.length === 0 && !finalizeSession) {
+        return undefined;
+      }
 
-  const pushEvent = useCallback((event: KeystrokeEvent) => {
-    if (!desktopReadyRef.current) {
-      return;
-    }
+      // Capture session identity, context, and buffered events synchronously at enqueue time
+      // so a synchronous resetTransport() or a newly started session never collides with this flush.
+      const capturedSessionKey = ensureSessionKey();
+      const capturedContext = contextRef.current;
+      pendingEventsRef.current = [];
+      if (finalizeSession) {
+        sessionKeyRef.current = null;
+      }
 
-    pendingEventsRef.current.push(event);
-    ensureSessionKey();
+      const execute = async () => {
+        const retryEvents =
+          failedPrefixRef.current && failedPrefixRef.current.sessionKey === capturedSessionKey
+            ? failedPrefixRef.current.events
+            : [];
+        if (retryEvents.length > 0) {
+          failedPrefixRef.current = null;
+        }
+        const combinedEvents = retryEvents.length > 0 ? [...retryEvents, ...capturedEvents] : capturedEvents;
+        try {
+          return await processBatchRef.current({
+            sessionKey: capturedSessionKey,
+            context: capturedContext,
+            events: combinedEvents,
+            finalizeSession,
+          });
+        } catch (caught) {
+          if (combinedEvents.length > 0 && !finalizeSession) {
+            failedPrefixRef.current = {
+              sessionKey: capturedSessionKey,
+              events: combinedEvents,
+            };
+          }
+          const message =
+            typeof caught === "string"
+              ? caught
+              : caught instanceof Error
+                ? caught.message
+                : "Failed to sync keystroke analytics.";
+          onErrorRef.current?.(message);
+          return undefined;
+        }
+      };
 
-    if (pendingEventsRef.current.length >= 100) {
-      void flushPending();
-    }
-  }, [ensureSessionKey, flushPending]);
+      const queued = flushQueueRef.current.then(execute, execute);
+      flushQueueRef.current = queued.then(
+        () => undefined,
+        () => undefined,
+      );
+      const result = await queued;
+      return result?.savedSession;
+    },
+    [ensureSessionKey],
+  );
 
-  return useMemo(() => ({
-    pushEvent,
-    flushPending,
-    resetTransport,
-  }), [pushEvent, flushPending, resetTransport]);
+  const pushEvent = useCallback(
+    (event: KeystrokeEvent) => {
+      if (!desktopReadyRef.current) {
+        if (pendingEventsRef.current.length >= MAX_DEMO_BUFFERED_EVENTS) {
+          pendingEventsRef.current.shift();
+        }
+        pendingEventsRef.current.push(event);
+        ensureSessionKey();
+        return;
+      }
+
+      pendingEventsRef.current.push(event);
+      ensureSessionKey();
+
+      if (pendingEventsRef.current.length >= 100) {
+        void flushPending();
+      }
+    },
+    [ensureSessionKey, flushPending],
+  );
+
+  return useMemo(
+    () => ({
+      pushEvent,
+      flushPending,
+      resetTransport,
+    }),
+    [pushEvent, flushPending, resetTransport],
+  );
 }

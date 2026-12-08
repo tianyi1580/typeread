@@ -7,7 +7,7 @@ import { SatinHeartBackground } from "./components/SatinHeartBackground";
 import { EverfrostBackground } from "./components/EverfrostBackground";
 import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
-import { Modal } from "./components/ui/modal";
+import { Modal, hasOpenModal } from "./components/ui/modal";
 import { ToastViewport } from "./components/ui/toast";
 import {
   BookOpenIcon,
@@ -26,7 +26,8 @@ import { demoAnalytics, demoBook, demoSettings } from "./lib/demo";
 import { api } from "./lib/tauri";
 import { cn } from "./lib/utils";
 import { applyTheme, DEFAULT_THEME_NAME, themeMap } from "./theme";
-import { useAppStore } from "./store/app-store";
+import { unlocksForLevel } from "./lib/progression";
+import { defaultSettings, useAppStore } from "./store/app-store";
 import { OnboardingTutorial } from "./components/OnboardingTutorial";
 import { Titlebar } from "./components/Titlebar";
 import { useEffectiveEffects } from "./hooks/useEffectiveEffects";
@@ -45,7 +46,38 @@ import type {
   ProcessKeystrokeBatchInput,
   ProcessKeystrokeBatchResult,
   ProfileProgress,
+  UnlockState,
 } from "./types";
+
+function fileNameFromPath(path: string) {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+function sanitizeSettingsForUnlocks(settings: AppSettings, unlocks: UnlockState): AppSettings {
+  let theme = settings.theme;
+  if (
+    (theme === "dracula" && !unlocks.draculaTheme) ||
+    (theme === "nord" && !unlocks.nordTheme) ||
+    (theme === "rosewood" && !unlocks.rosewoodTheme) ||
+    (theme === "mocha-blush" && !unlocks.mochaBlushTheme)
+  ) {
+    theme = defaultSettings.theme;
+  }
+
+  const font = !unlocks.premiumTypography && settings.font === "fira-code" ? defaultSettings.font : settings.font;
+  const smoothCaret = unlocks.smoothCaret ? settings.smoothCaret : false;
+  const successColor = unlocks.customSuccessColors ? settings.successColor : defaultSettings.successColor;
+  const errorColor = unlocks.customErrorColors ? settings.errorColor : defaultSettings.errorColor;
+
+  return {
+    ...settings,
+    theme,
+    font,
+    smoothCaret,
+    successColor,
+    errorColor,
+  };
+}
 
 function resolveBookToLoad(
   bookList: BookRecord[],
@@ -110,8 +142,10 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [vibrancyActive, setVibrancyActive] = useState(false);
+  const [smartDrillNonce, setSmartDrillNonce] = useState(0);
   const mainScrollRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const loadBookRequestIdRef = useRef(0);
   const [pendingImports, setPendingImports] = useState<string[]>([]);
   const [confirmation, setConfirmation] = useState<{
     title: string;
@@ -198,6 +232,18 @@ export default function App() {
   }, [settings?.theme, desktopReady]);
 
   useEffect(() => {
+    const preventBrowserDrop = (event: DragEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("dragover", preventBrowserDrop);
+    window.addEventListener("drop", preventBrowserDrop);
+    return () => {
+      window.removeEventListener("dragover", preventBrowserDrop);
+      window.removeEventListener("drop", preventBrowserDrop);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!desktopReady) {
       return;
     }
@@ -211,7 +257,7 @@ export default function App() {
       try {
         const uStarted = await getCurrentWebview().listen<string>("import-started", (event) => {
           if (cancelled) return;
-          setPendingImports((prev) => [...prev, event.payload]);
+          setPendingImports((prev) => (prev.includes(event.payload) ? prev : [...prev, event.payload]));
         });
         if (cancelled) {
           uStarted();
@@ -299,7 +345,9 @@ export default function App() {
     }
 
     return actualBooks.filter((book) =>
-      [book.title, book.author ?? "", book.path, book.format].some((value) => value.toLowerCase().includes(query)),
+      [book.title, book.author ?? "", fileNameFromPath(book.path), book.format].some((value) =>
+        value.toLowerCase().includes(query),
+      ),
     );
   }, [actualBooks, searchQuery]);
 
@@ -310,14 +358,34 @@ export default function App() {
       const target = event.target as HTMLElement | null;
       const inEditable =
         target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT" || target?.isContentEditable;
+      const tutorialOpen = document.documentElement.dataset.tutorialOpen === "true";
 
-      if (confirmation) {
+      if (confirmation || tutorialOpen) {
         return;
       }
 
+      const modalOpen = hasOpenModal();
+
       if (mod && event.key.toLowerCase() === "k") {
+        const sessionSummaryOpen = Boolean(document.querySelector('[aria-labelledby="session-summary-title"]'));
+        const blockingModalOpen = Boolean(
+          document.querySelector(
+            '[role="alertdialog"], [aria-labelledby="rename-book-title"], [aria-labelledby="cover-manager-title"], [aria-labelledby="crop-cover-title"]',
+          ),
+        );
+        if (modalOpen && !commandOpen && !settingsOpen && (!sessionSummaryOpen || blockingModalOpen)) {
+          return;
+        }
         event.preventDefault();
         setCommandOpen((prev) => !prev);
+        return;
+      }
+
+      if (modalOpen) {
+        if (mod && event.key === "," && settingsOpen && !commandOpen) {
+          event.preventDefault();
+          setSettingsOpen(false);
+        }
         return;
       }
 
@@ -370,7 +438,7 @@ export default function App() {
         }
       }
 
-      if (!mod && !inEditable && event.key === "/" && activeTab === "library" && !settingsOpen && !commandOpen && !confirmation) {
+      if (!mod && !inEditable && event.key === "/" && activeTab === "library") {
         event.preventDefault();
         searchInputRef.current?.focus();
       }
@@ -394,11 +462,14 @@ export default function App() {
         setAnalytics(nextAnalytics);
       });
 
-      const bookToLoad = resolveBookToLoad(bookList, selectedBookId, preferredBookId);
+      const currentSelectedBookId = useAppStore.getState().selectedBookId;
+      const bookToLoad = resolveBookToLoad(bookList, currentSelectedBookId, preferredBookId);
 
       if (bookToLoad !== null) {
         await loadBook(bookToLoad, false);
       } else {
+        loadBookRequestIdRef.current += 1;
+        setLoadingBookId(null);
         setCurrentBook(null);
         setSelectedBookId(null);
         setSelectedChapterIndex(0);
@@ -409,6 +480,8 @@ export default function App() {
   }
 
   async function loadBook(bookId: number, switchToReader = true, modeOverride?: "type" | "read") {
+    const requestId = ++loadBookRequestIdRef.current;
+
     if (modeOverride && settings) {
       void handleSettingsChange({ ...settings, interactionMode: modeOverride });
       setInteractionMode(modeOverride);
@@ -416,9 +489,24 @@ export default function App() {
 
     if (!desktopReady) {
       if (bookId === demoBook.id) {
-        setCurrentBook(demoBook);
+        const state = useAppStore.getState();
+        const liveBook = state.books.find((b) => b.id === bookId) ?? demoBook;
+        const resolvedBook: ParsedBook = {
+          ...demoBook,
+          ...liveBook,
+          chapters: demoBook.chapters,
+        };
+        const mode = modeOverride ?? state.interactionMode;
+        const rawChapter =
+          mode === "read"
+            ? resolvedBook.readChapter > 0 || resolvedBook.readIndex > 0
+              ? resolvedBook.readChapter
+              : resolvedBook.currentChapter
+            : resolvedBook.currentChapter;
+        const maxChapter = Math.max(0, resolvedBook.chapters.length - 1);
+        setCurrentBook(resolvedBook);
         setSelectedBookId(bookId);
-        setSelectedChapterIndex(demoBook.currentChapter);
+        setSelectedChapterIndex(Math.min(Math.max(0, rawChapter), maxChapter));
         if (switchToReader) {
           setActiveTab("reader");
         }
@@ -430,6 +518,9 @@ export default function App() {
       setLoadingBookId(bookId);
       clearChapterProgress();
       const book = await api.loadBook(bookId);
+      if (loadBookRequestIdRef.current !== requestId) {
+        return;
+      }
       startTransition(() => {
         setCurrentBook(book as ParsedBook);
         setSelectedBookId(book.id);
@@ -447,9 +538,14 @@ export default function App() {
         }
       });
     } catch (caught) {
+      if (loadBookRequestIdRef.current !== requestId) {
+        return;
+      }
       reportError(caught instanceof Error ? caught.message : "Failed to load book.");
     } finally {
-      setLoadingBookId(null);
+      if (loadBookRequestIdRef.current === requestId) {
+        setLoadingBookId(null);
+      }
     }
   }
 
@@ -502,7 +598,7 @@ export default function App() {
 
   async function handleSettingsChange(nextSettings: AppSettings) {
     setSettings(nextSettings);
-    if (!desktopReady) {
+    if (!useAppStore.getState().desktopReady) {
       return;
     }
 
@@ -511,6 +607,21 @@ export default function App() {
       setSettings(saved);
     } catch (caught) {
       reportError(caught instanceof Error ? caught.message : "Failed to save settings.");
+    }
+  }
+
+  async function syncSettingsWithCurrentUnlocks() {
+    const latestState = useAppStore.getState();
+    const latestUnlocks = latestState.analytics?.profile.unlocks ?? unlocksForLevel(1);
+    const sanitized = sanitizeSettingsForUnlocks(latestState.settings, latestUnlocks);
+    if (
+      sanitized.theme !== latestState.settings.theme ||
+      sanitized.font !== latestState.settings.font ||
+      sanitized.smoothCaret !== latestState.settings.smoothCaret ||
+      sanitized.successColor !== latestState.settings.successColor ||
+      sanitized.errorColor !== latestState.settings.errorColor
+    ) {
+      await handleSettingsChange(sanitized);
     }
   }
 
@@ -650,8 +761,6 @@ export default function App() {
       }
       return result;
     } catch (caught) {
-      const message = caught instanceof Error ? caught.message : "Failed to process typing analytics.";
-      reportError(message);
       throw caught;
     }
   }
@@ -659,7 +768,7 @@ export default function App() {
   async function handleRenameBook(bookId: number, title: string) {
     try {
       await api.renameBook(bookId, title);
-      await refreshAll({ preferredBookId: bookId });
+      await refreshAll({ preferredBookId: useAppStore.getState().selectedBookId });
       pushToast({ variant: "success", title: "Book renamed" });
     } catch (caught) {
       reportError(caught instanceof Error ? caught.message : "Failed to rename book.");
@@ -672,10 +781,11 @@ export default function App() {
     try {
       setBusyAction("Updating cover…");
       await api.updateBookCover(bookId, imageDataBase64);
-      await refreshAll({ preferredBookId: bookId });
+      await refreshAll({ preferredBookId: useAppStore.getState().selectedBookId });
       pushToast({ variant: "success", title: imageDataBase64 ? "Cover updated" : "Custom cover removed" });
     } catch (caught) {
       reportError(caught instanceof Error ? caught.message : "Failed to update book cover.");
+      throw caught;
     } finally {
       dismissToast(toastId);
       setBusyAction(null);
@@ -685,7 +795,7 @@ export default function App() {
   async function handleTogglePinned(bookId: number, pinned: boolean) {
     try {
       await api.setBookPinned(bookId, pinned);
-      await refreshAll({ preferredBookId: bookId });
+      await refreshAll({ preferredBookId: useAppStore.getState().selectedBookId });
     } catch (caught) {
       reportError(caught instanceof Error ? caught.message : "Failed to update pinned state.");
     }
@@ -706,9 +816,14 @@ export default function App() {
         try {
           setBusyAction("Deleting book…");
           await api.deleteBook(Number(bookId));
-          const nextSelected = String(selectedBookId) === String(bookId) ? null : selectedBookId;
-          if (String(selectedBookId) === String(bookId)) {
+          const currentSelected = useAppStore.getState().selectedBookId;
+          const deletedActive = String(currentSelected) === String(bookId);
+          const nextSelected = deletedActive ? null : currentSelected;
+          if (deletedActive) {
+            clearChapterProgress();
             setCurrentBook(null);
+            setSelectedBookId(null);
+            setSelectedChapterIndex(0);
             setActiveTab("library");
           }
           await refreshAll({ preferredBookId: nextSelected });
@@ -741,6 +856,7 @@ export default function App() {
       await api.importDatabase();
       clearChapterProgress();
       await refreshAll();
+      await syncSettingsWithCurrentUnlocks();
       setActiveTab("library");
       pushToast({ variant: "success", title: "Database backup restored" });
     } catch (caught) {
@@ -759,7 +875,8 @@ export default function App() {
         try {
           setBusyAction("Clearing session history…");
           await api.clearSessionHistory();
-          await refreshAll({ preferredBookId: selectedBookId });
+          await refreshAll({ preferredBookId: useAppStore.getState().selectedBookId });
+          await syncSettingsWithCurrentUnlocks();
           pushToast({ variant: "info", title: "Session history cleared" });
         } catch (caught) {
           reportError(caught instanceof Error ? caught.message : "Failed to clear session history.");
@@ -786,6 +903,7 @@ export default function App() {
           setSelectedChapterIndex(0);
           setActiveTab("library");
           await refreshAll({ preferredBookId: null });
+          await syncSettingsWithCurrentUnlocks();
           pushToast({ variant: "info", title: "Library reset complete" });
         } catch (caught) {
           reportError(caught instanceof Error ? caught.message : "Failed to delete the library.");
@@ -803,6 +921,7 @@ export default function App() {
       if (settings.practiceWordBankType !== "smart") {
         void handleSettingsChange({ ...settings, practiceWordBankType: "smart" });
       }
+      setSmartDrillNonce((prev) => prev + 1);
       setActiveTab("type-test");
     },
     [settings, setActiveTab, setPracticeDrillKeys],
@@ -931,6 +1050,7 @@ export default function App() {
                 onSettingsChange={handleSettingsChange}
                 onError={reportError}
                 disabled={settingsOpen || commandOpen || Boolean(confirmation)}
+                smartDrillNonce={smartDrillNonce}
               />
             )}
 
@@ -1032,12 +1152,21 @@ export default function App() {
         settings={settings}
         profile={analytics?.profile ?? null}
         desktopReady={desktopReady}
-        onNavigateTab={(tab) => setActiveTab(tab)}
-        onOpenBook={(bookId) => void loadBook(bookId, true)}
+        onNavigateTab={(tab) => {
+          setSettingsOpen(false);
+          setActiveTab(tab);
+        }}
+        onOpenBook={(bookId) => {
+          setSettingsOpen(false);
+          void loadBook(bookId, true);
+        }}
         onSelectChapter={(idx) => setSelectedChapterIndex(idx)}
         onOpenSettings={() => setSettingsOpen(true)}
         onImportBooks={() => void handleImportBooks()}
-        onStartSmartDrill={() => handleStartSmartDrill()}
+        onStartSmartDrill={() => {
+          setSettingsOpen(false);
+          handleStartSmartDrill();
+        }}
         onSettingsChange={handleSettingsChange}
       />
 
@@ -1089,7 +1218,7 @@ function WindowShell({
           <nav
             id="tutorial-nav-pills"
             aria-label="Primary navigation"
-            className="flex items-center gap-1 rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_72%,transparent)] p-1"
+            className="flex max-w-full flex-wrap items-center justify-center gap-1 rounded-[24px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_72%,transparent)] p-1 sm:flex-nowrap sm:rounded-full"
           >
             <NavPill
               active={activeTab === "library"}
@@ -1172,6 +1301,7 @@ function WindowShell({
             <button
               type="button"
               onClick={onOpenCommandPalette}
+              aria-label="Command Palette"
               title="Command Palette (⌘K)"
               className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_78%,transparent)] px-3 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)]"
             >
@@ -1241,7 +1371,7 @@ function NavPill({
       title={`${String(children)} (${shortcut})`}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all duration-200",
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold transition-all duration-200 sm:gap-2 sm:px-3.5",
         active
           ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
           : "text-[var(--text-muted)] hover:bg-[var(--panel)] hover:text-[var(--text)]",
@@ -1282,7 +1412,7 @@ function ConfirmationModal({
       <h3 id="confirm-dialog-title" className="text-xl font-semibold text-[var(--text)]">
         {title}
       </h3>
-      <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]">{message}</p>
+      <p className="mt-3 break-words text-sm leading-relaxed text-[var(--text-muted)]">{message}</p>
       <div className="mt-7 flex items-center justify-end gap-3">
         <Button variant="ghost" onClick={onCancel} className="h-10 px-5" disabled={isLoading}>
           Cancel

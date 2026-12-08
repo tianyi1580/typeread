@@ -425,6 +425,13 @@ export function applyTypingInput(
     return { snapshot };
   }
 
+  const isFinalWordCompleted =
+    snapshot.currentWordIndex >= tokens.length - 1 && current.completed;
+  const isBackspaceInput = input.key === "Backspace";
+  if (isFinalWordCompleted && !isBackspaceInput) {
+    return { snapshot };
+  }
+
   if (input.ctrlKey && input.key === "Backspace") {
     const expected = currentExpectedCharacter(current, token);
     deleteCurrentWord(snapshot, tokens, options.ignoredCharacterSet);
@@ -547,7 +554,13 @@ export function applyTypingInput(
 
     const expected = currentExpectedCharacter(current, token);
     const cursorIndex = token.start + current.typed.length;
-    const inputChar = isEnter ? "\n" : normalizeTypingChar(input.key);
+    const inputChar = isEnter
+      ? "\n"
+      : input.key === "—"
+        ? "-"
+        : input.key === "…"
+          ? "."
+          : normalizeTypingChar(input.key);
 
     if (charIsIgnored(inputChar, options.ignoredCharacterSet)) {
       return { snapshot };
@@ -642,13 +655,34 @@ export function currentProgress(snapshot: TypingSnapshot, tokens: TokenizedWord[
   return currentCursorIndex(snapshot, tokens) / Math.max(lastToken.end, 1);
 }
 
+function computePausedOverlapMs(
+  start: number,
+  end: number,
+  pausedIntervals?: ReadonlyArray<{ start: number; end: number }>,
+): number {
+  if (!pausedIntervals || pausedIntervals.length === 0 || end <= start) {
+    return 0;
+  }
+  let overlap = 0;
+  for (const interval of pausedIntervals) {
+    const lo = Math.max(start, interval.start);
+    const hi = Math.min(end, interval.end);
+    if (hi > lo) {
+      overlap += hi - lo;
+    }
+  }
+  return Math.min(end - start, overlap);
+}
+
 /**
- * Calculates the active typing duration, excluding pauses longer than thresholdMs.
+ * Calculates the active typing duration, excluding pauses longer than thresholdMs
+ * and any explicitly paused intervals.
  * 
  * @param events - The keystroke events.
  * @param startTime - The session start timestamp.
  * @param currentTime - The current timestamp.
  * @param thresholdMs - The pause threshold in milliseconds (default 10s).
+ * @param pausedIntervals - Optional explicit pause intervals to exclude.
  * @returns The active duration in seconds.
  */
 export function calculateActiveDuration(
@@ -656,6 +690,7 @@ export function calculateActiveDuration(
   startTime: number,
   currentTime: number,
   thresholdMs: number = 10000,
+  pausedIntervals?: ReadonlyArray<{ start: number; end: number }>,
 ): number {
   if (events.length === 0) {
     return 0;
@@ -665,7 +700,8 @@ export function calculateActiveDuration(
   let lastAt = startTime;
 
   for (const event of events) {
-    const gap = event.at - lastAt;
+    const rawGap = event.at - lastAt;
+    const gap = Math.max(0, rawGap - computePausedOverlapMs(lastAt, event.at, pausedIntervals));
     if (gap < thresholdMs) {
       activeMs += gap;
     }
@@ -673,7 +709,8 @@ export function calculateActiveDuration(
   }
 
   // Handle the current pending time since the last event
-  const finalGap = currentTime - lastAt;
+  const rawFinalGap = currentTime - lastAt;
+  const finalGap = Math.max(0, rawFinalGap - computePausedOverlapMs(lastAt, currentTime, pausedIntervals));
   if (finalGap < thresholdMs) {
     activeMs += finalGap;
   }
@@ -771,9 +808,10 @@ export function finalizeMetrics(
   events: KeystrokeEvent[],
   startTime: number,
   endTime: number,
+  pausedIntervals?: ReadonlyArray<{ start: number; end: number }>,
 ) {
 
-  const durationSeconds = calculateActiveDuration(events, startTime, endTime);
+  const durationSeconds = calculateActiveDuration(events, startTime, endTime, 10000, pausedIntervals);
   const { typedWords, typedChars, correctChars, errors, accuracy } = summarizeSessionEvents(events);
 
   const minutes = durationSeconds / 60;
@@ -824,9 +862,10 @@ export function recordMetricsEvent(
   event: KeystrokeEvent,
   sessionStartAt: number,
   thresholdMs = 10000,
+  pausedMsSinceLastEvent = 0,
 ): void {
   const prevAt = acc.lastEventAt ?? sessionStartAt;
-  const gap = event.at - prevAt;
+  const gap = Math.max(0, (event.at - prevAt) - Math.max(0, pausedMsSinceLastEvent));
   if (gap > 0 && gap < thresholdMs) {
     acc.activeMs += gap;
   }
@@ -860,6 +899,7 @@ export function computeLiveMetricsFromAccumulator(
   snapshot: TypingSnapshot,
   tokens: TokenizedWord[],
   thresholdMs = 10000,
+  currentPauseMs = 0,
 ): LiveMetrics {
   if (!sessionStartAt || acc.lastEventAt === null) {
     const progress = currentProgress(snapshot, tokens);
@@ -876,7 +916,7 @@ export function computeLiveMetricsFromAccumulator(
   }
 
   let totalActiveMs = acc.activeMs;
-  const finalGap = currentTime - acc.lastEventAt;
+  const finalGap = Math.max(0, (currentTime - acc.lastEventAt) - Math.max(0, currentPauseMs));
   if (finalGap > 0 && finalGap < thresholdMs) {
     totalActiveMs += finalGap;
   }

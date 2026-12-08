@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, memo } from "react";
 import { cn } from "../lib/utils";
+import { useEffectiveEffects } from "../hooks/useEffectiveEffects";
 
 // ─── Configuration & Types ──────────────────────────────────────────────────
 
@@ -340,13 +341,13 @@ const WISP_STYLES = `
   }
 `;
 
-const SatinHeartWisps = memo(function SatinHeartWisps() {
+const SatinHeartWisps = memo(function SatinHeartWisps({ animated = true }: { animated?: boolean }) {
   return (
     <>
       <style>{WISP_STYLES}</style>
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div
-          className="absolute rounded-full transform-gpu"
+          className="satin-wisp absolute rounded-full transform-gpu"
           style={{
             width: "60vw",
             height: "60vw",
@@ -354,12 +355,12 @@ const SatinHeartWisps = memo(function SatinHeartWisps() {
             top: "-10%",
             background: "radial-gradient(circle, rgba(255,180,200,0.14) 0%, transparent 70%)",
             filter: "blur(80px)",
-            animation: "satin-drift 35s ease-in-out infinite",
-            willChange: "transform",
+            animation: animated ? "satin-drift 35s ease-in-out infinite" : "none",
+            willChange: animated ? "transform" : "auto",
           }}
         />
         <div
-          className="absolute rounded-full transform-gpu"
+          className="satin-wisp absolute rounded-full transform-gpu"
           style={{
             width: "50vw",
             height: "50vw",
@@ -367,12 +368,12 @@ const SatinHeartWisps = memo(function SatinHeartWisps() {
             bottom: "-5%",
             background: "radial-gradient(circle, rgba(232,55,90,0.08) 0%, transparent 70%)",
             filter: "blur(90px)",
-            animation: "satin-drift 45s ease-in-out infinite reverse",
-            willChange: "transform",
+            animation: animated ? "satin-drift 45s ease-in-out infinite reverse" : "none",
+            willChange: animated ? "transform" : "auto",
           }}
         />
         <div
-          className="absolute rounded-full transform-gpu"
+          className="satin-wisp absolute rounded-full transform-gpu"
           style={{
             width: "40vw",
             height: "40vw",
@@ -380,8 +381,8 @@ const SatinHeartWisps = memo(function SatinHeartWisps() {
             top: "25%",
             background: "radial-gradient(circle, rgba(255,255,255,0.18) 0%, transparent 65%)",
             filter: "blur(70px)",
-            animation: "satin-drift 50s ease-in-out infinite",
-            willChange: "transform",
+            animation: animated ? "satin-drift 50s ease-in-out infinite" : "none",
+            willChange: animated ? "transform" : "auto",
           }}
         />
       </div>
@@ -409,13 +410,16 @@ export const SatinHeartBackground = memo(function SatinHeartBackground({
 }: {
   density?: number;
 }) {
+  const effectiveEffects = useEffectiveEffects();
+  const animated = effectiveEffects !== "off";
+
   return (
     <div className="fixed inset-0 z-0 overflow-hidden bg-[#fff0f5]">
       {/* Soft radial centre glow */}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(255,255,255,0.85)_0%,transparent_70%)]" />
 
-      <SatinHeartWisps />
-      <SatinHeartParticles density={density} />
+      <SatinHeartWisps animated={animated} />
+      {animated && density > 0 && <SatinHeartParticles density={density} />}
 
       {/* Depth vignette — very gentle pink tint at edges */}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_35%,rgba(255,200,215,0.12)_100%)] pointer-events-none" />

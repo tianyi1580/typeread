@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { clamp, cn } from "../../lib/utils";
 
@@ -18,10 +18,10 @@ interface InfoTooltipProps {
   maxWidth?: string;
 }
 
-
 interface TooltipPosition {
   top: number;
   left: number;
+  placement: "top" | "bottom";
 }
 
 const VIEWPORT_PADDING = 12;
@@ -34,86 +34,159 @@ export function InfoTooltip({
   maxWidth = "280px",
 }: InfoTooltipProps) {
   const [isVisible, setIsVisible] = useState(false);
-  const [position, setPosition] = useState<TooltipPosition>({ top: 0, left: 0 });
+  const [position, setPosition] = useState<TooltipPosition>({ top: 0, left: 0, placement: "top" });
   const triggerRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
+  const lastMouseRef = useRef<{ x: number; y: number } | null>(null);
 
-  // The portal tooltip renders above its anchor with a translate transform, so
-  // the anchor coordinates need to be clamped against the tooltip's size.
-  const clampPosition = (nextPosition: TooltipPosition): TooltipPosition => {
-    const tooltip = tooltipRef.current;
-
-    if (!tooltip) {
-      return nextPosition;
+  const isTriggerOffscreen = useCallback((rect: DOMRect): boolean => {
+    if (
+      rect.bottom <= 0 ||
+      rect.top >= window.innerHeight ||
+      rect.right <= 0 ||
+      rect.left >= window.innerWidth
+    ) {
+      return true;
     }
 
-    const { width, height } = tooltip.getBoundingClientRect();
-    const minLeft = width / 2 + VIEWPORT_PADDING;
-    const maxLeft = window.innerWidth - minLeft;
-    const minTop = height + VIEWPORT_PADDING;
-    const maxTop = window.innerHeight - VIEWPORT_PADDING;
+    let parent = triggerRef.current?.parentElement ?? null;
+    while (parent && parent !== document.body) {
+      const style = window.getComputedStyle(parent);
+      if (
+        style.overflowY === "auto" ||
+        style.overflowY === "scroll" ||
+        style.overflowY === "hidden"
+      ) {
+        const parentRect = parent.getBoundingClientRect();
+        if (rect.bottom <= parentRect.top || rect.top >= parentRect.bottom) {
+          return true;
+        }
+      }
+      parent = parent.parentElement;
+    }
 
-    return {
-      left: minLeft > maxLeft ? window.innerWidth / 2 : clamp(nextPosition.left, minLeft, maxLeft),
-      top: minTop > maxTop ? maxTop : clamp(nextPosition.top, minTop, maxTop),
-    };
-  };
+    return false;
+  }, []);
 
-  const updatePosition = (e?: React.MouseEvent | MouseEvent) => {
-    let nextPosition: TooltipPosition | null = null;
+  const computePosition = useCallback(
+    (mouseCoords?: { x: number; y: number }): TooltipPosition | null => {
+      const tooltipRect = tooltipRef.current?.getBoundingClientRect();
+      const width = tooltipRect?.width || 220;
+      const height = tooltipRect?.height || 64;
 
-    if (trigger === "hover" && e) {
-      nextPosition = {
-        top: e.clientY - 15,
-        left: e.clientX,
+      const minLeft = width / 2 + VIEWPORT_PADDING;
+      const maxLeft = window.innerWidth - minLeft;
+
+      const resolveCoords = (
+        anchorX: number,
+        anchorTopY: number,
+        anchorBottomY: number,
+      ): TooltipPosition => {
+        const spaceAbove = anchorTopY - VIEWPORT_PADDING;
+        const spaceBelow = window.innerHeight - anchorBottomY - VIEWPORT_PADDING;
+        const placement: "top" | "bottom" =
+          spaceAbove < height && spaceBelow > spaceAbove ? "bottom" : "top";
+
+        const rawTop = placement === "bottom" ? anchorBottomY : anchorTopY;
+        const minTop = placement === "bottom" ? VIEWPORT_PADDING : height + VIEWPORT_PADDING;
+        const maxTop =
+          placement === "bottom"
+            ? Math.max(VIEWPORT_PADDING, window.innerHeight - height - VIEWPORT_PADDING)
+            : window.innerHeight - VIEWPORT_PADDING;
+
+        return {
+          left: minLeft > maxLeft ? window.innerWidth / 2 : clamp(anchorX, minLeft, maxLeft),
+          top: minTop > maxTop ? maxTop : clamp(rawTop, minTop, maxTop),
+          placement,
+        };
       };
-    } else if (trigger === "click" && triggerRef.current) {
-      const rect = triggerRef.current.getBoundingClientRect();
-      nextPosition = {
-        top: rect.top - 10,
-        left: rect.left + rect.width / 2,
-      };
-    }
 
-    if (nextPosition) {
-      setPosition(clampPosition(nextPosition));
-    }
-  };
+      if (trigger === "hover" && mouseCoords) {
+        return resolveCoords(mouseCoords.x, mouseCoords.y - 15, mouseCoords.y + 18);
+      }
+
+      if (triggerRef.current) {
+        const rect = triggerRef.current.getBoundingClientRect();
+        if (trigger === "click" && isTriggerOffscreen(rect)) {
+          return null;
+        }
+        return resolveCoords(rect.left + rect.width / 2, rect.top - 10, rect.bottom + 10);
+      }
+
+      return null;
+    },
+    [isTriggerOffscreen, trigger],
+  );
+
+  const updatePosition = useCallback(
+    (e?: React.MouseEvent | MouseEvent) => {
+      const mouseCoords = e ? { x: e.clientX, y: e.clientY } : undefined;
+      if (mouseCoords) {
+        lastMouseRef.current = mouseCoords;
+      }
+      const next = computePosition(mouseCoords ?? (trigger === "hover" ? lastMouseRef.current ?? undefined : undefined));
+      if (next === null) {
+        if (trigger === "click") {
+          setIsVisible(false);
+        }
+        return;
+      }
+      setPosition(next);
+    },
+    [computePosition, trigger],
+  );
 
   useLayoutEffect(() => {
     if (!isVisible) {
       return;
     }
 
-    setPosition((currentPosition) => {
-      const clampedPosition = clampPosition(currentPosition);
-
-      if (
-        clampedPosition.top === currentPosition.top &&
-        clampedPosition.left === currentPosition.left
-      ) {
-        return currentPosition;
+    const next = computePosition(trigger === "hover" ? lastMouseRef.current ?? undefined : undefined);
+    if (next === null) {
+      if (trigger === "click") {
+        setIsVisible(false);
       }
+      return;
+    }
 
-      return clampedPosition;
-    });
-  }, [content, isVisible, maxWidth]);
+    setPosition((current) =>
+      current.top === next.top &&
+      current.left === next.left &&
+      current.placement === next.placement
+        ? current
+        : next,
+    );
+  }, [computePosition, content, isVisible, maxWidth, trigger]);
 
   useEffect(() => {
-    if (isVisible && trigger === "click") {
-      const handleResize = () => updatePosition();
-      window.addEventListener("resize", handleResize);
-      window.addEventListener("scroll", handleResize, true);
+    if (isVisible && (trigger === "click" || !lastMouseRef.current)) {
+      const handleViewportChange = () => updatePosition();
+      window.addEventListener("resize", handleViewportChange);
+      window.addEventListener("scroll", handleViewportChange, true);
       return () => {
-        window.removeEventListener("resize", handleResize);
-        window.removeEventListener("scroll", handleResize, true);
+        window.removeEventListener("resize", handleViewportChange);
+        window.removeEventListener("scroll", handleViewportChange, true);
       };
     }
-  }, [isVisible, trigger]);
+  }, [isVisible, trigger, updatePosition]);
 
-  // Close on click outside for popover mode
+  // Close on click outside or Escape
   useEffect(() => {
-    if (trigger === "click" && isVisible) {
+    if (!isVisible) {
+      return;
+    }
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        setIsVisible(false);
+      }
+    };
+    window.addEventListener("keydown", handleEscape, true);
+
+    if (trigger === "click") {
       const handleClickOutside = (event: MouseEvent) => {
         if (
           tooltipRef.current &&
@@ -125,8 +198,15 @@ export function InfoTooltip({
         }
       };
       document.addEventListener("mousedown", handleClickOutside);
-      return () => document.removeEventListener("mousedown", handleClickOutside);
+      return () => {
+        window.removeEventListener("keydown", handleEscape, true);
+        document.removeEventListener("mousedown", handleClickOutside);
+      };
     }
+
+    return () => {
+      window.removeEventListener("keydown", handleEscape, true);
+    };
   }, [isVisible, trigger]);
 
   const handleMouseEnter = (e: React.MouseEvent) => {
@@ -142,8 +222,13 @@ export function InfoTooltip({
     }
   };
 
-  const handleMouseLeave = () => trigger === "hover" && setIsVisible(false);
-  
+  const handleMouseLeave = () => {
+    if (trigger === "hover") {
+      lastMouseRef.current = null;
+      setIsVisible(false);
+    }
+  };
+
   const handleClick = (e: React.MouseEvent) => {
     if (trigger === "click") {
       e.stopPropagation();
@@ -152,42 +237,91 @@ export function InfoTooltip({
     }
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && isVisible) {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsVisible(false);
+      return;
+    }
+
+    if (trigger === "click" && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      e.stopPropagation();
+      updatePosition();
+      setIsVisible((visible) => !visible);
+    }
+  };
+
+  const handleFocus = () => {
+    if (trigger === "hover") {
+      lastMouseRef.current = null;
+      updatePosition();
+      setIsVisible(true);
+    }
+  };
+
+  const handleBlur = () => {
+    if (trigger === "hover") {
+      setIsVisible(false);
+    }
+  };
+
   return (
     <>
       <div
         ref={triggerRef}
-        className={cn("inline-flex items-center", className)}
+        tabIndex={0}
+        role={trigger === "click" ? "button" : undefined}
+        aria-expanded={trigger === "click" ? isVisible : undefined}
+        aria-label={trigger === "click" ? "More information" : undefined}
+        className={cn(
+          "inline-flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
+          className,
+        )}
         onMouseEnter={handleMouseEnter}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
         onClick={handleClick}
+        onKeyDown={handleKeyDown}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
       >
         {children}
       </div>
-      {isVisible && createPortal(
-        <div
-          ref={tooltipRef}
-          className={cn(
-            "fixed z-[10000] px-4 py-3 text-[13px] leading-relaxed text-[var(--text)] bg-[var(--panel-popout)] border border-[var(--border)] rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] backdrop-blur-2xl animate-tooltip-in",
-            trigger === "hover" ? "pointer-events-none" : "pointer-events-auto"
-          )}
-          style={{
-            top: `${position.top}px`,
-            left: `${position.left}px`,
-            maxWidth,
-            // Ensure it doesn't go off screen
-            transformOrigin: "bottom center",
-          }}
-        >
-          <div className="relative z-10">{content}</div>
-          {trigger === "click" && (
-            <div 
-              className="absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2 w-3 h-3 rotate-45 bg-[var(--panel-popout)] border-r border-b border-[var(--border)]"
-            />
-          )}
-        </div>,
-        document.body
-      )}
+      {isVisible &&
+        createPortal(
+          <div
+            ref={tooltipRef}
+            role="tooltip"
+            data-dismiss-on-escape="true"
+            className={cn(
+              "fixed z-[10000] px-4 py-3 text-[13px] leading-relaxed text-[var(--text)] bg-[var(--panel-popout)] border border-[var(--border)] rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] backdrop-blur-2xl",
+              position.placement === "bottom" ? "animate-tooltip-in-bottom" : "animate-tooltip-in",
+              trigger === "hover" ? "pointer-events-none" : "pointer-events-auto",
+            )}
+            style={{
+              top: `${position.top}px`,
+              left: `${position.left}px`,
+              maxWidth,
+              transform: position.placement === "bottom" ? "translate(-50%, 0)" : "translate(-50%, -100%)",
+              transformOrigin: position.placement === "bottom" ? "top center" : "bottom center",
+            }}
+          >
+            <div className="relative z-10">{content}</div>
+            {trigger === "click" && (
+              <div
+                className={cn(
+                  "absolute left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-[var(--panel-popout)] border-[var(--border)]",
+                  position.placement === "bottom"
+                    ? "top-0 -translate-y-1/2 border-l border-t"
+                    : "bottom-0 translate-y-1/2 border-r border-b",
+                )}
+              />
+            )}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

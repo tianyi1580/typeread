@@ -19,7 +19,7 @@ export function Button({ className, type = "button", variant = "primary", ...pro
         variant === "primary" && "bg-[var(--accent)] text-[var(--accent-fg)] shadow-[0_14px_40px_var(--shadow)] hover:brightness-105",
         variant === "secondary" && "border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_82%,transparent)] text-[var(--text)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]",
         variant === "ghost" && "bg-transparent text-[var(--text-muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--text)]",
-        variant === "danger" && "bg-[var(--danger)] text-white shadow-[0_14px_40px_color-mix(in_srgb,var(--danger)_35%,transparent)] hover:brightness-95",
+        variant === "danger" && "bg-[var(--danger)] text-[var(--danger-fg,#ffffff)] shadow-[0_14px_40px_color-mix(in_srgb,var(--danger)_35%,transparent)] hover:brightness-95",
         className,
       )}
       {...props}

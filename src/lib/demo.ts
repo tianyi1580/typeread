@@ -25,7 +25,7 @@ export const demoSettings: AppSettings = {
   typeTestDuration: 60,
   versusBotCpm: 300,
   practiceWordBankType: "easy",
-  errorColor: "#aa3d2b",
+  errorColor: "#ed8796",
   successColor: "#a6da95",
   effectsIntensity: "full",
 };

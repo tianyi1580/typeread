@@ -122,6 +122,7 @@ function findPageIndexForCursor(ranges: Array<{ start: number; end: number }>, c
 export function ReaderView({
   book,
   chapterIndex,
+  readerMode,
   interactionMode,
   settings,
   analytics,
@@ -147,14 +148,20 @@ export function ReaderView({
 }: ReaderViewProps) {
   const pushToast = useAppStore((state) => state.pushToast);
   const effectiveEffects = useEffectiveEffects();
+  const effectiveReaderMode: ReaderMode = settings.readerMode ?? readerMode ?? "spread";
 
-  const chapter = book.chapters[chapterIndex];
-  const normalizedText = useMemo(() => normalizeTypingText(chapter.text), [chapter.text]);
+  const safeChapterIndex =
+    book.chapters.length > 0 ? clamp(chapterIndex, 0, book.chapters.length - 1) : 0;
+  const chapter = book.chapters[safeChapterIndex];
+  const chapterTitle = chapter?.title ?? "Untitled Chapter";
+  const normalizedText = useMemo(() => normalizeTypingText(chapter?.text ?? ""), [chapter?.text]);
   const tokens = useMemo(() => tokenizeText(normalizedText), [normalizedText]);
   const ignoredCharacterSet = useMemo(
     () => parseIgnoredCharacterSet(settings.ignoredCharacters),
     [settings.ignoredCharacters],
   );
+  const compareOptions = useMemo(() => ({ ignoredCharacters: ignoredCharacterSet }), [ignoredCharacterSet]);
+  const hasChapter = Boolean(chapter);
   const keyboardLayout = useMemo(() => resolveKeyboardLayout(settings), [settings]);
 
   const chapterLayoutOffsets = useMemo(() => {
@@ -171,22 +178,22 @@ export function ReaderView({
   }, [book.chapters]);
 
   const resumeCursorIndex = useMemo(() => {
-    const cached = chapterProgressMap[`${book.id}-${chapterIndex}`];
+    const cached = chapterProgressMap[`${book.id}-${safeChapterIndex}`];
     if (cached !== undefined) {
       return cached;
     }
-    return chapterIndex === book.currentChapter ? book.currentIndex : 0;
-  }, [book.id, book.currentChapter, book.currentIndex, chapterIndex, chapterProgressMap]);
+    return safeChapterIndex === book.currentChapter ? book.currentIndex : 0;
+  }, [book.id, book.currentChapter, book.currentIndex, safeChapterIndex, chapterProgressMap]);
 
   const resumeReadIndex = useMemo(() => {
-    const cached = chapterReadProgressMap[`${book.id}-${chapterIndex}`];
+    const cached = chapterReadProgressMap[`${book.id}-${safeChapterIndex}`];
     if (cached !== undefined) {
       return cached;
     }
-    if (chapterIndex === book.readChapter) {
+    if (safeChapterIndex === book.readChapter) {
       return book.readIndex;
     }
-    if (chapterIndex === book.currentChapter) {
+    if (safeChapterIndex === book.currentChapter) {
       return book.currentIndex;
     }
     return 0;
@@ -196,7 +203,7 @@ export function ReaderView({
     book.readIndex,
     book.currentChapter,
     book.currentIndex,
-    chapterIndex,
+    safeChapterIndex,
     chapterReadProgressMap,
   ]);
 
@@ -250,9 +257,23 @@ export function ReaderView({
   const aaMenuRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const spreadSlotRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const scrollReadIndexRef = useRef(resumeReadIndex);
+  const isProgrammaticScrollRef = useRef(false);
+  const prevEffectiveReaderModeRef = useRef(effectiveReaderMode);
+  const pauseStartedAtRef = useRef<number | null>(null);
+  const pausedIntervalsRef = useRef<Array<{ start: number; end: number }>>([]);
+  const uncommittedPauseMsRef = useRef(0);
+  const prevInteractionModeRef = useRef(interactionMode);
   const [isHoveringHud, setIsHoveringHud] = useState(false);
   const [availableHeight, setAvailableHeight] = useState(0);
   const [availableWidth, setAvailableWidth] = useState(0);
+  const [measuredSlotHeight, setMeasuredSlotHeight] = useState(0);
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1280,
+  );
+  const [isWindowBlurred, setIsWindowBlurred] = useState(false);
 
   snapshotRef.current = snapshot;
   sessionStartRef.current = sessionStartAt;
@@ -261,7 +282,7 @@ export function ReaderView({
   onProgressRef.current = onProgress;
   onReadProgressRef.current = onReadProgress;
 
-  const flushPendingProgressSaves = useCallback(() => {
+  const flushPendingProgressSaves = useCallback((options?: { skipReadIpc?: boolean }) => {
     const pendingTyping = pendingTypingSaveRef.current;
     if (pendingTyping) {
       pendingTypingSaveRef.current = null;
@@ -277,12 +298,18 @@ export function ReaderView({
     if (pendingRead) {
       pendingReadSaveRef.current = null;
       hasDirtyReadProgressRef.current = false;
-      void onReadProgressRef.current(
-        pendingRead.bookId,
-        pendingRead.readIndex,
-        pendingRead.chapterIndex,
-        pendingRead.progress,
-      );
+      if (options?.skipReadIpc) {
+        useAppStore
+          .getState()
+          .setChapterReadProgress(pendingRead.bookId, pendingRead.chapterIndex, pendingRead.readIndex);
+      } else {
+        void onReadProgressRef.current(
+          pendingRead.bookId,
+          pendingRead.readIndex,
+          pendingRead.chapterIndex,
+          pendingRead.progress,
+        );
+      }
     }
   }, []);
 
@@ -296,13 +323,44 @@ export function ReaderView({
     desktopReady,
     context: {
       bookId: book.id,
-      source: "book",
-      sourceLabel: `${book.title} · ${chapter.title}`,
+      source: interactionMode === "versus" ? "versus" : "book",
+      sourceLabel:
+        interactionMode === "versus"
+          ? `Versus · ${book.title} · ${chapterTitle}`
+          : `${book.title} · ${chapterTitle}`,
       keyboardLayout,
     },
     processBatch: onProcessBatch,
     onError,
   });
+
+  useEffect(() => {
+    const handleWindowResize = () => {
+      setViewportWidth(window.innerWidth);
+    };
+    window.addEventListener("resize", handleWindowResize, { passive: true });
+    return () => window.removeEventListener("resize", handleWindowResize);
+  }, []);
+
+  useEffect(() => {
+    const handleBlur = () => setIsWindowBlurred(true);
+    const handleFocus = () => setIsWindowBlurred(false);
+    const handleVisibility = () => {
+      if (document.hidden) {
+        setIsWindowBlurred(true);
+      } else if (document.hasFocus()) {
+        setIsWindowBlurred(false);
+      }
+    };
+    window.addEventListener("blur", handleBlur);
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     if (!containerRef.current) {
@@ -316,37 +374,78 @@ export function ReaderView({
     });
     observer.observe(containerRef.current);
     return () => observer.disconnect();
-  }, []);
+  }, [hasChapter]);
 
-  // Measure constrained to optimal reading/typing width (max 68ch per page in 2-Page Spread)
-  const { maxLines, lineHeightPx, charsPerLine, maxMeasurePx } = useMemo(() => {
+  useEffect(() => {
+    const slotEl = spreadSlotRef.current;
+    if (!slotEl || effectiveReaderMode !== "spread") {
+      return;
+    }
+    setMeasuredSlotHeight(slotEl.clientHeight);
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setMeasuredSlotHeight(entry.contentRect.height);
+      }
+    });
+    observer.observe(slotEl);
+    return () => observer.disconnect();
+  }, [hasChapter, effectiveReaderMode, safeChapterIndex, settings.baseFontSize, settings.lineHeight]);
+
+  const pagesPerSpread = viewportWidth >= 1024 ? 2 : 1;
+
+  // Measure constrained to optimal reading/typing width
+  const { maxLines, boxHeightPx, lineHeightPx, charsPerLine, maxMeasurePx } = useMemo(() => {
     const fontSize = settings.baseFontSize;
     const lineHeight = settings.lineHeight;
     const lineHeightPx = Math.round(fontSize * lineHeight);
 
-    // Internal overhead accounts for:
-    // 1. ReaderView top/bottom clearance for floating HUDs: pt-[76px] + pb-[72px] = 148px
-    // 2. SpreadPage top padding + header label: pt-6 (24px) + 16px + mb-3 (12px) + bottom breathing room (20px) = 72px
-    const verticalOverhead = 220;
     const measuredHeight = availableHeight || (typeof window !== "undefined" ? window.innerHeight : 800);
-    const usableHeight = measuredHeight - verticalOverhead;
-    const maxLines = Math.max(5, Math.floor(usableHeight / lineHeightPx));
+    // Fallback overhead: outer pt-[76px]+pb-[72px] (148) + card pt-6+pb-5 (44) + header h-4+mb-3 (28) + border (2) = 222
+    const fallbackUsable = Math.max(lineHeightPx, measuredHeight - 224);
+    const slotHeight = measuredSlotHeight > 0 ? measuredSlotHeight : fallbackUsable;
+    const safeSlotHeight = Math.floor(slotHeight);
+    const fittingLines = Math.max(1, Math.floor(slotHeight / lineHeightPx));
+    // Reserve 1 line when >= 3 lines fit so trailing paragraph newlines or sub-pixel font variance never clip.
+    // When only 2 lines fit, require >= 8px slack in slotHeight before allowing 2 lines; otherwise reserve 1 line.
+    const maxLines =
+      fittingLines >= 3
+        ? fittingLines - 1
+        : fittingLines === 2 && safeSlotHeight - 2 * lineHeightPx >= 8
+          ? 2
+          : 1;
+    const boxHeightPx =
+      fittingLines <= 2 && maxLines === fittingLines
+        ? safeSlotHeight
+        : Math.min(safeSlotHeight, fittingLines * lineHeightPx + 8);
 
-    // Horizontal overhead accounts for side arrow clearance (px-16 / md:px-20), grid gap-6, and SpreadPage px-7
-    const horizontalOverhead = 148;
-    const rawPageWidth = (availableWidth || (typeof window !== "undefined" ? window.innerWidth : 1200)) / 2 - horizontalOverhead;
-    const multiplier = interactionMode === "read" ? 0.52 : 0.68;
+    const effectiveWidth = availableWidth || viewportWidth || 1200;
+    const outerHorizontalPad = viewportWidth >= 768 ? 160 : 128; // md:px-20 vs px-16
+    const rawPageWidth =
+      pagesPerSpread === 2
+        ? (effectiveWidth - outerHorizontalPad - 24 - 112) / 2
+        : effectiveWidth - outerHorizontalPad - 56;
+    const multiplier = interactionMode === "read" ? 0.6 : 0.68;
     const maxMeasurePx = Math.round(fontSize * multiplier * 68);
-    const constrainedWidth = Math.min(Math.max(240, rawPageWidth), maxMeasurePx);
-    const charsPerLine = Math.min(70, Math.max(20, Math.floor(constrainedWidth / (fontSize * multiplier))));
+    const constrainedWidth = Math.min(Math.max(160, rawPageWidth), maxMeasurePx);
+    const charsPerLine = Math.min(68, Math.max(16, Math.floor(constrainedWidth / (fontSize * multiplier))));
 
     return {
       maxLines,
+      boxHeightPx,
       lineHeightPx,
       charsPerLine,
       maxMeasurePx,
     };
-  }, [settings.baseFontSize, settings.lineHeight, availableHeight, availableWidth, interactionMode]);
+  }, [
+    settings.baseFontSize,
+    settings.lineHeight,
+    availableHeight,
+    availableWidth,
+    measuredSlotHeight,
+    viewportWidth,
+    pagesPerSpread,
+    interactionMode,
+  ]);
 
   const pageRanges = useMemo(
     () => paginateText(normalizedText, maxLines, charsPerLine, tokens),
@@ -356,13 +455,73 @@ export function ReaderView({
     () => pageRanges.map((range) => normalizedText.substring(range.start, range.end)),
     [normalizedText, pageRanges],
   );
+  const maxSpreadStart = useMemo(
+    () => (pages.length === 0 ? 0 : Math.max(0, pages.length - 1 - ((pages.length - 1) % pagesPerSpread))),
+    [pages.length, pagesPerSpread],
+  );
+
+  const isExternallyPaused = Boolean(sessionStartAt) && (Boolean(disabled) || isWindowBlurred || Boolean(summary) || versusConfigOpen);
+  const effectivePaused = isPaused || isExternallyPaused;
 
   useEffect(() => {
-    if (!sessionStartAt || summary || isPaused) return;
+    if (!sessionStartAt) {
+      pauseStartedAtRef.current = null;
+      return;
+    }
+
+    if (effectivePaused) {
+      if (pauseStartedAtRef.current === null) {
+        pauseStartedAtRef.current = Date.now();
+      }
+      return;
+    }
+
+    if (pauseStartedAtRef.current !== null) {
+      const pauseEnd = Date.now();
+      const pauseDelta = Math.max(0, pauseEnd - pauseStartedAtRef.current);
+      pausedIntervalsRef.current.push({ start: pauseStartedAtRef.current, end: pauseEnd });
+      uncommittedPauseMsRef.current += pauseDelta;
+      pauseStartedAtRef.current = null;
+      setClock(pauseEnd);
+      setLastInputAt(pauseEnd);
+      lastInputRef.current = pauseEnd;
+    }
+  }, [effectivePaused, sessionStartAt]);
+
+  useEffect(() => {
+    if (!sessionStartAt || summary || effectivePaused) return;
     setMetrics(
-      computeLiveMetricsFromAccumulator(metricsAccRef.current, sessionStartAt, clock, snapshotRef.current, tokens),
+      computeLiveMetricsFromAccumulator(
+        metricsAccRef.current,
+        sessionStartAt,
+        clock,
+        snapshotRef.current,
+        tokens,
+        10000,
+        uncommittedPauseMsRef.current,
+      ),
     );
-  }, [clock, isPaused, sessionStartAt, summary, tokens]);
+  }, [clock, effectivePaused, sessionStartAt, summary, tokens]);
+
+  const scrollToReadIndex = useCallback(
+    (targetCharIndex: number) => {
+      const scrollEl = scrollContainerRef.current;
+      if (!scrollEl || tokens.length === 0) return;
+      isProgrammaticScrollRef.current = true;
+      const wordIdx = wordIndexFromTextIndex(tokens, targetCharIndex);
+      const wordEl = scrollEl.querySelector<HTMLElement>(`[data-word-index="${wordIdx}"]`);
+      if (wordEl) {
+        const targetTop = Math.max(0, wordEl.offsetTop - 8);
+        scrollEl.scrollTop = targetTop;
+      } else {
+        scrollEl.scrollTop = 0;
+      }
+      window.requestAnimationFrame(() => {
+        isProgrammaticScrollRef.current = false;
+      });
+    },
+    [tokens],
+  );
 
   useEffect(() => {
     flushPendingProgressSaves();
@@ -378,6 +537,9 @@ export function ReaderView({
     if (!wasAutoAdvance) {
       eventsRef.current = [];
       metricsAccRef.current = createMetricsAccumulator();
+      pausedIntervalsRef.current = [];
+      uncommittedPauseMsRef.current = 0;
+      pauseStartedAtRef.current = null;
       setMetrics({
         ...EMPTY_METRICS,
         progress: currentProgress(nextSnapshot, tokens),
@@ -394,9 +556,72 @@ export function ReaderView({
     isAutoAdvancingRef.current = false;
 
     const initialTarget = interactionMode === "read" ? resumeReadIndex : wasAutoAdvance ? 0 : resumeCursorIndex;
+    scrollReadIndexRef.current = initialTarget;
     const activePage = findPageIndexForCursor(pageRanges, initialTarget);
-    setPageIndex(activePage >= 0 ? activePage - (activePage % 2) : 0);
-  }, [tokens]);
+    setPageIndex(activePage >= 0 ? activePage - (activePage % pagesPerSpread) : 0);
+
+    let rafId: number | null = null;
+    if (effectiveReaderMode === "scroll" && interactionMode === "read") {
+      rafId = window.requestAnimationFrame(() => scrollToReadIndex(initialTarget));
+    }
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [book.id, safeChapterIndex, tokens]);
+
+  useEffect(() => {
+    const prevMode = prevInteractionModeRef.current;
+    prevInteractionModeRef.current = interactionMode;
+    let rafId: number | null = null;
+    if (interactionMode === "read" && prevMode !== "read") {
+      const target = resumeReadIndex;
+      scrollReadIndexRef.current = target;
+      const activePage = findPageIndexForCursor(pageRanges, target);
+      setPageIndex(activePage >= 0 ? activePage - (activePage % pagesPerSpread) : 0);
+      if (effectiveReaderMode === "scroll") {
+        rafId = window.requestAnimationFrame(() => scrollToReadIndex(target));
+      }
+    }
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [effectiveReaderMode, interactionMode, pageRanges, pagesPerSpread, resumeReadIndex, scrollToReadIndex]);
+
+  // Keep scrollReadIndexRef synchronized with spread page turns in Read mode
+  useEffect(() => {
+    if (interactionMode === "read" && effectiveReaderMode === "spread") {
+      const spreadStart = pageRanges[pageIndex]?.start;
+      if (spreadStart !== undefined) {
+        scrollReadIndexRef.current = spreadStart;
+      }
+    }
+  }, [effectiveReaderMode, interactionMode, pageIndex, pageRanges]);
+
+  // Synchronize reading position when toggling between Spread and Scroll layouts
+  useEffect(() => {
+    const prevLayout = prevEffectiveReaderModeRef.current;
+    prevEffectiveReaderModeRef.current = effectiveReaderMode;
+    if (prevLayout === effectiveReaderMode || interactionMode !== "read") {
+      return;
+    }
+    flushPendingProgressSaves();
+    let rafId: number | null = null;
+    if (effectiveReaderMode === "scroll") {
+      rafId = window.requestAnimationFrame(() => scrollToReadIndex(scrollReadIndexRef.current));
+    } else {
+      const activePage = findPageIndexForCursor(pageRanges, scrollReadIndexRef.current);
+      setPageIndex(activePage >= 0 ? activePage - (activePage % pagesPerSpread) : 0);
+    }
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [effectiveReaderMode, flushPendingProgressSaves, interactionMode, pageRanges, pagesPerSpread, scrollToReadIndex]);
 
   useEffect(() => {
     setSnapshot((prev) => {
@@ -449,13 +674,91 @@ export function ReaderView({
     };
   }, []);
 
+  const flushSession = useCallback(
+    async (revealSummary: boolean): Promise<SessionSummaryResponse | undefined> => {
+      const startAt = sessionStartRef.current;
+      if (!startAt) {
+        return undefined;
+      }
+
+      const now = Date.now();
+      if (pauseStartedAtRef.current !== null) {
+        pausedIntervalsRef.current.push({ start: pauseStartedAtRef.current, end: now });
+        pauseStartedAtRef.current = null;
+      }
+
+      const botWordAtEnd = wordIndexFromTextIndex(tokens, botCursorRef.current);
+      const userWordAtEnd = snapshotRef.current.currentWordIndex;
+      const wordDelta = userWordAtEnd - botWordAtEnd;
+
+      const sessionEvents = eventsRef.current;
+      const sessionPausedIntervals = pausedIntervalsRef.current;
+      const result = finalizeMetrics(sessionEvents, startAt, now, sessionPausedIntervals);
+
+      setSessionStartAt(null);
+      sessionStartRef.current = null;
+      setLastInputAt(null);
+      lastInputRef.current = null;
+      setIsPaused(false);
+      isPausedRef.current = false;
+      eventsRef.current = [];
+      metricsAccRef.current = createMetricsAccumulator();
+      pausedIntervalsRef.current = [];
+      uncommittedPauseMsRef.current = 0;
+
+      if (result.wordsTyped < 5) {
+        transport.resetTransport();
+        return undefined;
+      }
+
+      const saved = await transport.flushPending({
+        bookId: book.id,
+        source: interactionMode === "versus" ? "versus" : "book",
+        sourceLabel:
+          interactionMode === "versus"
+            ? `Versus · ${book.title} · ${chapterTitle}`
+            : `${book.title} · ${chapterTitle}`,
+        startTime: new Date(startAt).toISOString(),
+        endTime: new Date(result.effectiveEndTimeMs).toISOString(),
+        wordsTyped: result.wordsTyped,
+        charsTyped: result.charsTyped,
+        errors: result.errors,
+        wpm: result.wpm,
+        accuracy: result.accuracy,
+        durationSeconds: Math.round(result.durationSeconds),
+      });
+
+      if (revealSummary && saved) {
+        if (interactionMode === "versus") {
+          setVersusResult({
+            won: wordDelta > 0,
+            tied: wordDelta === 0,
+            botWpm: Math.round((settings.versusBotCpm || 200) / 5),
+            wordDelta,
+          });
+        } else {
+          setVersusResult(null);
+        }
+        setSummary(saved);
+      }
+      return saved;
+    },
+    [book.id, book.title, chapterTitle, interactionMode, settings.versusBotCpm, tokens, transport],
+  );
+
+  const flushSessionRef = useRef(flushSession);
+  useEffect(() => {
+    flushSessionRef.current = flushSession;
+  }, [flushSession]);
+
   useEffect(() => {
     const handleBeforeUnload = () => {
-      void flushSession(false);
+      flushPendingProgressSaves();
+      void flushSessionRef.current(false);
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, []);
+  }, [flushPendingProgressSaves]);
 
   useEffect(() => {
     if (interactionMode === "versus" && !sessionStartAt) {
@@ -467,7 +770,7 @@ export function ReaderView({
   }, [interactionMode, sessionStartAt, snapshot.currentWordIndex, tokens]);
 
   useEffect(() => {
-    if (interactionMode !== "versus" || !sessionStartAt || isPaused) {
+    if (interactionMode !== "versus" || !sessionStartAt || effectivePaused) {
       return;
     }
 
@@ -494,11 +797,12 @@ export function ReaderView({
         const nextFloor = Math.floor(next);
 
         botCursorRef.current = next;
-        if (nextFloor !== prevFloor) {
+        if (nextFloor !== prevFloor || next >= normalizedText.length) {
           setBotCursorIndex(next);
         }
 
         if (next >= normalizedText.length) {
+          void flushSessionRef.current(true);
           return;
         }
       }
@@ -508,68 +812,7 @@ export function ReaderView({
 
     frameId = window.requestAnimationFrame(animate);
     return () => window.cancelAnimationFrame(frameId);
-  }, [interactionMode, isPaused, normalizedText.length, sessionStartAt, settings.versusBotCpm, tokens]);
-
-  const flushSession = useCallback(
-    async (revealSummary: boolean): Promise<SessionSummaryResponse | undefined> => {
-      const startAt = sessionStartRef.current;
-      if (!startAt) {
-        return undefined;
-      }
-
-      const botWordAtEnd = wordIndexFromTextIndex(tokens, botCursorRef.current);
-      const userWordAtEnd = snapshotRef.current.currentWordIndex;
-      const wordDelta = userWordAtEnd - botWordAtEnd;
-
-      const result = finalizeMetrics(eventsRef.current, startAt, Date.now());
-      setSessionStartAt(null);
-      sessionStartRef.current = null;
-      setLastInputAt(null);
-      lastInputRef.current = null;
-      setIsPaused(false);
-      isPausedRef.current = false;
-      eventsRef.current = [];
-      metricsAccRef.current = createMetricsAccumulator();
-
-      if (result.wordsTyped < 5) {
-        transport.resetTransport();
-        return undefined;
-      }
-
-      const saved = await transport.flushPending({
-        bookId: book.id,
-        source: interactionMode === "versus" ? "versus" : "book",
-        sourceLabel:
-          interactionMode === "versus"
-            ? `Versus · ${book.title} · ${chapter.title}`
-            : `${book.title} · ${chapter.title}`,
-        startTime: new Date(startAt).toISOString(),
-        endTime: new Date(result.effectiveEndTimeMs).toISOString(),
-        wordsTyped: result.wordsTyped,
-        charsTyped: result.charsTyped,
-        errors: result.errors,
-        wpm: result.wpm,
-        accuracy: result.accuracy,
-        durationSeconds: Math.round(result.durationSeconds),
-      });
-
-      if (revealSummary && saved) {
-        if (interactionMode === "versus") {
-          setVersusResult({
-            won: wordDelta > 0,
-            tied: wordDelta === 0,
-            botWpm: Math.round((settings.versusBotCpm || 200) / 5),
-            wordDelta,
-          });
-        } else {
-          setVersusResult(null);
-        }
-        setSummary(saved);
-      }
-      return saved;
-    },
-    [book.id, book.title, chapter.title, interactionMode, settings.versusBotCpm, tokens, transport],
-  );
+  }, [effectivePaused, interactionMode, normalizedText.length, sessionStartAt, settings.versusBotCpm, tokens]);
 
   useEffect(() => {
     if (disabled) {
@@ -587,18 +830,17 @@ export function ReaderView({
   }, [disabled]);
 
   useEffect(() => {
-    if (interactionMode === "read" || disabled || summary || versusConfigOpen) {
+    if (disabled || summary || versusConfigOpen) {
       return;
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === "Process") {
+        return;
+      }
       if (typeof event.getModifierState === "function") {
         setCapsLockOn(event.getModifierState("CapsLock"));
       }
-
-      const isMac = navigator.userAgent.toLowerCase().includes("mac");
-      const isWordDeletion =
-        event.key === "Backspace" && (isMac ? event.metaKey || event.altKey : event.ctrlKey);
 
       const target = event.target as HTMLElement;
       if (
@@ -627,9 +869,10 @@ export function ReaderView({
           return;
         }
 
-        if (sessionStartRef.current !== null) {
+        if (interactionMode !== "read" && sessionStartRef.current !== null) {
           event.preventDefault();
           if (!isPausedRef.current) {
+            pauseStartedAtRef.current = Date.now();
             setIsPaused(true);
             isPausedRef.current = true;
             setMouseActive(true);
@@ -641,25 +884,38 @@ export function ReaderView({
         return;
       }
 
-      // If chapter is already finished, any character key press moves to the next chapter immediately.
-      if (
-        currentProgress(snapshotRef.current, tokens) === 1 &&
-        event.key.length === 1 &&
-        !event.ctrlKey &&
-        !event.metaKey
-      ) {
-        if (chapterIndex < book.chapters.length - 1) {
+      if (interactionMode === "read" || tokens.length === 0) {
+        return;
+      }
+
+      const isMac = navigator.userAgent.toLowerCase().includes("mac");
+      const isWordDeletion =
+        event.key === "Backspace" && (isMac ? event.metaKey || event.altKey : event.ctrlKey);
+
+      // If chapter is already finished, move to next chapter on non-final chapters or ignore extra typing on final chapter.
+      if (currentProgress(snapshotRef.current, tokens) === 1) {
+        if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
+          if (safeChapterIndex < book.chapters.length - 1) {
+            event.preventDefault();
+            isAutoAdvancingRef.current = true;
+            onChapterChange(safeChapterIndex + 1);
+            return;
+          }
           event.preventDefault();
-          isAutoAdvancingRef.current = true;
-          onChapterChange(chapterIndex + 1);
+          return;
+        }
+        if (event.key !== "Backspace") {
           return;
         }
       }
 
+      const isPrintableAlt =
+        event.altKey && event.key.length === 1 && !event.metaKey && (isMac ? !event.ctrlKey : true);
+
       if (
-        (event.altKey && !isWordDeletion) ||
+        (event.altKey && !isWordDeletion && !isPrintableAlt) ||
         (isMac && event.metaKey && !isWordDeletion) ||
-        (!isMac && event.ctrlKey && !isWordDeletion) ||
+        (!isMac && event.ctrlKey && !isWordDeletion && !isPrintableAlt) ||
         (!isMac && event.metaKey)
       ) {
         return;
@@ -678,7 +934,14 @@ export function ReaderView({
       }
 
       event.preventDefault();
+      const now = Date.now();
       if (isPausedRef.current) {
+        if (pauseStartedAtRef.current !== null) {
+          const pauseDelta = Math.max(0, now - pauseStartedAtRef.current);
+          pausedIntervalsRef.current.push({ start: pauseStartedAtRef.current, end: now });
+          uncommittedPauseMsRef.current += pauseDelta;
+          pauseStartedAtRef.current = null;
+        }
         setIsPaused(false);
         isPausedRef.current = false;
       }
@@ -686,12 +949,15 @@ export function ReaderView({
       if (aaMenuOpen) setAaMenuOpen(false);
       if (menuOpen) onCloseMenu();
 
-      const now = Date.now();
       let activeStart = sessionStartRef.current;
       if (!activeStart) {
         activeStart = now;
         setSessionStartAt(now);
         sessionStartRef.current = now;
+        setClock(now);
+        pausedIntervalsRef.current = [];
+        uncommittedPauseMsRef.current = 0;
+        pauseStartedAtRef.current = null;
       }
 
       const previousSnapshot = snapshotRef.current;
@@ -708,7 +974,7 @@ export function ReaderView({
         tokens,
         { key: event.key, ctrlKey: isWordDeletion },
         now,
-        chapterIndex,
+        safeChapterIndex,
         {
           tabToSkip: settings.tabToSkip,
           ignoredCharacterSet,
@@ -722,14 +988,33 @@ export function ReaderView({
       const nextEvent = result.event;
       if (nextEvent) {
         eventsRef.current.push(nextEvent);
-        recordMetricsEvent(metricsAccRef.current, nextEvent, activeStart, 10000);
+        recordMetricsEvent(
+          metricsAccRef.current,
+          nextEvent,
+          activeStart,
+          10000,
+          uncommittedPauseMsRef.current,
+        );
+        uncommittedPauseMsRef.current = 0;
         transport.pushEvent(nextEvent);
       }
       setMetrics(
-        computeLiveMetricsFromAccumulator(metricsAccRef.current, activeStart, now, result.snapshot, tokens),
+        computeLiveMetricsFromAccumulator(
+          metricsAccRef.current,
+          activeStart,
+          now,
+          result.snapshot,
+          tokens,
+          10000,
+          uncommittedPauseMsRef.current,
+        ),
       );
       setLastInputAt(now);
       lastInputRef.current = now;
+
+      if (currentProgress(result.snapshot, tokens) === 1 && sessionStartRef.current !== null) {
+        void flushSession(true);
+      }
     };
 
     window.addEventListener("keydown", handleKeyDown);
@@ -737,7 +1022,7 @@ export function ReaderView({
   }, [
     aaMenuOpen,
     book.chapters.length,
-    chapterIndex,
+    safeChapterIndex,
     chapterMenuOpen,
     disabled,
     flushSession,
@@ -756,7 +1041,7 @@ export function ReaderView({
 
   useEffect(() => {
     const handleNav = (event: KeyboardEvent) => {
-      if (disabled || summary || versusConfigOpen) return;
+      if (disabled || summary || versusConfigOpen || effectiveReaderMode !== "spread") return;
       const target = event.target as HTMLElement | null;
       if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT") {
         return;
@@ -767,31 +1052,28 @@ export function ReaderView({
 
       if (event.key === "ArrowRight") {
         hasDirtyReadProgressRef.current = true;
-        setPageIndex((current) => {
-          const next = current + 2;
-          return next < pages.length ? next : current;
-        });
+        setPageIndex((current) => Math.min(maxSpreadStart, current + pagesPerSpread));
       } else if (event.key === "ArrowLeft") {
         hasDirtyReadProgressRef.current = true;
-        setPageIndex((current) => Math.max(0, current - 2));
+        setPageIndex((current) => Math.max(0, current - pagesPerSpread));
       }
     };
 
     window.addEventListener("keydown", handleNav);
     return () => window.removeEventListener("keydown", handleNav);
-  }, [disabled, pages.length, summary, versusConfigOpen]);
+  }, [disabled, effectiveReaderMode, maxSpreadStart, pagesPerSpread, summary, versusConfigOpen]);
 
   useEffect(() => {
     if (!hasDirtyTypingProgressRef.current) {
       return;
     }
     const cursorIdx = currentCursorIndex(snapshot, tokens);
-    const chapterBase = chapterLayoutOffsets.starts[chapterIndex] ?? 0;
+    const chapterBase = chapterLayoutOffsets.starts[safeChapterIndex] ?? 0;
     const wholeBookProgress = Math.min(1, Math.max(0, (chapterBase + cursorIdx) / chapterLayoutOffsets.total));
     pendingTypingSaveRef.current = {
       bookId: book.id,
       cursorIdx,
-      chapterIndex,
+      chapterIndex: safeChapterIndex,
       progress: wholeBookProgress,
     };
 
@@ -809,7 +1091,9 @@ export function ReaderView({
     }
 
     return () => window.clearTimeout(timer);
-  }, [book.id, book.readProgress, chapterIndex, chapterLayoutOffsets, interactionMode, snapshot, tokens]);
+  }, [book.id, book.readProgress, safeChapterIndex, chapterLayoutOffsets, interactionMode, snapshot, tokens]);
+
+  const [scrollReadTick, setScrollReadTick] = useState(0);
 
   useEffect(() => {
     if (!hasDirtyReadProgressRef.current) {
@@ -818,13 +1102,16 @@ export function ReaderView({
 
     let readIndex = 0;
     if (interactionMode === "read") {
-      const endSpreadRange = pageRanges[Math.min(pageIndex + 1, pageRanges.length - 1)];
-      readIndex = endSpreadRange?.end ?? pageRanges[pageIndex]?.start ?? 0;
+      if (effectiveReaderMode === "scroll") {
+        readIndex = scrollReadIndexRef.current;
+      } else {
+        readIndex = pageRanges[pageIndex]?.start ?? 0;
+      }
     } else {
       readIndex = currentCursorIndex(snapshot, tokens);
     }
 
-    const chapterBase = chapterLayoutOffsets.starts[chapterIndex] ?? 0;
+    const chapterBase = chapterLayoutOffsets.starts[safeChapterIndex] ?? 0;
     const wholeReadProgress = Math.min(1, Math.max(0, (chapterBase + readIndex) / chapterLayoutOffsets.total));
     if (interactionMode !== "read" && wholeReadProgress <= book.readProgress) {
       hasDirtyReadProgressRef.current = false;
@@ -835,7 +1122,7 @@ export function ReaderView({
     pendingReadSaveRef.current = {
       bookId: book.id,
       readIndex,
-      chapterIndex,
+      chapterIndex: safeChapterIndex,
       progress: wholeReadProgress,
     };
 
@@ -852,20 +1139,22 @@ export function ReaderView({
   }, [
     book.id,
     book.readProgress,
-    chapterIndex,
+    safeChapterIndex,
     chapterLayoutOffsets,
+    effectiveReaderMode,
     interactionMode,
     pageIndex,
     pageRanges,
+    scrollReadTick,
     snapshot,
     tokens,
   ]);
 
   useEffect(() => {
     return () => {
-      void flushSession(false);
+      void flushSessionRef.current(false);
     };
-  }, [book.id, chapter.id]);
+  }, [book.id, chapter?.id]);
 
   // Outside click handlers for HUD popovers
   useEffect(() => {
@@ -911,24 +1200,37 @@ export function ReaderView({
   }, [aaMenuOpen]);
 
   useEffect(() => {
-    if (interactionMode === "read") {
+    if (pages.length === 0) {
+      if (pageIndex !== 0) setPageIndex(0);
       return;
     }
+
+    if (interactionMode === "read") {
+      if (pageIndex > maxSpreadStart) {
+        setPageIndex(maxSpreadStart);
+      } else if (pageIndex % pagesPerSpread !== 0) {
+        setPageIndex(pageIndex - (pageIndex % pagesPerSpread));
+      }
+      return;
+    }
+
     const currentIndex = currentCursorIndex(snapshot, tokens);
     const activePage = findPageIndexForCursor(pageRanges, currentIndex);
     if (activePage >= 0) {
-      const targetPageIndex = activePage - (activePage % 2);
+      const targetPageIndex = activePage - (activePage % pagesPerSpread);
       if (targetPageIndex !== pageIndex) {
         setPageIndex(targetPageIndex);
       }
+    } else if (pageIndex > maxSpreadStart) {
+      setPageIndex(maxSpreadStart);
     }
-  }, [pageRanges, snapshot, tokens, interactionMode, pageIndex]);
+  }, [pageRanges, pages.length, pagesPerSpread, maxSpreadStart, snapshot, tokens, interactionMode, pageIndex]);
 
   const navigate = useCallback(
     async (action: () => void) => {
       const startAt = sessionStartRef.current;
       if (startAt) {
-        const result = finalizeMetrics(eventsRef.current, startAt, Date.now());
+        const result = finalizeMetrics(eventsRef.current, startAt, Date.now(), pausedIntervalsRef.current);
         if (result.wordsTyped >= 5) {
           setPendingNav(() => action);
           const saved = await flushSession(true);
@@ -964,6 +1266,7 @@ export function ReaderView({
         if (!event.altKey) {
           return;
         }
+        flushPendingProgressSaves();
         onSettingsChange({ ...settings, interactionMode: "type" });
       }
 
@@ -985,12 +1288,89 @@ export function ReaderView({
         });
       }
     },
-    [interactionMode, jumpToWord, onSettingsChange, pushToast, settings],
+    [flushPendingProgressSaves, interactionMode, jumpToWord, onSettingsChange, pushToast, settings],
   );
 
   function handleChapterJump(nextIndex: number) {
+    const targetIndex = book.chapters.length > 0 ? clamp(nextIndex, 0, book.chapters.length - 1) : 0;
+    const jumpingReadChapter = interactionMode === "read" && targetIndex !== safeChapterIndex;
+    flushPendingProgressSaves({ skipReadIpc: jumpingReadChapter });
     void flushSession(false);
-    onChapterChange(nextIndex);
+    if (jumpingReadChapter) {
+      const cachedTargetRead = chapterReadProgressMap[`${book.id}-${targetIndex}`];
+      const targetReadIndex =
+        cachedTargetRead !== undefined
+          ? cachedTargetRead
+          : targetIndex === book.readChapter
+            ? book.readIndex
+            : targetIndex === book.currentChapter
+              ? book.currentIndex
+              : 0;
+      const chapterBase = chapterLayoutOffsets.starts[targetIndex] ?? 0;
+      const targetProgress = Math.min(1, Math.max(0, (chapterBase + targetReadIndex) / chapterLayoutOffsets.total));
+      void onReadProgressRef.current(book.id, targetReadIndex, targetIndex, targetProgress);
+    }
+    onChapterChange(targetIndex);
+  }
+
+  function handleSwitchInteractionMode(nextMode: InteractionMode) {
+    if (nextMode === interactionMode) return;
+    flushPendingProgressSaves();
+    if (sessionStartRef.current !== null) {
+      void flushSession(false);
+    }
+    onSettingsChange({ ...settings, interactionMode: nextMode });
+  }
+
+  const handleScrollRead = useCallback(() => {
+    const scrollEl = scrollContainerRef.current;
+    if (!scrollEl || isProgrammaticScrollRef.current || interactionMode !== "read" || tokens.length === 0) return;
+
+    const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 4;
+    let nextReadChar: number;
+    if (atBottom) {
+      nextReadChar = tokens[tokens.length - 1]?.end ?? 0;
+    } else {
+      const top = scrollEl.scrollTop + 8;
+      const wordEls = scrollEl.querySelectorAll<HTMLElement>("[data-word-index]");
+      let low = 0;
+      let high = wordEls.length - 1;
+      let foundIdx = 0;
+
+      while (low <= high) {
+        const mid = low + Math.floor((high - low) / 2);
+        const el = wordEls[mid];
+        if (el.offsetTop + el.offsetHeight <= top) {
+          low = mid + 1;
+        } else {
+          foundIdx = Number(el.dataset.wordIndex ?? mid);
+          high = mid - 1;
+        }
+      }
+      nextReadChar = tokens[clamp(foundIdx, 0, tokens.length - 1)]?.start ?? 0;
+    }
+
+    if (nextReadChar !== scrollReadIndexRef.current) {
+      scrollReadIndexRef.current = nextReadChar;
+      hasDirtyReadProgressRef.current = true;
+      setScrollReadTick((t) => (t + 1) % 1_000_000);
+    }
+  }, [interactionMode, tokens]);
+
+  if (!chapter) {
+    return (
+      <div className="flex h-full flex-1 items-center justify-center p-8">
+        <div className="max-w-md rounded-[28px] border border-[var(--border)] bg-[var(--panel-popout)] p-8 text-center">
+          <h2 className="text-xl font-semibold text-[var(--text)]">No Chapters Available</h2>
+          <p className="mt-2 text-sm text-[var(--text-muted)]">
+            “{book.title}” does not contain any readable chapters.
+          </p>
+          <Button className="mt-6" onClick={onBackToLibrary}>
+            Back to Library
+          </Button>
+        </div>
+      </div>
+    );
   }
 
   // Context-aware HUD visibility: stay visible when idle, paused, popover open, or focusMode disabled
@@ -1001,8 +1381,7 @@ export function ReaderView({
   const headerVisible = !shouldAutoHideHud || mouseActive || isHoveringHud;
 
   const visibleLeft = pageRanges[pageIndex];
-  const visibleRight = pageRanges[pageIndex + 1];
-  const compareOptions = useMemo(() => ({ ignoredCharacters: ignoredCharacterSet }), [ignoredCharacterSet]);
+  const visibleRight = pagesPerSpread === 2 ? pageRanges[pageIndex + 1] : undefined;
   const panelMaxWidth = "max-w-[1600px]";
 
   const botWordIndex = interactionMode === "versus" ? wordIndexFromTextIndex(tokens, botCursorIndex) : 0;
@@ -1097,13 +1476,13 @@ export function ReaderView({
                 <div className="inline-flex rounded-full border border-[var(--border)] bg-[var(--panel-soft)] p-0.5">
                   <ModePill
                     active={interactionMode === "read"}
-                    onClick={() => onSettingsChange({ ...settings, interactionMode: "read" })}
+                    onClick={() => handleSwitchInteractionMode("read")}
                   >
                     Read
                   </ModePill>
                   <ModePill
                     active={interactionMode === "type"}
-                    onClick={() => onSettingsChange({ ...settings, interactionMode: "type" })}
+                    onClick={() => handleSwitchInteractionMode("type")}
                   >
                     Type
                   </ModePill>
@@ -1111,7 +1490,7 @@ export function ReaderView({
                     active={interactionMode === "versus"}
                     onClick={() => {
                       if (interactionMode === "versus") {
-                        onSettingsChange({ ...settings, interactionMode: "type" });
+                        handleSwitchInteractionMode("type");
                       } else {
                         setVersusConfigOpen(true);
                       }
@@ -1135,7 +1514,7 @@ export function ReaderView({
                   aria-expanded={chapterMenuOpen}
                   className="mx-auto mt-0.5 inline-flex max-w-full items-center gap-1 truncate text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)] transition hover:text-[var(--text)]"
                 >
-                  <span className="truncate">{chapter.title}</span>
+                  <span className="truncate">{chapterTitle}</span>
                   <ChevronDownIcon size={12} className="shrink-0 opacity-75" />
                 </button>
 
@@ -1151,7 +1530,7 @@ export function ReaderView({
                       const chLen = Math.max(1, chapterLayoutOffsets.lengths[idx] ?? ch.text.length);
                       const cachedCursor = chapterProgressMap[`${book.id}-${idx}`];
                       let progress = 0;
-                      if (idx === chapterIndex) {
+                      if (idx === safeChapterIndex) {
                         const currentIdx = currentCursorIndex(snapshot, tokens);
                         progress = currentIdx / Math.max(1, normalizedText.length);
                       } else if (cachedCursor !== undefined) {
@@ -1172,7 +1551,7 @@ export function ReaderView({
                           }}
                           className={cn(
                             "flex w-full items-center rounded-2xl px-3.5 py-2.5 text-left text-xs transition",
-                            idx === chapterIndex
+                            idx === safeChapterIndex
                               ? "bg-[var(--accent-soft)] font-semibold text-[var(--text)]"
                               : "text-[var(--text-muted)] hover:bg-[var(--panel)] hover:text-[var(--text)]",
                           )}
@@ -1203,7 +1582,7 @@ export function ReaderView({
                   </button>
                 )}
 
-                {/* Inline Aa Reader Appearance Popover (2-Page Spread settings) */}
+                {/* Inline Aa Reader Appearance Popover */}
                 <div className="relative" ref={aaMenuRef}>
                   <button
                     type="button"
@@ -1313,7 +1692,7 @@ export function ReaderView({
 
         {/* Spread Page Navigation Arrows */}
         <AnimatePresence>
-          {headerVisible && (
+          {effectiveReaderMode === "spread" && headerVisible && (
             <>
               <motion.button
                 type="button"
@@ -1326,7 +1705,7 @@ export function ReaderView({
                 onMouseLeave={() => setIsHoveringHud(false)}
                 onClick={() => {
                   hasDirtyReadProgressRef.current = true;
-                  setPageIndex((current) => Math.max(0, current - 2));
+                  setPageIndex((current) => Math.max(0, current - pagesPerSpread));
                 }}
                 disabled={pageIndex === 0}
                 className={cn(
@@ -1342,16 +1721,18 @@ export function ReaderView({
                 type="button"
                 aria-label="Next spread"
                 initial={{ x: 16, y: "-50%", opacity: 0 }}
-                animate={{ x: 0, y: "-50%", opacity: pageIndex >= pages.length - 2 ? 0.25 : 1 }}
+                animate={{ x: 0, y: "-50%", opacity: pageIndex >= maxSpreadStart ? 0.25 : 1 }}
                 exit={{ x: 16, y: "-50%", opacity: 0 }}
                 transition={READER_CHROME_TRANSITION}
                 onMouseEnter={() => setIsHoveringHud(true)}
                 onMouseLeave={() => setIsHoveringHud(false)}
                 onClick={() => {
                   hasDirtyReadProgressRef.current = true;
-                  setPageIndex((current) => Math.min(Math.max(pages.length - 2, 0), current + 2));
+                  setPageIndex((current) =>
+                    Math.min(maxSpreadStart, current + pagesPerSpread),
+                  );
                 }}
-                disabled={pageIndex >= pages.length - 2}
+                disabled={pageIndex >= maxSpreadStart}
                 className={cn(
                   "absolute right-3 top-1/2 z-40 h-11 w-11 md:right-4 group",
                   READER_CHROME_SURFACE_CLASS,
@@ -1364,63 +1745,131 @@ export function ReaderView({
           )}
         </AnimatePresence>
 
-        {/* 2-Page Spread Reading & Typing Canvas */}
+        {/* Spread or Scroll Reading & Typing Canvas */}
         <div ref={containerRef} className={cn("relative mx-auto flex w-full flex-1 flex-col overflow-hidden", panelMaxWidth)}>
           {loadingBook && <p className="px-6 pt-3 text-xs text-[var(--text-muted)]">Loading book…</p>}
 
-          <div
-            className="grid h-full w-full gap-6 px-16 pt-[76px] pb-[72px] transition-all duration-300 md:px-20 lg:grid-cols-2"
-          >
-            <SpreadPage
-              title={`Page ${pageIndex + 1} of ${Math.max(1, pages.length)}`}
-              style={settings}
-              maxLines={maxLines}
-              lineHeightPx={lineHeightPx}
-              maxMeasurePx={maxMeasurePx}
-            >
-              {visibleLeft && (
-                <TypingLayer
-                  key={`spread-left-${pageIndex}`}
-                  tokens={tokens}
-                  snapshot={snapshot}
-                  chapterText={normalizedText}
-                  visibleRange={visibleLeft}
-                  noScroll={true}
-                  faded={false}
-                  interactionMode={interactionMode}
-                  smoothCaret={Boolean(settings.smoothCaret && analytics?.profile.unlocks.smoothCaret)}
-                  botCursorIndex={interactionMode === "versus" ? botCursorIndex : null}
-                  compareOptions={compareOptions}
-                  onWordClick={handleWordSelect}
-                />
+          {effectiveReaderMode === "scroll" ? (
+            <div className="flex h-full w-full justify-center px-6 pt-[76px] pb-[72px] md:px-20">
+              <div
+                className={cn(
+                  "font-reader flex h-full w-full max-w-[820px] flex-col overflow-hidden rounded-[34px] px-7 py-6",
+                  settings.theme === "frosted-glass"
+                    ? "frosted-reading-surface"
+                    : settings.theme === "rainy-window" ||
+                      settings.theme === "satin-heart" ||
+                      settings.theme === "everfrost-silence"
+                      ? "liquid-glass-soft"
+                      : cn(
+                        "border border-[var(--border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]",
+                        settings.theme === "nebula-drift"
+                          ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
+                          : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]",
+                      ),
+                )}
+                style={{ fontSize: `${settings.baseFontSize}px`, lineHeight: `${lineHeightPx}px` }}
+              >
+                <p className="mb-3 h-4 leading-4 shrink-0 font-sans text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)] opacity-80">
+                  {chapterTitle} · Scroll
+                </p>
+                {interactionMode === "read" ? (
+                  <div
+                    ref={scrollContainerRef}
+                    onScroll={handleScrollRead}
+                    className="no-scrollbar min-h-0 flex-1 overflow-y-auto pr-1"
+                  >
+                    <TypingLayer
+                      key={`scroll-read-${chapter.id}`}
+                      tokens={tokens}
+                      snapshot={snapshot}
+                      chapterText={normalizedText}
+                      noScroll={true}
+                      faded={false}
+                      interactionMode="read"
+                      compareOptions={compareOptions}
+                      onWordClick={handleWordSelect}
+                    />
+                  </div>
+                ) : (
+                  <div className="relative min-h-0 flex-1 overflow-hidden">
+                    <TypingLayer
+                      key={`scroll-type-${chapter.id}`}
+                      tokens={tokens}
+                      snapshot={snapshot}
+                      chapterText={normalizedText}
+                      noScroll={false}
+                      faded={true}
+                      interactionMode={interactionMode}
+                      smoothCaret={Boolean(settings.smoothCaret && analytics?.profile.unlocks.smoothCaret)}
+                      botCursorIndex={interactionMode === "versus" ? botCursorIndex : null}
+                      compareOptions={compareOptions}
+                      onWordClick={handleWordSelect}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div
+              className={cn(
+                "grid h-full w-full gap-6 px-16 pt-[76px] pb-[72px] transition-all duration-300 md:px-20",
+                pagesPerSpread === 2 ? "grid-cols-2" : "grid-cols-1",
               )}
-            </SpreadPage>
+            >
+              <SpreadPage
+                title={`Page ${pageIndex + 1} of ${Math.max(1, pages.length)}`}
+                style={settings}
+                boxHeightPx={boxHeightPx}
+                lineHeightPx={lineHeightPx}
+                maxMeasurePx={maxMeasurePx}
+                slotRef={spreadSlotRef}
+              >
+                {visibleLeft && (
+                  <TypingLayer
+                    key={`spread-left-${pageIndex}`}
+                    tokens={tokens}
+                    snapshot={snapshot}
+                    chapterText={normalizedText}
+                    visibleRange={visibleLeft}
+                    noScroll={true}
+                    faded={false}
+                    interactionMode={interactionMode}
+                    smoothCaret={Boolean(settings.smoothCaret && analytics?.profile.unlocks.smoothCaret)}
+                    botCursorIndex={interactionMode === "versus" ? botCursorIndex : null}
+                    compareOptions={compareOptions}
+                    onWordClick={handleWordSelect}
+                  />
+                )}
+              </SpreadPage>
 
-            <SpreadPage
-              title={pageIndex + 2 <= pages.length ? `Page ${pageIndex + 2} of ${pages.length}` : ""}
-              style={settings}
-              maxLines={maxLines}
-              lineHeightPx={lineHeightPx}
-              maxMeasurePx={maxMeasurePx}
-            >
-              {visibleRight && (
-                <TypingLayer
-                  key={`spread-right-${pageIndex}`}
-                  tokens={tokens}
-                  snapshot={snapshot}
-                  chapterText={normalizedText}
-                  visibleRange={visibleRight}
-                  noScroll={true}
-                  faded={false}
-                  interactionMode={interactionMode}
-                  smoothCaret={Boolean(settings.smoothCaret && analytics?.profile.unlocks.smoothCaret)}
-                  botCursorIndex={interactionMode === "versus" ? botCursorIndex : null}
-                  compareOptions={compareOptions}
-                  onWordClick={handleWordSelect}
-                />
+              {pagesPerSpread === 2 && (
+                <SpreadPage
+                  title={pageIndex + 2 <= pages.length ? `Page ${pageIndex + 2} of ${pages.length}` : ""}
+                  style={settings}
+                  boxHeightPx={boxHeightPx}
+                  lineHeightPx={lineHeightPx}
+                  maxMeasurePx={maxMeasurePx}
+                >
+                  {visibleRight && (
+                    <TypingLayer
+                      key={`spread-right-${pageIndex}`}
+                      tokens={tokens}
+                      snapshot={snapshot}
+                      chapterText={normalizedText}
+                      visibleRange={visibleRight}
+                      noScroll={true}
+                      faded={false}
+                      interactionMode={interactionMode}
+                      smoothCaret={Boolean(settings.smoothCaret && analytics?.profile.unlocks.smoothCaret)}
+                      botCursorIndex={interactionMode === "versus" ? botCursorIndex : null}
+                      compareOptions={compareOptions}
+                      onWordClick={handleWordSelect}
+                    />
+                  )}
+                </SpreadPage>
               )}
-            </SpreadPage>
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Bottom HUD Tracker & Chapter Navigation */}
@@ -1488,7 +1937,7 @@ export function ReaderView({
                 <motion.button
                   type="button"
                   initial={false}
-                  animate={{ opacity: headerVisible ? (chapterIndex === 0 ? 0.45 : 1) : 0 }}
+                  animate={{ opacity: headerVisible ? (safeChapterIndex === 0 ? 0.45 : 1) : 0 }}
                   transition={READER_CHROME_TRANSITION}
                   onMouseEnter={() => setIsHoveringHud(true)}
                   onMouseLeave={() => setIsHoveringHud(false)}
@@ -1498,8 +1947,8 @@ export function ReaderView({
                     READER_CHROME_BUTTON_CLASS,
                     !headerVisible && "pointer-events-none",
                   )}
-                  onClick={() => handleChapterJump(Math.max(chapterIndex - 1, 0))}
-                  disabled={chapterIndex === 0}
+                  onClick={() => handleChapterJump(Math.max(safeChapterIndex - 1, 0))}
+                  disabled={safeChapterIndex === 0}
                 >
                   <ChevronLeftIcon size={14} className="mr-1" />
                   Previous Chapter
@@ -1508,7 +1957,7 @@ export function ReaderView({
                 <motion.button
                   type="button"
                   initial={false}
-                  animate={{ opacity: headerVisible ? (chapterIndex >= book.chapters.length - 1 ? 0.45 : 1) : 0 }}
+                  animate={{ opacity: headerVisible ? (safeChapterIndex >= book.chapters.length - 1 ? 0.45 : 1) : 0 }}
                   transition={READER_CHROME_TRANSITION}
                   onMouseEnter={() => setIsHoveringHud(true)}
                   onMouseLeave={() => setIsHoveringHud(false)}
@@ -1518,8 +1967,8 @@ export function ReaderView({
                     READER_CHROME_BUTTON_CLASS,
                     !headerVisible && "pointer-events-none",
                   )}
-                  onClick={() => handleChapterJump(Math.min(chapterIndex + 1, book.chapters.length - 1))}
-                  disabled={chapterIndex >= book.chapters.length - 1}
+                  onClick={() => handleChapterJump(Math.min(safeChapterIndex + 1, book.chapters.length - 1))}
+                  disabled={safeChapterIndex >= book.chapters.length - 1}
                 >
                   Next Chapter
                   <ChevronRightIcon size={14} className="ml-1" />
@@ -1547,10 +1996,16 @@ export function ReaderView({
         isOpen={versusConfigOpen}
         onClose={() => setVersusConfigOpen(false)}
         onStart={(nextCpm) => {
+          flushPendingProgressSaves();
+          void flushSession(false);
+          const progress = currentProgress(snapshotRef.current, tokens);
+          setMetrics({ ...EMPTY_METRICS, progress, chapterProgress: progress });
+          const startIdx = tokens[snapshotRef.current.currentWordIndex]?.start ?? 0;
+          setBotCursorIndex(startIdx);
+          botCursorRef.current = startIdx;
+          botPausedRef.current = false;
           onSettingsChange({ ...settings, versusBotCpm: nextCpm, interactionMode: "versus" });
           onInteractionModeChange("versus");
-          setSessionStartAt(null);
-          sessionStartRef.current = null;
           setVersusConfigOpen(false);
         }}
         currentCpm={settings.versusBotCpm}
@@ -1578,6 +2033,31 @@ function ReaderAppearancePopover({
 
   return (
     <div className="absolute right-0 top-11 z-50 w-[310px] space-y-4 rounded-[24px] border border-[var(--border)] bg-[var(--panel-popout)] p-4 shadow-2xl backdrop-blur-3xl">
+      {/* Layout Mode (Spread vs Scroll) */}
+      <div className="space-y-1.5">
+        <span className="text-xs font-semibold text-[var(--text-muted)]">Layout</span>
+        <div className="grid grid-cols-2 gap-1.5">
+          {([
+            ["spread", "Spread"],
+            ["scroll", "Scroll"],
+          ] as Array<[ReaderMode, string]>).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              onClick={() => onChange({ ...settings, readerMode: val })}
+              className={cn(
+                "rounded-xl border py-1.5 text-xs font-medium transition",
+                settings.readerMode === val
+                  ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                  : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:text-[var(--text)]",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Font Size */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-xs">
@@ -1782,22 +2262,24 @@ function ModePill({
 function SpreadPage({
   title,
   style,
-  maxLines,
+  boxHeightPx,
   lineHeightPx,
   maxMeasurePx,
+  slotRef,
   children,
 }: {
   title: string;
   style: AppSettings;
-  maxLines: number;
+  boxHeightPx: number;
   lineHeightPx: number;
   maxMeasurePx: number;
+  slotRef?: React.RefObject<HTMLDivElement>;
   children: ReactNode;
 }) {
   return (
     <div
       className={cn(
-        "font-reader flex h-full flex-col overflow-hidden rounded-[34px] px-7 pb-0 pt-6",
+        "font-reader flex h-full min-h-0 flex-col overflow-hidden rounded-[34px] px-7 pb-5 pt-6",
         style.theme === "frosted-glass"
           ? "frosted-reading-surface"
           : style.theme === "rainy-window" ||
@@ -1813,19 +2295,20 @@ function SpreadPage({
       )}
       style={{ fontSize: `${style.baseFontSize}px`, lineHeight: `${lineHeightPx}px` }}
     >
-      <div className="mx-auto flex h-full w-full flex-col" style={{ maxWidth: `${maxMeasurePx}px` }}>
-        <p className="mb-3 min-h-[16px] shrink-0 font-sans text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)] opacity-80">
+      <div className="mx-auto flex h-full min-h-0 w-full flex-col" style={{ maxWidth: `${maxMeasurePx}px` }}>
+        <p className="mb-3 h-4 leading-4 shrink-0 font-sans text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)] opacity-80">
           {title}
         </p>
-        <div
-          className="overflow-hidden whitespace-pre-wrap"
-          style={{
-            height: `${maxLines * lineHeightPx}px`,
-          }}
-        >
-          {children}
+        <div ref={slotRef} className="min-h-0 flex-1 overflow-hidden">
+          <div
+            className="shrink-0 overflow-hidden whitespace-pre-wrap"
+            style={{
+              height: `${boxHeightPx}px`,
+            }}
+          >
+            {children}
+          </div>
         </div>
-        <div className="flex-1" />
       </div>
     </div>
   );

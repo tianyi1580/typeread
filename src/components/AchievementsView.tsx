@@ -18,7 +18,9 @@ export function AchievementsView({ earnedAwards, analytics }: AchievementsViewPr
   const earnedMap = useMemo(() => new Map(earnedAwards.map((award) => [award.key, award.earnedAt])), [earnedAwards]);
 
   const statsSnapshot = useMemo(() => {
-    const sessions = analytics?.sessionPoints ?? [];
+    const sessions = (analytics?.sessionPoints ?? []).filter(
+      (s) => (s.source as string) !== "reader" && (s.source as string) !== "read" && s.wordsTyped >= 5,
+    );
     let bestWpm = 0;
     let longestMinutes = 0;
     let bestAccuracy = 0;
@@ -28,7 +30,7 @@ export function AchievementsView({ earnedAwards, analytics }: AchievementsViewPr
       if (s.accuracy > bestAccuracy) bestAccuracy = s.accuracy;
     }
     return {
-      totalWords: analytics?.totalWordsTyped ?? 0,
+      totalWords: sessions.length > 0 ? (analytics?.totalWordsTyped ?? 0) : 0,
       bestWpm,
       longestMinutes,
       bestAccuracy,
@@ -157,8 +159,8 @@ export function AchievementsView({ earnedAwards, analytics }: AchievementsViewPr
               className={cn(
                 "flex flex-col justify-between p-5 transition",
                 earnedAt
-                  ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--panel)_82%,var(--accent-soft)_18%)]"
-                  : "border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_88%,transparent)]",
+                  ? "achievement-card-earned border-[var(--accent)]"
+                  : "achievement-card-unearned border-[var(--border)]",
               )}
             >
               <div>

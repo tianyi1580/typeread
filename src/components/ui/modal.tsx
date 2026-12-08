@@ -18,7 +18,40 @@ interface ModalProps {
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-const openModalStack: symbol[] = [];
+interface ModalStackEntry {
+  id: symbol;
+  panel: HTMLElement | null;
+  zIndex: number;
+}
+
+const openModalStack: ModalStackEntry[] = [];
+
+function parseZIndex(zIndexClassName?: string): number {
+  if (!zIndexClassName) {
+    return 80;
+  }
+  const arbitraryMatch = zIndexClassName.match(/z-\[(\d+)\]/);
+  if (arbitraryMatch) {
+    return Number(arbitraryMatch[1]);
+  }
+  const utilityMatch = zIndexClassName.match(/\bz-(\d+)\b/);
+  if (utilityMatch) {
+    return Number(utilityMatch[1]);
+  }
+  return 80;
+}
+
+export function hasOpenModal(): boolean {
+  return openModalStack.length > 0;
+}
+
+export function isTopModalElement(el: HTMLElement | null): boolean {
+  const top = openModalStack[openModalStack.length - 1];
+  if (!top?.panel || !el) {
+    return false;
+  }
+  return top.panel === el || top.panel.contains(el);
+}
 
 /**
  * Accessible modal primitive with automatic keyboard focus trapping,
@@ -41,18 +74,27 @@ export function Modal({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  const zIndex = parseZIndex(zIndexClassName);
+
   useEffect(() => {
     if (!isOpen) {
       return;
     }
 
     const modalId = Symbol("modal");
-    openModalStack.push(modalId);
+    const stackEntry: ModalStackEntry = { id: modalId, panel: panelRef.current, zIndex };
+    const insertIndex = openModalStack.findIndex((entry) => entry.zIndex > zIndex);
+    if (insertIndex === -1) {
+      openModalStack.push(stackEntry);
+    } else {
+      openModalStack.splice(insertIndex, 0, stackEntry);
+    }
     const previouslyFocused = document.activeElement as HTMLElement | null;
 
     // Move initial focus inside panel if focus is not already inside it
     const focusTimer = window.setTimeout(() => {
-      if (openModalStack[openModalStack.length - 1] !== modalId) return;
+      stackEntry.panel = panelRef.current;
+      if (openModalStack[openModalStack.length - 1]?.id !== modalId) return;
       const panel = panelRef.current;
       if (!panel) return;
       if (panel.contains(document.activeElement)) return;
@@ -66,18 +108,30 @@ export function Modal({
     }, 10);
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (openModalStack[openModalStack.length - 1] !== modalId) {
+      stackEntry.panel = panelRef.current;
+      if (openModalStack[openModalStack.length - 1]?.id !== modalId) {
         return;
       }
 
       if (event.key === "Escape") {
+        // Yield Escape to any open portaled popover/tooltip so it closes first instead of the modal.
+        if (document.querySelector('[data-dismiss-on-escape="true"]')) {
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
+        event.stopImmediatePropagation();
         onCloseRef.current();
         return;
       }
 
       if (event.key === "Tab") {
+        const active = document.activeElement as HTMLElement | null;
+        if (active?.closest('[data-modal-popover="true"]')) {
+          return;
+        }
+        event.stopPropagation();
+        event.stopImmediatePropagation();
         const panel = panelRef.current;
         if (!panel) return;
         const focusable = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
@@ -90,7 +144,6 @@ export function Modal({
         }
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        const active = document.activeElement as HTMLElement | null;
 
         if (event.shiftKey) {
           if (active === first || !panel.contains(active)) {
@@ -106,17 +159,23 @@ export function Modal({
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => {
-      const idx = openModalStack.lastIndexOf(modalId);
+      const idx = openModalStack.findIndex((entry) => entry.id === modalId);
       if (idx !== -1) {
         openModalStack.splice(idx, 1);
       }
       window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", handleKeyDown, true);
-      if (previouslyFocused && typeof previouslyFocused.focus === "function") {
+      const top = openModalStack[openModalStack.length - 1];
+      const shouldRestoreFocus =
+        openModalStack.length === 0 ||
+        Boolean(previouslyFocused && top?.panel?.contains(previouslyFocused));
+      if (shouldRestoreFocus && previouslyFocused && typeof previouslyFocused.focus === "function") {
         previouslyFocused.focus();
+      } else if (top?.panel) {
+        top.panel.focus();
       }
     };
-  }, [isOpen]);
+  }, [isOpen, zIndex]);
 
   if (!isOpen) {
     return null;

@@ -90,6 +90,22 @@ function isOneOf<T extends string | number>(value: unknown, allowedValues: reado
   return allowedValues.some((allowedValue) => allowedValue === value);
 }
 
+function normalizeHexColor(value: unknown, fallback: string): string {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+  const trimmed = value.trim();
+  const shortMatch = /^#([0-9A-F]{3})$/i.exec(trimmed);
+  if (shortMatch) {
+    const [r, g, b] = shortMatch[1].split("");
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  if (/^#[0-9A-F]{6}$/i.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  return fallback;
+}
+
 function normalizeAppSettings(settings: AppSettings): AppSettings {
   const s = settings || defaultSettings;
 
@@ -133,14 +149,8 @@ function normalizeAppSettings(settings: AppSettings): AppSettings {
     // String fields
     customKeyboardLayout: typeof s.customKeyboardLayout === "string" ? s.customKeyboardLayout : defaultSettings.customKeyboardLayout,
     ignoredCharacters: typeof s.ignoredCharacters === "string" ? s.ignoredCharacters : defaultSettings.ignoredCharacters,
-    errorColor:
-      typeof s.errorColor === "string" && /^#([0-9A-F]{3}|[0-9A-F]{6})$/i.test(s.errorColor)
-        ? s.errorColor
-        : defaultSettings.errorColor,
-    successColor:
-      typeof s.successColor === "string" && /^#([0-9A-F]{3}|[0-9A-F]{6})$/i.test(s.successColor)
-        ? s.successColor
-        : defaultSettings.successColor,
+    errorColor: normalizeHexColor(s.errorColor, defaultSettings.errorColor),
+    successColor: normalizeHexColor(s.successColor, defaultSettings.successColor),
   };
 }
 

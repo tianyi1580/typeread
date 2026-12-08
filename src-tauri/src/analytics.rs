@@ -582,7 +582,7 @@ fn normalized_single_char(value: Option<&str>) -> Option<String> {
         return None;
     }
 
-    Some(first.to_ascii_lowercase().to_string())
+    Some(first.to_lowercase().to_string())
 }
 
 fn is_transition_candidate(left: &str, right: &str) -> bool {
@@ -659,6 +659,145 @@ mod tests {
         .to_stat("ab".to_string());
 
         assert!((stat.error_rate - 0.5).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn rolling_wpm_and_accuracy_handle_windows_and_cross_chapter_indices() {
+        let mut analytics = LiveSessionAnalytics::new(sample_context());
+        // Chapter 0 cursor 0 (wrong), Chapter 1 cursor 0 (correct) should NOT be deduplicated together
+        analytics.push_events(&[
+            KeystrokeEvent {
+                at: 1_000,
+                r#type: "char".to_string(),
+                char: Some("x".to_string()),
+                expected: Some("a".to_string()),
+                is_correct: Some(false),
+                layout: None,
+                chapter_index: Some(0),
+                cursor_index: Some(0),
+                skipped_word: None,
+                correct_chars: None,
+                typed_chars: None,
+                errors: None,
+            },
+            KeystrokeEvent {
+                at: 1_500,
+                r#type: "char".to_string(),
+                char: Some("a".to_string()),
+                expected: Some("a".to_string()),
+                is_correct: Some(true),
+                layout: None,
+                chapter_index: Some(1),
+                cursor_index: Some(0),
+                skipped_word: None,
+                correct_chars: None,
+                typed_chars: None,
+                errors: None,
+            },
+            KeystrokeEvent {
+                at: 12_000,
+                r#type: "char".to_string(),
+                char: Some("b".to_string()),
+                expected: Some("b".to_string()),
+                is_correct: Some(true),
+                layout: None,
+                chapter_index: Some(1),
+                cursor_index: Some(1),
+                skipped_word: None,
+                correct_chars: None,
+                typed_chars: None,
+                errors: None,
+            },
+        ]);
+
+        let finalized = analytics.finalize(&sample_session(12, 66.7));
+        let acc = finalized.deep_analytics.macro_accuracy;
+        assert_eq!(acc.len(), 3);
+        assert_eq!(acc[0].value, 0.0);
+        assert_eq!(acc[1].value, 50.0);
+        // At t=12_000, both t=1_000 and t=1_500 fall outside the 10_000ms window -> 100.0
+        assert_eq!(acc[2].value, 100.0);
+        assert_eq!(finalized.deep_analytics.confusion_pairs.len(), 1);
+        assert_eq!(finalized.deep_analytics.confusion_pairs[0].expected, "a");
+        assert_eq!(finalized.deep_analytics.confusion_pairs[0].typed, "x");
+    }
+
+    #[test]
+    fn group_transition_stats_filters_buggy_combos_and_keeps_contractions() {
+        use super::group_transition_stats;
+        use crate::models::TransitionStat;
+
+        let stats = vec![
+            TransitionStat {
+                combo: ".a".to_string(),
+                samples: 10,
+                average_ms: 80.0,
+                deviation_ms: 5.0,
+                error_rate: 0.0,
+            },
+            TransitionStat {
+                combo: "'t".to_string(),
+                samples: 10,
+                average_ms: 110.0,
+                deviation_ms: 5.0,
+                error_rate: 0.25,
+            },
+            TransitionStat {
+                combo: "th".to_string(),
+                samples: 2,
+                average_ms: 70.0,
+                deviation_ms: 3.0,
+                error_rate: 0.5,
+            },
+        ];
+
+        let grouped = group_transition_stats(&stats);
+        // ".a" filtered out as missing-space transition; "th" has < 3 samples so excluded from fastest/slowest
+        assert_eq!(grouped.fastest.len(), 1);
+        assert_eq!(grouped.fastest[0].combo, "'t");
+        // "th" has >= 2 samples so included in error_prone
+        assert_eq!(grouped.error_prone.len(), 2);
+        assert_eq!(grouped.error_prone[0].combo, "th");
+    }
+
+    #[test]
+    fn downsample_wpm_points_caps_large_sessions_at_max_points() {
+        use super::downsample_wpm_points;
+        use crate::models::WpmSample;
+
+        let samples: Vec<WpmSample> = (0..1_200)
+            .map(|i| WpmSample {
+                at: i * 100,
+                value: 60.0 + ((i % 17) as f64) * 2.5,
+            })
+            .collect();
+
+        let reduced = downsample_wpm_points(&samples, 500);
+        assert!(reduced.len() <= 500);
+        assert!(!reduced.is_empty());
+    }
+
+    #[test]
+    fn endurance_segments_count_continuous_fifteen_minute_chains() {
+        use super::continuous_endurance_segments;
+
+        // 50 intervals of 20s = 1000s (> 900s = 1 segment), then 70s break, then 50 intervals of 20s = 1000s -> 2 total
+        let mut intervals = vec![20_000.0; 50];
+        intervals.push(70_000.0);
+        intervals.extend(vec![20_000.0; 50]);
+        assert_eq!(continuous_endurance_segments(&intervals), 2);
+    }
+
+    #[test]
+    fn normalized_single_char_lowercases_unicode_characters() {
+        use super::normalized_single_char;
+
+        assert_eq!(normalized_single_char(Some("É")), Some("é".to_string()));
+        assert_eq!(normalized_single_char(Some("E")), Some("e".to_string()));
+        assert_eq!(normalized_single_char(Some(" ")), Some(" ".to_string()));
+        assert_eq!(normalized_single_char(Some("\n")), Some("\n".to_string()));
+        assert_eq!(normalized_single_char(Some("ab")), None);
+        assert_eq!(normalized_single_char(Some("   ")), None);
     }
 
     fn typed_event(

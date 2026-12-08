@@ -77,7 +77,7 @@ export const api = {
     if (isDesktop()) {
       await tauriOpenUrl(url);
     } else {
-      window.open(url, "_blank");
+      window.open(url, "_blank", "noopener,noreferrer");
     }
   },
 };

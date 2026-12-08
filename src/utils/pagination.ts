@@ -125,7 +125,12 @@ export function paginateText(
         // The word itself fit on the page — only its trailing whitespace pushed us
         // over.  Include the word on the current page (trailing whitespace at the
         // end of a page is not visible) and let the next page start fresh.
-        bestBreakIndex = i;
+        // If the separator contains newlines, however, TypingLayer renders visible
+        // line breaks (`↵` + `\n`) that increase scrollHeight, so unless this is
+        // the only token on the page, keep the previous break and move it to the next page.
+        if (!token.separator.includes("\n") || i === currentTokenIndex) {
+          bestBreakIndex = i;
+        }
         break;
       }
       

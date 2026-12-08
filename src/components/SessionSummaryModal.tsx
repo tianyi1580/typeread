@@ -1,10 +1,10 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { cn, formatDuration } from "../lib/utils";
 import { achievementDefinitions } from "../lib/achievements";
 import { useEffectiveEffects } from "../hooks/useEffectiveEffects";
 import type { SessionSummaryResponse, VersusRaceResult, WpmSample } from "../types";
 import { Button } from "./ui/button";
-import { Modal } from "./ui/modal";
+import { isTopModalElement, Modal } from "./ui/modal";
 import { InfoTooltip } from "./ui/InfoTooltip";
 import { CloseIcon, RotateCcwIcon, SparklesIcon, TrophyIcon } from "./ui/icons";
 import { motion, animate } from "framer-motion";
@@ -70,6 +70,7 @@ export function SessionSummaryModal({
   onRestart,
 }: SessionSummaryModalProps) {
   const [activeMetric, setActiveMetric] = useState<"wpm" | "accuracy">("wpm");
+  const panelContainerRef = useRef<HTMLDivElement>(null);
   const effectiveEffects = useEffectiveEffects();
   const isTypeTest = summary?.sessionPoint.source === "type-test";
 
@@ -123,6 +124,19 @@ export function SessionSummaryModal({
     if (!summary) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      const modalPanelEl =
+        (panelContainerRef.current?.closest('[aria-modal="true"]') as HTMLElement | null) ??
+        panelContainerRef.current;
+      if (!modalPanelEl || !isTopModalElement(modalPanelEl)) {
+        return;
+      }
+      const activeModalEl =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement.closest('[aria-modal="true"]')
+          : null;
+      if (activeModalEl && activeModalEl !== modalPanelEl) {
+        return;
+      }
       const mod = event.metaKey || event.ctrlKey;
       if (event.key === "Enter" && !mod && !(event.target instanceof HTMLButtonElement)) {
         event.preventDefault();
@@ -165,6 +179,7 @@ export function SessionSummaryModal({
         isTypeTest ? "max-w-3xl" : "max-w-5xl",
       )}
     >
+      <div ref={panelContainerRef}>
       <button
         type="button"
         onClick={onClose}
@@ -400,6 +415,7 @@ export function SessionSummaryModal({
             Continue
           </Button>
         </div>
+      </div>
       </div>
     </Modal>
   );

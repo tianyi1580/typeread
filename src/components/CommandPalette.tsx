@@ -70,7 +70,8 @@ export function CommandPalette({
     if (isOpen) {
       setQuery("");
       setSelectedIndex(0);
-      window.setTimeout(() => inputRef.current?.focus(), 15);
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 15);
+      return () => window.clearTimeout(timer);
     }
   }, [isOpen]);
 
@@ -160,7 +161,7 @@ export function CommandPalette({
           label: `Type "${currentBook.title}"`,
           subtitle: "Switch active book to Typing mode",
           icon: <KeyboardIcon size={16} />,
-          keywords: "reader type mode",
+          keywords: "typing type mode",
           onSelect: () => {
             onSettingsChange({ ...settings, interactionMode: "type" });
             onNavigateTab("reader");
@@ -172,7 +173,7 @@ export function CommandPalette({
           label: `Read "${currentBook.title}"`,
           subtitle: "Switch active book to clean Reading mode",
           icon: <BookOpenIcon size={16} />,
-          keywords: "reader read mode",
+          keywords: "reading read mode",
           onSelect: () => {
             onSettingsChange({ ...settings, interactionMode: "read" });
             onNavigateTab("reader");
@@ -181,6 +182,26 @@ export function CommandPalette({
       );
 
       if (activeTab === "reader") {
+        list.push(
+          {
+            id: "layout-spread",
+            group: "Reader Layout",
+            label: "Reader Layout: Spread",
+            subtitle: settings.readerMode === "spread" ? "Currently active" : "Two-page book layout",
+            icon: <BookOpenIcon size={16} />,
+            keywords: "layout spread two page pages",
+            onSelect: () => onSettingsChange({ ...settings, readerMode: "spread" }),
+          },
+          {
+            id: "layout-scroll",
+            group: "Reader Layout",
+            label: "Reader Layout: Scroll",
+            subtitle: settings.readerMode === "scroll" ? "Currently active" : "Continuous vertical scrolling",
+            icon: <BookOpenIcon size={16} />,
+            keywords: "layout scroll continuous vertical",
+            onSelect: () => onSettingsChange({ ...settings, readerMode: "scroll" }),
+          },
+        );
         currentBook.chapters.forEach((ch, index) => {
           list.push({
             id: `chapter-${ch.id}-${index}`,
@@ -279,15 +300,32 @@ export function CommandPalette({
       });
     }
     const terms = q.split(/\s+/);
-    return items.filter((item) => {
-      const haystack = `${item.label} ${item.subtitle ?? ""} ${item.group} ${item.keywords ?? ""}`.toLowerCase();
-      return terms.every((term) => haystack.includes(term));
-    });
+    return items
+      .map((item, idx) => {
+        const labelLower = item.label.toLowerCase();
+        const haystack = `${labelLower} ${(item.subtitle ?? "").toLowerCase()} ${item.group.toLowerCase()} ${(item.keywords ?? "").toLowerCase()}`;
+        if (!terms.every((term) => haystack.includes(term))) {
+          return null;
+        }
+        let score = 0;
+        if (labelLower === q) score = 100;
+        else if (labelLower.startsWith(q)) score = 60;
+        else if (terms.every((term) => labelLower.includes(term))) score = 30;
+        else if (terms.some((term) => labelLower.includes(term))) score = 10;
+        return { item, idx, score };
+      })
+      .filter((entry): entry is { item: CommandItem; idx: number; score: number } => entry !== null)
+      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+      .map((entry) => entry.item);
   }, [items, query]);
 
   useEffect(() => {
     setSelectedIndex(0);
   }, [query]);
+
+  useEffect(() => {
+    setSelectedIndex((prev) => Math.min(prev, Math.max(0, filtered.length - 1)));
+  }, [filtered.length]);
 
   useEffect(() => {
     const container = listRef.current;
@@ -308,7 +346,12 @@ export function CommandPalette({
         setSelectedIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
       }
     } else if (event.key === "Enter") {
+      // Let native button activation handle non-input buttons (e.g. Clear search button).
+      if (event.target !== inputRef.current && (event.target as HTMLElement | null)?.tagName === "BUTTON") {
+        return;
+      }
       event.preventDefault();
+      event.stopPropagation();
       const target = filtered[selectedIndex];
       if (target) {
         target.onSelect();
@@ -340,7 +383,10 @@ export function CommandPalette({
           {query && (
             <button
               type="button"
-              onClick={() => setQuery("")}
+              onClick={() => {
+                setQuery("");
+                inputRef.current?.focus();
+              }}
               aria-label="Clear command search"
               className="rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
             >
@@ -374,6 +420,7 @@ export function CommandPalette({
                     type="button"
                     data-cmd-index={idx}
                     onMouseEnter={() => setSelectedIndex(idx)}
+                    onFocus={() => setSelectedIndex(idx)}
                     onClick={() => {
                       item.onSelect();
                       onClose();
