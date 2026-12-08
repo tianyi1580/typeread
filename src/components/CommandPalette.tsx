@@ -21,6 +21,7 @@ interface CommandItem {
   group: string;
   label: string;
   subtitle?: string;
+  active?: boolean;
   shortcut?: string;
   icon: React.ReactNode;
   keywords?: string;
@@ -83,60 +84,58 @@ export function CommandPalette({
       {
         id: "nav-library",
         group: "Navigation",
-        label: "Go to Library",
-        subtitle: "Browse, search, and resume books",
+        label: "Library",
+        active: activeTab === "library",
         shortcut: "⌘1",
         icon: <BookOpenIcon size={16} />,
-        keywords: "books home collection",
+        keywords: "books home collection browse search resume",
         onSelect: () => onNavigateTab("library"),
       },
       {
         id: "nav-practice",
         group: "Navigation",
-        label: "Go to Practice & Type Test",
-        subtitle: "Timed typing runs and weak-key drills",
+        label: "Practice & Type Test",
+        active: activeTab === "type-test",
         shortcut: "⌘2",
         icon: <KeyboardIcon size={16} />,
-        keywords: "test practice wpm speed",
+        keywords: "test practice wpm speed timed",
         onSelect: () => onNavigateTab("type-test"),
       },
       {
         id: "nav-smart-drill",
         group: "Navigation",
-        label: "Start Weak-Key Drill",
-        subtitle: "Practice your most missed keys and slowest transitions",
+        label: "Weak-Key Drill",
         icon: <TargetIcon size={16} />,
-        keywords: "drill weak keys mistakes heatmap smart",
+        keywords: "start drill weak keys mistakes heatmap smart transitions",
         onSelect: () => onStartSmartDrill(),
       },
       {
         id: "nav-analytics",
         group: "Navigation",
-        label: "Go to Profile & Analytics",
-        subtitle: "View XP, rank, rolling graphs, and keyboard heatmap",
+        label: "Profile & Analytics",
+        active: activeTab === "analytics",
         shortcut: "⌘3",
         icon: <ChartIcon size={16} />,
-        keywords: "stats profile level xp heatmap",
+        keywords: "stats profile level xp heatmap graphs",
         onSelect: () => onNavigateTab("analytics"),
       },
       {
         id: "nav-achievements",
         group: "Navigation",
-        label: "Go to Achievements",
-        subtitle: "Check speed, volume, and endurance milestones",
+        label: "Achievements",
+        active: activeTab === "achievements",
         shortcut: "⌘4",
         icon: <TrophyIcon size={16} />,
-        keywords: "awards badges milestones",
+        keywords: "awards badges milestones speed volume endurance",
         onSelect: () => onNavigateTab("achievements"),
       },
       {
         id: "action-settings",
         group: "Actions",
         label: "Open Settings",
-        subtitle: "Themes, fonts, ignored characters, and backups",
         shortcut: "⌘,",
         icon: <SettingsIcon size={16} />,
-        keywords: "preferences appearance font layout",
+        keywords: "preferences appearance font layout themes backups",
         onSelect: () => onOpenSettings(),
       },
     ];
@@ -146,10 +145,9 @@ export function CommandPalette({
         id: "action-import",
         group: "Actions",
         label: "Import Books…",
-        subtitle: "Add EPUB, Markdown, TXT, or PDF files",
         shortcut: "⌘O",
         icon: <UploadIcon size={16} />,
-        keywords: "upload add epub pdf txt md",
+        keywords: "upload add epub pdf txt md markdown",
         onSelect: () => onImportBooks(),
       });
     }
@@ -160,7 +158,7 @@ export function CommandPalette({
           id: "mode-type",
           group: "Reader Mode",
           label: `Type "${currentBook.title}"`,
-          subtitle: "Switch active book to Typing mode",
+          active: activeTab === "reader" && settings.interactionMode === "type",
           icon: <KeyboardIcon size={16} />,
           keywords: "typing type mode",
           onSelect: () => {
@@ -172,7 +170,7 @@ export function CommandPalette({
           id: "mode-read",
           group: "Reader Mode",
           label: `Read "${currentBook.title}"`,
-          subtitle: "Switch active book to clean Reading mode",
+          active: activeTab === "reader" && settings.interactionMode === "read",
           icon: <BookOpenIcon size={16} />,
           keywords: "reading read mode",
           onSelect: () => {
@@ -187,19 +185,19 @@ export function CommandPalette({
           {
             id: "layout-spread",
             group: "Reader Layout",
-            label: "Reader Layout: Spread",
-            subtitle: settings.readerMode === "spread" ? "Currently active" : "Two-page book layout",
+            label: "Spread",
+            active: settings.readerMode === "spread",
             icon: <BookOpenIcon size={16} />,
-            keywords: "layout spread two page pages",
+            keywords: "reader layout spread two page pages",
             onSelect: () => onSettingsChange({ ...settings, readerMode: "spread" }),
           },
           {
             id: "layout-scroll",
             group: "Reader Layout",
-            label: "Reader Layout: Scroll",
-            subtitle: settings.readerMode === "scroll" ? "Currently active" : "Continuous vertical scrolling",
+            label: "Scroll",
+            active: settings.readerMode === "scroll",
             icon: <BookOpenIcon size={16} />,
-            keywords: "layout scroll continuous vertical",
+            keywords: "reader layout scroll continuous vertical",
             onSelect: () => onSettingsChange({ ...settings, readerMode: "scroll" }),
           },
         );
@@ -208,7 +206,6 @@ export function CommandPalette({
             id: `chapter-${ch.id}-${index}`,
             group: `Chapters · ${currentBook.title}`,
             label: `${index + 1}. ${ch.title}`,
-            subtitle: "Jump to chapter",
             icon: <BookOpenIcon size={16} />,
             keywords: `chapter ${index + 1} ${ch.title}`,
             onSelect: () => onSelectChapter(index),
@@ -241,8 +238,8 @@ export function CommandPalette({
       list.push({
         id: `theme-${key}`,
         group: "Themes",
-        label: `Theme: ${def.name}`,
-        subtitle: settings.theme === key ? "Currently active" : "Apply color theme",
+        label: def.name,
+        active: settings.theme === key,
         icon: (
           <span
             className="inline-block h-3.5 w-3.5 rounded-full border border-white/20"
@@ -258,10 +255,10 @@ export function CommandPalette({
       list.push({
         id: `effects-${level}`,
         group: "Visual Effects",
-        label: `Effects Intensity: ${level.charAt(0).toUpperCase() + level.slice(1)}`,
-        subtitle: settings.effectsIntensity === level ? "Currently active" : "Adjust background & keystroke particles",
+        label: level.charAt(0).toUpperCase() + level.slice(1),
+        active: settings.effectsIntensity === level,
         icon: <SlidersIcon size={16} />,
-        keywords: `effects motion particles ${level} animation`,
+        keywords: `effects intensity motion particles ${level} animation`,
         onSelect: () => onSettingsChange({ ...settings, effectsIntensity: level }),
       });
     });
@@ -413,7 +410,7 @@ export function CommandPalette({
               return (
                 <React.Fragment key={item.id}>
                   {showGroup && (
-                    <div className="px-3 pb-1.5 pt-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                    <div className={cn("px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]", idx === 0 ? "pt-1.5" : "pt-3")}>
                       {item.group}
                     </div>
                   )}
@@ -427,7 +424,7 @@ export function CommandPalette({
                       onClose();
                     }}
                     className={cn(
-                      "flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-colors",
+                      "flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left transition-colors",
                       isSelected
                         ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                         : "text-[var(--text)] hover:bg-[var(--panel-soft)]",
@@ -451,18 +448,30 @@ export function CommandPalette({
                         )}
                       </div>
                     </div>
-                    {item.shortcut && (
-                      <kbd
-                        className={cn(
-                          "shrink-0 rounded-lg border px-2 py-0.5 text-[11px] font-medium",
-                          isSelected
-                            ? "border-[var(--accent-fg)]/25 bg-[var(--accent-fg)]/10 text-[var(--accent-fg)]"
-                            : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)]",
-                        )}
-                      >
-                        {item.shortcut}
-                      </kbd>
-                    )}
+                    <div className="flex shrink-0 items-center gap-2">
+                      {item.active && (
+                        <span
+                          className={cn(
+                            "text-[11px] font-semibold",
+                            isSelected ? "text-[var(--accent-fg)]/85" : "text-[var(--accent)]",
+                          )}
+                        >
+                          Active
+                        </span>
+                      )}
+                      {item.shortcut && (
+                        <kbd
+                          className={cn(
+                            "rounded-lg border px-2 py-0.5 text-[11px] font-medium",
+                            isSelected
+                              ? "border-[var(--accent-fg)]/25 bg-[var(--accent-fg)]/10 text-[var(--accent-fg)]"
+                              : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)]",
+                          )}
+                        >
+                          {item.shortcut}
+                        </kbd>
+                      )}
+                    </div>
                   </button>
                 </React.Fragment>
               );
