@@ -2,6 +2,7 @@ mod analytics;
 mod db;
 mod models;
 mod parser;
+mod starter_books;
 mod welcome;
 
 use welcome::WELCOME_BOOK_CONTENT;
@@ -222,7 +223,7 @@ async fn delete_book(book_id: i64, state: tauri::State<'_, AppState>) -> Result<
         cache.remove(&path);
     }
 
-    ensure_default_book(&state_inner, &state_inner.app_data_dir)
+    ensure_welcome_book(&state_inner, &state_inner.app_data_dir)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -368,7 +369,7 @@ async fn import_database(state: tauri::State<'_, AppState>) -> Result<(), String
         live.clear();
     }
 
-    ensure_default_book(&state_inner, &state_inner.app_data_dir)
+    ensure_starter_library(&state_inner, &state_inner.app_data_dir)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -412,7 +413,7 @@ async fn delete_library(state: tauri::State<'_, AppState>) -> Result<(), String>
         live.clear();
     }
 
-    ensure_default_book(&state_inner, &state_inner.app_data_dir)
+    ensure_starter_library(&state_inner, &state_inner.app_data_dir)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -449,12 +450,41 @@ fn prepare_state(app: &tauri::AppHandle) -> Result<AppState> {
         parsed_cache: Arc::new(Mutex::new(HashMap::new())),
     };
 
-    tauri::async_runtime::block_on(ensure_default_book(&state, &app_data_dir))?;
+    tauri::async_runtime::block_on(ensure_starter_library(&state, &app_data_dir))?;
 
     Ok(state)
 }
 
-async fn ensure_default_book(state: &AppState, app_data_dir: &std::path::Path) -> Result<()> {
+async fn ensure_starter_library(state: &AppState, app_data_dir: &std::path::Path) -> Result<()> {
+    let existing = state.db.list_books()?;
+    if !existing.is_empty() {
+        return Ok(());
+    }
+
+    let extracted_dir = app_data_dir.join("extracted_books");
+    fs::create_dir_all(&extracted_dir).context("failed to create extracted books dir")?;
+
+    let mut starter_paths = Vec::with_capacity(starter_books::STARTER_BOOKS.len() + 1);
+    for asset in starter_books::STARTER_BOOKS {
+        let epub_path = extracted_dir.join(asset.file_name);
+        fs::write(&epub_path, asset.bytes)
+            .with_context(|| format!("failed to write starter book {}", asset.file_name))?;
+        starter_paths.push(epub_path);
+    }
+
+    let welcome_path = app_data_dir.join("Welcome to TypeRead.md");
+    // Always overwrite the default file to ensure content updates in welcome.rs are reflected
+    fs::write(&welcome_path, WELCOME_BOOK_CONTENT)
+        .context("failed to write default welcome book")?;
+    starter_paths.push(welcome_path);
+
+    import_book_files(None, starter_paths, state.clone())
+        .await
+        .map_err(|e| anyhow::anyhow!(e))?;
+    Ok(())
+}
+
+async fn ensure_welcome_book(state: &AppState, app_data_dir: &std::path::Path) -> Result<()> {
     let existing = state.db.list_books()?;
     if existing.is_empty() {
         let welcome_path = app_data_dir.join("Welcome to TypeRead.md");
@@ -1092,6 +1122,116 @@ mod tests {
         assert_eq!(fs::read_dir(&covers_dir)?.count(), 1);
         let updated = db.get_book(book.id)?.expect("book exists");
         assert!(updated.cover_path.is_some());
+
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn bundled_starter_books_parse_cleanly_with_metadata_chapters_and_covers() -> Result<()> {
+        let db_path = test_db_path("starter-parse")?;
+        let base = db_path.parent().unwrap().to_path_buf();
+        let covers_dir = base.join("covers");
+        fs::create_dir_all(&covers_dir)?;
+
+        let expected = [
+            ("meditations.epub", "Meditations", "Marcus Aurelius", 12usize),
+            ("the-time-machine.epub", "The Time Machine", "H. G. Wells", 17usize),
+            (
+                "the-adventures-of-sherlock-holmes.epub",
+                "The Adventures of Sherlock Holmes",
+                "Arthur Conan Doyle",
+                12usize,
+            ),
+            (
+                "the-great-gatsby.epub",
+                "The Great Gatsby",
+                "F. Scott Fitzgerald",
+                9usize,
+            ),
+        ];
+
+        assert_eq!(starter_books::STARTER_BOOKS.len(), expected.len());
+
+        for (asset, (file_name, title, author, chapter_count)) in
+            starter_books::STARTER_BOOKS.iter().zip(expected.iter())
+        {
+            assert_eq!(asset.file_name, *file_name);
+            let epub_path = base.join(asset.file_name);
+            fs::write(&epub_path, asset.bytes)?;
+
+            let parsed = parser::parse_file(&epub_path, &covers_dir)?;
+            assert_eq!(parsed.title, *title);
+            assert_eq!(parsed.author.as_deref(), Some(*author));
+            assert_eq!(parsed.format, "epub");
+            assert_eq!(
+                parsed.chapters.len(),
+                *chapter_count,
+                "unexpected chapter count for {title}"
+            );
+            assert!(parsed.total_chars > 100_000, "{title} should have full text");
+
+            let cover_str = parsed
+                .cover_path
+                .as_deref()
+                .expect("starter book should extract a cover");
+            let safe_cover = resolve_safe_cover_path(&covers_dir, Path::new(cover_str))
+                .map_err(|e| anyhow::anyhow!(e))?;
+            let cover_bytes = fs::read(&safe_cover)?;
+            assert_eq!(infer_image_mime(&safe_cover, &cover_bytes), "image/svg+xml");
+
+            for chapter in &parsed.chapters {
+                assert!(
+                    !chapter.text.contains("Project Gutenberg"),
+                    "found leftover Project Gutenberg boilerplate in {title} / {}",
+                    chapter.title
+                );
+            }
+        }
+
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn ensure_starter_library_seeds_five_books_once_and_deletes_cleanly() -> Result<()> {
+        let db_path = test_db_path("starter-seed")?;
+        let base = db_path.parent().unwrap().to_path_buf();
+        let covers_dir = base.join("covers");
+        fs::create_dir_all(&covers_dir)?;
+
+        let db = Database::new(&db_path)?;
+        let state = AppState {
+            db,
+            covers_dir: covers_dir.clone(),
+            app_data_dir: base.clone(),
+            live_sessions: Arc::new(Mutex::new(HashMap::new())),
+            parsed_cache: Arc::new(Mutex::new(HashMap::new())),
+        };
+
+        tauri::async_runtime::block_on(ensure_starter_library(&state, &base))?;
+        let seeded = state.db.list_books()?;
+        assert_eq!(seeded.len(), 5);
+        assert_eq!(seeded[0].title, "Welcome to TypeRead");
+
+        // Idempotent when library is non-empty
+        tauri::async_runtime::block_on(ensure_starter_library(&state, &base))?;
+        assert_eq!(state.db.list_books()?.len(), 5);
+
+        // Deleting a starter book removes its managed EPUB and extracted cover
+        let gatsby = seeded
+            .iter()
+            .find(|b| b.title == "The Great Gatsby")
+            .expect("Gatsby seeded")
+            .clone();
+        let gatsby_epub = PathBuf::from(&gatsby.path);
+        let gatsby_cover = PathBuf::from(gatsby.cover_path.as_deref().expect("Gatsby cover"));
+        assert!(gatsby_epub.exists());
+        assert!(gatsby_cover.exists());
+
+        state.db.delete_book(gatsby.id)?;
+        assert!(!gatsby_epub.exists());
+        assert!(!gatsby_cover.exists());
 
         let _ = fs::remove_dir_all(&base);
         Ok(())

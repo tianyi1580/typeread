@@ -19,6 +19,6 @@ pixel art
 sakura tree
 SRL
 
-Pets:
-kaylie white cat
+Foreign language typing
+
 

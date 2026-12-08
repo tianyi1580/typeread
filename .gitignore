@@ -8,6 +8,7 @@ npm-debug.log*
 *.sqlite
 *.db
 *.epub
+!src-tauri/assets/starter_books/*.epub
 *.pdf
 /scratch/
 typeread.rb
