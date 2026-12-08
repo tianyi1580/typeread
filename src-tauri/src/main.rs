@@ -96,6 +96,14 @@ async fn load_book(
         }
     }
 
+    if !path.exists() {
+        return Err(format!(
+            "Could not open \"{}\": the source file was moved or deleted ({}). Re-import the book to restore it.",
+            record.title,
+            path.display()
+        ));
+    }
+
     // Parse in background if not cached
     let state_inner = state.inner().clone();
     let path_clone = path.clone();
@@ -514,19 +522,30 @@ async fn import_book_files(
                 
             let parsed = parse_file(&path_clone, &state_clone.covers_dir)?;
 
-            if extension.as_deref() == Some("pdf") {
-                let extracted_dir = state_clone.app_data_dir.join("extracted_books");
-                fs::create_dir_all(&extracted_dir).context("failed to create extracted books dir")?;
+            let extracted_dir = state_clone.app_data_dir.join("extracted_books");
+            let hash = parser::stable_path_hash(&path_clone);
+            let raw_stem = path_clone
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .chars()
+                .map(|ch| {
+                    if ch.is_ascii_alphanumeric() || ch == ' ' || ch == '-' || ch == '_' {
+                        ch
+                    } else {
+                        '_'
+                    }
+                })
+                .collect::<String>();
+            let safe_stem = if raw_stem.trim().is_empty() {
+                "book"
+            } else {
+                raw_stem.trim()
+            };
 
-                let hash = parser::stable_path_hash(&path_clone);
-                let safe_stem = path_clone
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .chars()
-                    .map(|ch| if ch.is_ascii_alphanumeric() || ch == ' ' || ch == '-' || ch == '_' { ch } else { '_' })
-                    .collect::<String>();
-                let json_name = format!("{}_{:016x}.json", safe_stem.trim(), hash);
+            if extension.as_deref() == Some("pdf") {
+                fs::create_dir_all(&extracted_dir).context("failed to create extracted books dir")?;
+                let json_name = format!("{}_{:016x}.json", safe_stem, hash);
                 let json_path = extracted_dir.join(json_name);
 
                 let serialized = serde_json::to_string(&parsed)
@@ -535,6 +554,21 @@ async fn import_book_files(
                     format!("failed to write extracted book cache to {}", json_path.display())
                 })?;
                 final_path = json_path;
+            } else if !path_clone.starts_with(&state_clone.app_data_dir) {
+                if let Some(ext) = extension.as_deref() {
+                    fs::create_dir_all(&extracted_dir)
+                        .context("failed to create extracted books dir")?;
+                    let managed_name = format!("{}_{:016x}.{}", safe_stem, hash, ext);
+                    let managed_path = extracted_dir.join(managed_name);
+                    fs::copy(&path_clone, &managed_path).with_context(|| {
+                        format!(
+                            "failed to store local copy of {} at {}",
+                            path_clone.display(),
+                            managed_path.display()
+                        )
+                    })?;
+                    final_path = managed_path;
+                }
             }
 
             // Populate cache during import to speed up initial open

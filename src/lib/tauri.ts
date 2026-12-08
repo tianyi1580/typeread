@@ -36,7 +36,14 @@ async function call<T>(command: string, payload?: Record<string, unknown>): Prom
   if (!isDesktop()) {
     throw new Error("Desktop backend is unavailable. Run the application through Tauri to access local files.");
   }
-  return invoke<T>(command, payload);
+  try {
+    return await invoke<T>(command, payload);
+  } catch (caught) {
+    if (caught instanceof Error) {
+      throw caught;
+    }
+    throw new Error(typeof caught === "string" ? caught : "An unexpected desktop backend error occurred.");
+  }
 }
 
 /**
