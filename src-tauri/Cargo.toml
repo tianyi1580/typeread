@@ -1,6 +1,6 @@
 [package]
 name = "typeread"
-version = "0.1.12"
+version = "0.1.14"
 description = "A local desktop typing and reading application"
 authors = ["Tianyi Ma"]
 edition = "2021"
