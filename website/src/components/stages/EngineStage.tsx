@@ -6,14 +6,14 @@ interface StageProps {
 }
 
 const DEMO_LINE =
-  "Never freeze on a typo — loose anchors let you recover smoothly and keep reading every sentence in flow.";
-const TYPO_IDX_A = 19; // 'p'
-const TYPO_IDX_B = 20; // 'o'
+  "Keep typing past a typo and hit space to move right on to the next word.";
+const TYPO_IDX_A = 20;
+const TYPO_IDX_B = 21;
 
-const NORMALIZATIONS = [
+const SHORTCUTS = [
   { from: "“ ”", to: '" "', label: "Curly quotes" },
-  { from: "—", to: "-", label: "Em-dashes" },
-  { from: "Tab", to: "Skip word", label: "Optional skip" },
+  { from: "—", to: "-", label: "Long dashes" },
+  { from: "Tab", to: "Skip", label: "Skip a word" },
 ];
 
 export function EngineStage({ mediaSrc }: StageProps) {
@@ -24,11 +24,9 @@ export function EngineStage({ mediaSrc }: StageProps) {
 
   useEffect(() => {
     if (prefersReducedMotion || !inView) return;
-
     const timer = window.setInterval(() => {
       setCursor((prev) => (prev >= DEMO_LINE.length ? 8 : prev + 1));
     }, 105);
-
     return () => window.clearInterval(timer);
   }, [inView, prefersReducedMotion]);
 
@@ -40,25 +38,22 @@ export function EngineStage({ mediaSrc }: StageProps) {
     );
   }
 
-  const spaceRealignActive = cursor >= 22 && cursor <= 28;
+  const realigned = cursor >= 24 && cursor <= 32;
 
   return (
     <div ref={ref} className="mt-6 space-y-3">
-      {/* Live Loose-Anchor Flow Bar */}
-      <div className="rounded-2xl border border-white/[0.08] bg-[#0b0b0e]/90 p-5 shadow-inner">
-        <div className="mb-3 flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-zinc-500">
-          <span>Loose-Anchor Stream</span>
+      <div className="rounded-2xl border border-white/[0.08] bg-[#0b0b0e]/90 p-5">
+        <div className="mb-3 flex items-center justify-between text-[11px] text-zinc-500">
+          <span>Live typing</span>
           <span
-            className="rounded-full border px-2 py-0.5 transition-colors duration-300"
+            className="rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors duration-300"
             style={{
-              borderColor: spaceRealignActive
-                ? "rgba(138, 173, 244, 0.45)"
-                : "rgba(255, 255, 255, 0.08)",
-              color: spaceRealignActive ? "#8aadf4" : "#71717a",
-              backgroundColor: spaceRealignActive ? "rgba(138, 173, 244, 0.12)" : "transparent",
+              borderColor: realigned ? "rgba(138, 173, 244, 0.45)" : "rgba(255, 255, 255, 0.08)",
+              color: realigned ? "#8aadf4" : "#71717a",
+              backgroundColor: realigned ? "rgba(138, 173, 244, 0.12)" : "transparent",
             }}
           >
-            {spaceRealignActive ? "Space → Realigned" : "Non-blocking"}
+            {realigned ? "Space moves on" : "Never blocks input"}
           </span>
         </div>
 
@@ -93,14 +88,13 @@ export function EngineStage({ mediaSrc }: StageProps) {
         </p>
       </div>
 
-      {/* Auto-Normalization Pills */}
       <div className="grid grid-cols-3 gap-2">
-        {NORMALIZATIONS.map((item, idx) => (
+        {SHORTCUTS.map((item, idx) => (
           <motion.div
             key={item.label}
             initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
             animate={inView || prefersReducedMotion ? { opacity: 1, y: 0 } : { opacity: 0.35, y: 8 }}
-            transition={{ duration: 0.45, delay: idx * 0.09, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.42, delay: idx * 0.08, ease: [0.22, 1, 0.36, 1] }}
             className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3 py-2.5"
           >
             <div className="flex items-center gap-1.5 font-mono text-xs text-zinc-200">

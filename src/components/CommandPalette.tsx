@@ -42,6 +42,7 @@ interface CommandPaletteProps {
   onSelectChapter: (chapterIndex: number) => void;
   onOpenSettings: () => void;
   onImportBooks: () => void;
+  onBrowseCatalog: () => void;
   onStartSmartDrill: () => void;
   onSettingsChange: (settings: AppSettings) => void;
 }
@@ -60,6 +61,7 @@ export function CommandPalette({
   onSelectChapter,
   onOpenSettings,
   onImportBooks,
+  onBrowseCatalog,
   onStartSmartDrill,
   onSettingsChange,
 }: CommandPaletteProps) {
@@ -137,6 +139,14 @@ export function CommandPalette({
         icon: <SettingsIcon size={16} />,
         keywords: "preferences appearance font layout themes backups",
         onSelect: () => onOpenSettings(),
+      },
+      {
+        id: "action-browse-classics",
+        group: "Actions",
+        label: "Browse Free Classics…",
+        icon: <BookOpenIcon size={16} />,
+        keywords: "catalog free classics public domain download epub books",
+        onSelect: () => onBrowseCatalog(),
       },
     ];
 
@@ -269,6 +279,7 @@ export function CommandPalette({
     books,
     currentBook,
     desktopReady,
+    onBrowseCatalog,
     onImportBooks,
     onNavigateTab,
     onOpenBook,

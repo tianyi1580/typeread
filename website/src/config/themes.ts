@@ -1,8 +1,10 @@
+import type { BackdropMode } from "../components/ThemeBackdropCanvas";
+
 export interface ShowcaseTheme {
   id: string;
   name: string;
   tagline: string;
-  animated?: "rain" | "snow" | "nebula" | "satin";
+  animated?: BackdropMode;
   background: string;
   panel: string;
   border: string;
@@ -14,17 +16,13 @@ export interface ShowcaseTheme {
   isLight?: boolean;
 }
 
-/**
- * Curated exact tokens from TypeRead's desktop src/theme.ts so the website
- * showcases the authentic color systems users live in inside the app.
- */
 export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "frosted-glass",
     name: "Frosted Glass",
-    tagline: "Translucent glass",
+    tagline: "Translucent dark",
     background: "#0c0c0d",
-    panel: "rgba(26, 26, 28, 0.86)",
+    panel: "rgba(26, 26, 28, 0.84)",
     border: "rgba(255, 255, 255, 0.12)",
     text: "#f4f4f5",
     textMuted: "#a1a1aa",
@@ -35,10 +33,10 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "rainy-window",
     name: "Rainy Window",
-    tagline: "Animated rain",
+    tagline: "Falling rain",
     animated: "rain",
     background: "#162030",
-    panel: "rgba(30, 41, 59, 0.72)",
+    panel: "rgba(30, 41, 59, 0.68)",
     border: "rgba(125, 180, 182, 0.24)",
     text: "#f1f5f9",
     textMuted: "#a8b8cc",
@@ -47,12 +45,12 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
     danger: "#fb7185",
   },
   {
-    id: "everfrost-silence",
+    id: "winter-night",
     name: "Winter Night",
-    tagline: "Drifting snow",
+    tagline: "Falling snow",
     animated: "snow",
     background: "#02040a",
-    panel: "rgba(15, 23, 42, 0.68)",
+    panel: "rgba(15, 23, 42, 0.62)",
     border: "rgba(186, 230, 253, 0.20)",
     text: "#f8fafc",
     textMuted: "#94a3b8",
@@ -63,7 +61,7 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "sepia",
     name: "Sepia",
-    tagline: "Warm book paper",
+    tagline: "Warm paper",
     background: "#f4ead6",
     panel: "rgba(255, 250, 241, 0.94)",
     border: "rgba(111, 78, 55, 0.20)",
@@ -77,7 +75,7 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "catppuccin-macchiato",
     name: "Catppuccin",
-    tagline: "Macchiato pastel",
+    tagline: "Soft indigo",
     background: "#1e2030",
     panel: "rgba(36, 39, 58, 0.90)",
     border: "rgba(138, 173, 244, 0.22)",
@@ -90,10 +88,10 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "nebula-drift",
     name: "Nebula Drift",
-    tagline: "Animated stars",
+    tagline: "Drifting stars",
     animated: "nebula",
-    background: "#0a0b1e",
-    panel: "rgba(15, 17, 45, 0.72)",
+    background: "#08091a",
+    panel: "rgba(15, 17, 45, 0.64)",
     border: "rgba(192, 132, 252, 0.22)",
     text: "#e0e0ff",
     textMuted: "#9ca8c2",
@@ -104,7 +102,7 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "gruvbox-dark",
     name: "Gruvbox Dark",
-    tagline: "Retro charcoal",
+    tagline: "Warm charcoal",
     background: "#1d2021",
     panel: "rgba(40, 40, 40, 0.92)",
     border: "rgba(250, 189, 47, 0.22)",
@@ -117,7 +115,7 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "nord",
     name: "Nord",
-    tagline: "Arctic slate & frost cyan",
+    tagline: "Cool slate",
     background: "#111922",
     panel: "rgba(34, 44, 56, 0.92)",
     border: "rgba(136, 192, 208, 0.22)",
@@ -130,7 +128,7 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "dracula",
     name: "Dracula",
-    tagline: "Midnight violet & warm amber",
+    tagline: "Deep purple",
     background: "#17181f",
     panel: "rgba(34, 36, 48, 0.92)",
     border: "rgba(189, 147, 249, 0.22)",
@@ -143,10 +141,10 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "satin-heart",
     name: "Satin Heart",
-    tagline: "Animated soft rose daylight",
+    tagline: "Floating hearts",
     animated: "satin",
     background: "#fff0f5",
-    panel: "rgba(255, 255, 255, 0.80)",
+    panel: "rgba(255, 255, 255, 0.72)",
     border: "rgba(220, 80, 120, 0.20)",
     text: "#431929",
     textMuted: "#7d4c5d",
@@ -158,7 +156,7 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "solarized-light",
     name: "Solarized Light",
-    tagline: "Crisp sunlit parchment",
+    tagline: "Soft cream",
     background: "#fdf6e3",
     panel: "rgba(255, 251, 239, 0.94)",
     border: "rgba(38, 139, 210, 0.20)",
@@ -172,7 +170,7 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "rosewood",
     name: "Rosewood",
-    tagline: "Velvet burgundy & blush",
+    tagline: "Muted rose",
     background: "#2d2424",
     panel: "rgba(54, 43, 43, 0.90)",
     border: "rgba(255, 183, 197, 0.20)",
@@ -185,7 +183,7 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
   {
     id: "mocha-blush",
     name: "Mocha Blush",
-    tagline: "Roasted espresso & rose",
+    tagline: "Warm cocoa",
     background: "#4e342e",
     panel: "rgba(93, 64, 55, 0.90)",
     border: "rgba(244, 143, 177, 0.22)",
@@ -200,7 +198,7 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
 export const HERO_THEMES = [
   TYPEREAD_THEMES[0], // Frosted Glass
   TYPEREAD_THEMES[3], // Sepia
-  TYPEREAD_THEMES[1], // Rainy Window (animated rain)
-  TYPEREAD_THEMES[2], // Winter Night (animated snow)
+  TYPEREAD_THEMES[1], // Rainy Window
+  TYPEREAD_THEMES[2], // Winter Night
   TYPEREAD_THEMES[4], // Catppuccin
 ];

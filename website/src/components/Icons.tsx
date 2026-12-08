@@ -1,24 +1,17 @@
-import type { SVGProps } from "react";
+import type { ImgHTMLAttributes, SVGProps } from "react";
 
-export function TypeReadMark(props: SVGProps<SVGSVGElement>) {
+export function TypeReadMark({
+  className = "h-7 w-7",
+  ...props
+}: ImgHTMLAttributes<HTMLImageElement>) {
   return (
-    <svg viewBox="0 0 32 32" fill="none" aria-hidden="true" {...props}>
-      <rect width="32" height="32" rx="8" fill="#141418" />
-      <rect
-        x="0.5"
-        y="0.5"
-        width="31"
-        height="31"
-        rx="7.5"
-        stroke="white"
-        strokeOpacity="0.16"
-      />
-      <path d="M8.5 10.5h8.5v2.1h-3.15V22h-2.2v-9.4H8.5v-2.1Z" fill="#F4F4F5" />
-      <path
-        d="M18 10.5h3.4c2.2 0 3.6 1.2 3.6 3.1 0 1.35-.75 2.35-1.95 2.75L25.25 22H22.8l-1.95-5.2h-.65V22H18V10.5Zm2.2 1.95v2.6h1.1c1 0 1.55-.5 1.55-1.3s-.55-1.3-1.55-1.3h-1.1Z"
-        fill="#8AADF4"
-      />
-    </svg>
+    <img
+      src="./app-icon.png"
+      alt="TypeRead"
+      draggable={false}
+      className={`select-none object-contain ${className}`}
+      {...props}
+    />
   );
 }
 

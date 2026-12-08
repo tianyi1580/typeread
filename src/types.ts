@@ -477,3 +477,40 @@ export interface ProcessKeystrokeBatchResult {
   savedSession?: SessionSummaryResponse;
 }
 
+export const CATALOG_FORMS = [
+  "Novel",
+  "Short Stories",
+  "Poetry",
+  "Drama",
+  "Biography & Memoir",
+  "Essays & Philosophy",
+] as const;
+export type CatalogForm = (typeof CATALOG_FORMS)[number];
+
+export interface CatalogBook {
+  id: string;
+  title: string;
+  author: string;
+  form: CatalogForm | string;
+  genre: string;
+  language: string;
+  year: number;
+  description: string;
+  source: string;
+  filename: string;
+  path: string;
+  sizeBytes: number;
+  sha256: string;
+  wordCount: number;
+  charCount: number;
+  chapterCount: number;
+}
+
+export interface CatalogManifest {
+  version: number;
+  generatedAt: string;
+  baseUrl?: string | null;
+  books: CatalogBook[];
+}
+
+

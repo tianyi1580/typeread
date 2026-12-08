@@ -32,18 +32,14 @@ const KEY_ROWS = [
   ],
 ];
 
-const BIGRAMS = [
+const PAIRS = [
   { pair: "th", ms: 44, pct: 32, tone: "#86efac", label: "Fastest" },
-  { pair: "qu", ms: 138, pct: 92, tone: "#fca5a5", label: "Drill target" },
+  { pair: "qu", ms: 138, pct: 92, tone: "#fca5a5", label: "Slowest" },
 ];
 
 function keyTone(acc: number) {
-  if (acc >= 97) {
-    return "border-emerald-400/30 bg-emerald-400/15 text-emerald-200";
-  }
-  if (acc >= 93) {
-    return "border-amber-400/30 bg-amber-400/15 text-amber-200";
-  }
+  if (acc >= 97) return "border-emerald-400/30 bg-emerald-400/15 text-emerald-200";
+  if (acc >= 93) return "border-amber-400/30 bg-amber-400/15 text-amber-200";
   return "border-rose-400/40 bg-rose-400/20 text-rose-200";
 }
 
@@ -62,11 +58,10 @@ export function AnalyticsStage({ mediaSrc }: StageProps) {
 
   return (
     <div ref={ref} className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-12">
-      {/* QWERTY Accuracy Heatmap */}
       <div className="rounded-2xl border border-white/[0.08] bg-[#0b0b0e]/90 p-4 sm:col-span-7">
-        <div className="mb-3 flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-          <span className="whitespace-nowrap">Key Heatmap</span>
-          <span className="whitespace-nowrap text-right text-emerald-300">
+        <div className="mb-3 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+          <span className="whitespace-nowrap">Key accuracy</span>
+          <span className="whitespace-nowrap text-right font-mono text-[10px] text-emerald-300">
             QWERTY · Colemak · Dvorak
           </span>
         </div>
@@ -84,8 +79,8 @@ export function AnalyticsStage({ mediaSrc }: StageProps) {
                       : { opacity: 0.25, scale: 0.9 }
                   }
                   transition={{
-                    duration: 0.35,
-                    delay: (rowIdx * 10 + colIdx) * 0.025,
+                    duration: 0.32,
+                    delay: (rowIdx * 10 + colIdx) * 0.022,
                     ease: [0.22, 1, 0.36, 1],
                   }}
                   title={`${cell.k}: ${cell.acc}% accuracy`}
@@ -100,12 +95,11 @@ export function AnalyticsStage({ mediaSrc }: StageProps) {
         </div>
       </div>
 
-      {/* Bigram Transitions + Rolling WPM Sparkline */}
       <div className="flex flex-col justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0b0b0e]/90 p-4 sm:col-span-5">
         <div>
-          <div className="mb-2 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-            <span>Rolling WPM</span>
-            <span className="text-[#8aadf4]">+12.1 (30d)</span>
+          <div className="mb-2 flex items-center justify-between text-[11px] text-zinc-500">
+            <span>Speed trend</span>
+            <span className="font-mono text-[10px] text-[#8aadf4]">+12 WPM</span>
           </div>
           <svg viewBox="0 0 180 44" className="h-11 w-full overflow-visible" aria-hidden="true">
             <defs>
@@ -126,27 +120,27 @@ export function AnalyticsStage({ mediaSrc }: StageProps) {
                   ? { pathLength: 1, opacity: 1 }
                   : { pathLength: 0, opacity: 0.2 }
               }
-              transition={{ duration: 1.15, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 1.1, ease: [0.22, 1, 0.36, 1] }}
             />
           </svg>
         </div>
 
         <div className="space-y-2 border-t border-white/[0.07] pt-3">
-          {BIGRAMS.map((bg, idx) => (
-            <div key={bg.pair} className="space-y-1">
+          {PAIRS.map((item, idx) => (
+            <div key={item.pair} className="space-y-1">
               <div className="flex items-center justify-between font-mono text-[10px]">
                 <span className="text-zinc-300">
-                  {bg.pair} <span className="text-zinc-500">· {bg.label}</span>
+                  {item.pair} <span className="text-zinc-500">· {item.label}</span>
                 </span>
-                <span style={{ color: bg.tone }}>{bg.ms}ms</span>
+                <span style={{ color: item.tone }}>{item.ms}ms</span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
                 <motion.div
                   initial={prefersReducedMotion ? false : { width: 0 }}
-                  animate={{ width: inView || prefersReducedMotion ? `${bg.pct}%` : "0%" }}
-                  transition={{ duration: 0.8, delay: 0.25 + idx * 0.14, ease: [0.22, 1, 0.36, 1] }}
+                  animate={{ width: inView || prefersReducedMotion ? `${item.pct}%` : "0%" }}
+                  transition={{ duration: 0.75, delay: 0.2 + idx * 0.14, ease: [0.22, 1, 0.36, 1] }}
                   className="h-full rounded-full"
-                  style={{ backgroundColor: bg.tone }}
+                  style={{ backgroundColor: item.tone }}
                 />
               </div>
             </div>

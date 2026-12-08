@@ -1739,7 +1739,7 @@ impl Database {
         Ok(())
     }
 
-    fn get_book_by_path(&self, book_path: &str) -> Result<Option<BookRecord>> {
+    pub fn get_book_by_path(&self, book_path: &str) -> Result<Option<BookRecord>> {
         let conn = self.connection()?;
         let mut stmt = conn.prepare(
             r#"

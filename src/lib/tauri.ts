@@ -4,6 +4,7 @@ import type {
   AnalyticsSummary,
   AppSettings,
   BookRecord,
+  CatalogManifest,
   ParsedBook,
   ProcessKeystrokeBatchInput,
   ProcessKeystrokeBatchResult,
@@ -78,6 +79,10 @@ export const api = {
   updateBookCover: (bookId: number, imageDataBase64: string) =>
     call<void>("update_book_cover", { bookId, imageDataBase64 }),
   getBookCover: (path: string) => call<string>("get_book_cover", { path }),
+  fetchCatalog: (forceRefresh?: boolean) =>
+    call<CatalogManifest>("fetch_catalog", { forceRefresh: forceRefresh ?? false }),
+  downloadCatalogBook: (bookId: string) =>
+    call<BookRecord>("download_catalog_book", { bookId }),
   setWindowVibrancy: (enabled: boolean) =>
     isDesktop() ? call<boolean>("set_window_vibrancy", { enabled }) : Promise.resolve(false),
   openUrl: async (url: string) => {

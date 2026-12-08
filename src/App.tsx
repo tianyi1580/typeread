@@ -22,6 +22,7 @@ import {
   UploadIcon,
 } from "./components/ui/icons";
 import { CommandPalette } from "./components/CommandPalette";
+import { CatalogModal } from "./components/CatalogModal";
 import { demoAnalytics, demoBook, demoSettings } from "./lib/demo";
 import { api } from "./lib/tauri";
 import { cn } from "./lib/utils";
@@ -42,6 +43,7 @@ import type {
   ActiveTab,
   AppSettings,
   BookRecord,
+  CatalogBook,
   ParsedBook,
   ProcessKeystrokeBatchInput,
   ProcessKeystrokeBatchResult,
@@ -139,6 +141,9 @@ export default function App() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [downloadingCatalogIds, setDownloadingCatalogIds] = useState<Record<string, boolean>>({});
+  const downloadingCatalogRef = useRef<Set<string>>(new Set());
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [draggingFiles, setDraggingFiles] = useState(false);
@@ -597,6 +602,40 @@ export default function App() {
     }
   }
 
+  async function handleDownloadCatalogBook(entry: CatalogBook) {
+    if (!desktopReady || downloadingCatalogRef.current.has(entry.id)) {
+      return;
+    }
+
+    downloadingCatalogRef.current.add(entry.id);
+    setDownloadingCatalogIds((prev) => ({ ...prev, [entry.id]: true }));
+
+    try {
+      const imported = await api.downloadCatalogBook(entry.id);
+      const nextBooks = await api.listBooks();
+      setBooks(nextBooks);
+      pushToast({
+        variant: "success",
+        title: `Added “${imported.title}”`,
+        description: "Ready to read and type in your library.",
+        actionLabel: "Open",
+        onAction: () => {
+          setCatalogOpen(false);
+          void loadBook(imported.id, true);
+        },
+      });
+    } catch (caught) {
+      reportError(caught instanceof Error ? caught.message : `Failed to download “${entry.title}”.`);
+    } finally {
+      downloadingCatalogRef.current.delete(entry.id);
+      setDownloadingCatalogIds((prev) => {
+        const next = { ...prev };
+        delete next[entry.id];
+        return next;
+      });
+    }
+  }
+
   async function handleSettingsChange(nextSettings: AppSettings) {
     setSettings(nextSettings);
     if (!useAppStore.getState().desktopReady) {
@@ -855,6 +894,9 @@ export default function App() {
     try {
       setBusyAction("Importing database…");
       await api.importDatabase();
+      setCatalogOpen(false);
+      downloadingCatalogRef.current.clear();
+      setDownloadingCatalogIds({});
       clearChapterProgress();
       await refreshAll();
       await syncSettingsWithCurrentUnlocks();
@@ -898,6 +940,9 @@ export default function App() {
         try {
           setBusyAction("Deleting library…");
           await api.deleteLibrary();
+          setCatalogOpen(false);
+          downloadingCatalogRef.current.clear();
+          setDownloadingCatalogIds({});
           clearChapterProgress();
           setCurrentBook(null);
           setSelectedBookId(null);
@@ -1020,6 +1065,7 @@ export default function App() {
               onClearSearch={() => setSearchQuery("")}
               themeName={settings?.theme ?? DEFAULT_THEME_NAME}
               onImportBooks={() => void handleImportBooks()}
+              onBrowseCatalog={() => setCatalogOpen(true)}
               onOpenBook={(bookId, mode) => void loadBook(bookId, true, mode)}
               onRenameBook={handleRenameBook}
               onUpdateCover={handleUpdateCover}
@@ -1051,7 +1097,7 @@ export default function App() {
                 processBatch={handleProcessBatch}
                 onSettingsChange={handleSettingsChange}
                 onError={reportError}
-                disabled={settingsOpen || commandOpen || Boolean(confirmation)}
+                disabled={settingsOpen || commandOpen || catalogOpen || Boolean(confirmation)}
                 smartDrillNonce={smartDrillNonce}
               />
             )}
@@ -1085,7 +1131,7 @@ export default function App() {
                 onReadProgress={handleReadProgress}
                 onProcessBatch={handleProcessBatch}
                 onError={reportError}
-                disabled={settingsOpen || commandOpen || Boolean(confirmation)}
+                disabled={settingsOpen || commandOpen || catalogOpen || Boolean(confirmation)}
               />
             )}
           </Suspense>
@@ -1165,11 +1211,22 @@ export default function App() {
         onSelectChapter={(idx) => setSelectedChapterIndex(idx)}
         onOpenSettings={() => setSettingsOpen(true)}
         onImportBooks={() => void handleImportBooks()}
+        onBrowseCatalog={() => setCatalogOpen(true)}
         onStartSmartDrill={() => {
           setSettingsOpen(false);
           handleStartSmartDrill();
         }}
         onSettingsChange={handleSettingsChange}
+      />
+
+      <CatalogModal
+        isOpen={catalogOpen}
+        onClose={() => setCatalogOpen(false)}
+        desktopReady={desktopReady}
+        libraryBooks={actualBooks}
+        downloadingIds={downloadingCatalogIds}
+        onDownloadBook={handleDownloadCatalogBook}
+        onOpenBook={(bookId) => void loadBook(bookId, true)}
       />
 
       {confirmation && (

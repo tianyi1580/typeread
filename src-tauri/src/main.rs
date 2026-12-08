@@ -1,4 +1,5 @@
 mod analytics;
+mod catalog;
 mod db;
 mod models;
 mod parser;
@@ -7,7 +8,7 @@ mod welcome;
 
 use welcome::WELCOME_BOOK_CONTENT;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -32,6 +33,8 @@ struct AppState {
     app_data_dir: std::path::PathBuf,
     live_sessions: Arc<Mutex<HashMap<String, (Instant, LiveSessionAnalytics)>>>,
     parsed_cache: Arc<Mutex<HashMap<std::path::PathBuf, models::ParsedImport>>>,
+    catalog_cache: Arc<Mutex<Option<(String, Instant, models::CatalogManifest)>>>,
+    in_flight_downloads: Arc<Mutex<HashSet<String>>>,
 }
 
 
@@ -68,12 +71,11 @@ async fn list_books(state: tauri::State<'_, AppState>) -> Result<Vec<models::Boo
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-async fn load_book(
+pub(crate) async fn load_book_inner(
     book_id: i64,
-    state: tauri::State<'_, AppState>,
+    state: &AppState,
 ) -> Result<models::ParsedBook, String> {
-    let state_inner = state.inner().clone();
+    let state_inner = state.clone();
     let record = tauri::async_runtime::spawn_blocking(move || {
         state_inner
             .db
@@ -106,7 +108,7 @@ async fn load_book(
     }
 
     // Parse in background if not cached
-    let state_inner = state.inner().clone();
+    let state_inner = state.clone();
     let path_clone = path.clone();
     let parsed = tauri::async_runtime::spawn_blocking(move || {
         parser::parse_file(&path_clone, &state_inner.covers_dir)
@@ -125,6 +127,51 @@ async fn load_book(
         record,
         chapters: parsed.chapters,
     })
+}
+
+#[tauri::command]
+async fn load_book(
+    book_id: i64,
+    state: tauri::State<'_, AppState>,
+) -> Result<models::ParsedBook, String> {
+    load_book_inner(book_id, state.inner()).await
+}
+
+fn catalog_url_override() -> Option<String> {
+    std::env::var("TYPEREAD_CATALOG_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+#[tauri::command]
+async fn fetch_catalog(
+    force_refresh: Option<bool>,
+    state: tauri::State<'_, AppState>,
+) -> Result<models::CatalogManifest, String> {
+    let url_override = catalog_url_override();
+    catalog::fetch_catalog_inner(
+        force_refresh.unwrap_or(false),
+        url_override.as_deref(),
+        state.inner(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn download_catalog_book(
+    window: tauri::Window,
+    book_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<models::BookRecord, String> {
+    let url_override = catalog_url_override();
+    catalog::download_and_import_catalog_book(
+        Some(window),
+        &book_id,
+        url_override.as_deref(),
+        state.inner().clone(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -448,6 +495,8 @@ fn prepare_state(app: &tauri::AppHandle) -> Result<AppState> {
         app_data_dir: app_data_dir.clone(),
         live_sessions: Arc::new(Mutex::new(HashMap::new())),
         parsed_cache: Arc::new(Mutex::new(HashMap::new())),
+        catalog_cache: Arc::new(Mutex::new(None)),
+        in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
     };
 
     tauri::async_runtime::block_on(ensure_starter_library(&state, &app_data_dir))?;
@@ -510,30 +559,14 @@ fn to_message(error: anyhow::Error) -> String {
     message
 }
 
-async fn import_book_files(
+pub(crate) async fn import_book_files(
     window: Option<tauri::Window>,
     paths: Vec<PathBuf>,
     state: AppState,
 ) -> Result<Vec<models::BookRecord>, String> {
-    let state_inner = state.clone();
-    let existing = tauri::async_runtime::spawn_blocking(move || {
-        state_inner.db.list_books()
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(to_message)?;
-
-    if existing.len() >= 10 {
-        return Err(
-            "The library is capped at 10 active books. Remove something before importing more."
-                .to_string(),
-        );
-    }
-
     let mut imported = Vec::new();
-    let remaining_slots = 10usize.saturating_sub(existing.len());
-    
-    for path in paths.into_iter().take(remaining_slots) {
+
+    for path in paths {
         let path_str = path.to_string_lossy().to_string();
         if let Some(ref w) = window {
             let _ = w.emit("import-started", &path_str);
@@ -815,7 +848,9 @@ fn main() {
             gain_one_level,
             update_book_cover,
             get_book_cover,
-            set_window_vibrancy
+            set_window_vibrancy,
+            fetch_catalog,
+            download_catalog_book
         ])
         .run(tauri::generate_context!())
         .expect("failed to run application");
@@ -1207,6 +1242,8 @@ mod tests {
             app_data_dir: base.clone(),
             live_sessions: Arc::new(Mutex::new(HashMap::new())),
             parsed_cache: Arc::new(Mutex::new(HashMap::new())),
+            catalog_cache: Arc::new(Mutex::new(None)),
+            in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
         };
 
         tauri::async_runtime::block_on(ensure_starter_library(&state, &base))?;
@@ -1232,6 +1269,54 @@ mod tests {
         state.db.delete_book(gatsby.id)?;
         assert!(!gatsby_epub.exists());
         assert!(!gatsby_cover.exists());
+
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn import_book_files_allows_more_than_ten_books() -> Result<()> {
+        let db_path = test_db_path("unlimited-import")?;
+        let base = db_path.parent().unwrap().to_path_buf();
+        let covers_dir = base.join("covers");
+        let source_dir = base.join("sources");
+        fs::create_dir_all(&covers_dir)?;
+        fs::create_dir_all(&source_dir)?;
+
+        let db = Database::new(&db_path)?;
+        let state = AppState {
+            db,
+            covers_dir,
+            app_data_dir: base.clone(),
+            live_sessions: Arc::new(Mutex::new(HashMap::new())),
+            parsed_cache: Arc::new(Mutex::new(HashMap::new())),
+            catalog_cache: Arc::new(Mutex::new(None)),
+            in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
+        };
+
+        let mut paths = Vec::with_capacity(12);
+        for idx in 1..=12 {
+            let p = source_dir.join(format!("book-{idx:02}.txt"));
+            fs::write(
+                &p,
+                format!("Chapter 1\n\nThis is sample text for book number {idx}. It has enough words to parse cleanly."),
+            )?;
+            paths.push(p);
+        }
+
+        let imported = tauri::async_runtime::block_on(import_book_files(None, paths, state.clone()))
+            .map_err(|e| anyhow::anyhow!(e))?;
+        assert_eq!(imported.len(), 12);
+        assert_eq!(state.db.list_books()?.len(), 12);
+
+        // Importing another batch beyond 12 also succeeds without any 10-book cap
+        let extra = source_dir.join("book-13.txt");
+        fs::write(&extra, "Book 13 content that should also import cleanly.")?;
+        let extra_imported =
+            tauri::async_runtime::block_on(import_book_files(None, vec![extra], state.clone()))
+                .map_err(|e| anyhow::anyhow!(e))?;
+        assert_eq!(extra_imported.len(), 1);
+        assert_eq!(state.db.list_books()?.len(), 13);
 
         let _ = fs::remove_dir_all(&base);
         Ok(())

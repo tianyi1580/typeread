@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
 import { HERO_THEMES, type ShowcaseTheme } from "../config/themes";
+import { ThemeBackdropCanvas } from "./ThemeBackdropCanvas";
 
 interface BeatConfig {
   theme: ShowcaseTheme;
@@ -9,152 +10,53 @@ interface BeatConfig {
   wpm: number;
   acc: string;
   versusGhostOffset?: number;
-  highlightNote: string;
 }
 
 const BEATS: BeatConfig[] = [
   {
     theme: HERO_THEMES[0], // Frosted Glass
-    modeLabel: "TYPE · LOOSE ANCHOR",
-    chapterLabel: "Chapter I · Deliberate Practice",
+    modeLabel: "Type",
+    chapterLabel: "Chapter I",
     wpm: 72,
-    acc: "98.1%",
-    highlightNote: "Frosted Glass — native translucency",
+    acc: "98%",
   },
   {
     theme: HERO_THEMES[1], // Sepia
-    modeLabel: "TYPE · 2-PAGE SPREAD",
-    chapterLabel: "Chapter IV · Meditations",
+    modeLabel: "2-Page Spread",
+    chapterLabel: "Chapter IV",
     wpm: 68,
-    acc: "97.6%",
-    highlightNote: "Sepia — warm literary paper",
+    acc: "97%",
   },
   {
     theme: HERO_THEMES[2], // Rainy Window
-    modeLabel: "FOCUS · AMBIENT RAIN",
-    chapterLabel: "Chapter VII · Late Night Reading",
+    modeLabel: "Rainy Window",
+    chapterLabel: "Chapter VII",
     wpm: 74,
-    acc: "98.4%",
-    highlightNote: "Rainy Window — living raindrop canvas",
+    acc: "98%",
   },
   {
     theme: HERO_THEMES[3], // Winter Night
-    modeLabel: "FOCUS · EVERFROST",
-    chapterLabel: "Chapter IX · Quiet Cadence",
+    modeLabel: "Winter Night",
+    chapterLabel: "Chapter IX",
     wpm: 71,
-    acc: "97.9%",
-    highlightNote: "Winter Night — drifting snowfall",
+    acc: "98%",
   },
   {
     theme: HERO_THEMES[4], // Catppuccin + Versus Ghost Caret
-    modeLabel: "VERSUS · 75 WPM BOT",
-    chapterLabel: "Chapter XII · Pace Challenge",
+    modeLabel: "Versus · 75 WPM",
+    chapterLabel: "Chapter XII",
     wpm: 76,
-    acc: "98.2%",
+    acc: "98%",
     versusGhostOffset: 8,
-    highlightNote: "Catppuccin — race a pace-bot ghost caret",
   },
 ];
 
 const SHOWCASE_PASSAGE =
-  "TypeRead turns passive reading into measurable, repeatable practice. Import your own book, choose a chapter, and flow through every sentence—without friction breaking your rhythm.";
+  "Open a book you actually want to read. Type through a chapter at your own pace, make a mistake without getting stuck, and pick up right where you left off tomorrow.";
 
-// Deliberate subtle typo indices in "repeatable" (indices 47-56) to demonstrate non-blocking loose anchor
-const TYPO_START = 50;
-const TYPO_END = 52;
-
-interface AmbientCanvasProps {
-  mode?: "rain" | "snow" | "nebula" | "satin";
-  reducedMotion: boolean;
-}
-
-function AmbientCanvas({ mode, reducedMotion }: AmbientCanvasProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  useEffect(() => {
-    if (!mode || reducedMotion) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    let rafId = 0;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-
-    resize();
-    window.addEventListener("resize", resize);
-
-    const count = mode === "rain" ? 56 : 48;
-    const particles = Array.from({ length: count }, () => ({
-      x: Math.random() * 920,
-      y: Math.random() * 440,
-      speed: mode === "rain" ? 4.2 + Math.random() * 4.2 : 0.45 + Math.random() * 0.85,
-      size: mode === "rain" ? 11 + Math.random() * 14 : 1 + Math.random() * 2,
-      alpha: 0.16 + Math.random() * 0.48,
-      drift: (Math.random() - 0.5) * 0.45,
-    }));
-
-    const render = () => {
-      const w = canvas.width / dpr;
-      const h = canvas.height / dpr;
-      ctx.clearRect(0, 0, w, h);
-
-      for (const p of particles) {
-        if (mode === "rain") {
-          ctx.strokeStyle = `rgba(186, 224, 230, ${p.alpha * 0.5})`;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x - 2.4, p.y + p.size);
-          ctx.stroke();
-          p.x -= 0.7;
-          p.y += p.speed;
-          if (p.y > h + 12) {
-            p.y = -20;
-            p.x = Math.random() * (w + 70);
-          }
-        } else {
-          ctx.fillStyle = `rgba(224, 242, 254, ${p.alpha * 0.75})`;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-          ctx.fill();
-          p.x += p.drift;
-          p.y += p.speed;
-          if (p.y > h + 8) {
-            p.y = -6;
-            p.x = Math.random() * w;
-          }
-        }
-      }
-
-      rafId = window.requestAnimationFrame(render);
-    };
-
-    rafId = window.requestAnimationFrame(render);
-
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener("resize", resize);
-    };
-  }, [mode, reducedMotion]);
-
-  if (!mode || reducedMotion) return null;
-
-  return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-0 h-full w-full opacity-90"
-    />
-  );
-}
+// Subtle typo highlight in "mistake" to show non-blocking flow
+const TYPO_START = 92;
+const TYPO_END = 94;
 
 interface ChoreographedWindowProps {
   onBeatChange?: (accentHex: string) => void;
@@ -165,7 +67,7 @@ export function ChoreographedWindow({ onBeatChange }: ChoreographedWindowProps) 
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [beatIndex, setBeatIndex] = useState(0);
-  const [typedLength, setTypedLength] = useState(64);
+  const [typedLength, setTypedLength] = useState(72);
   const [pausedUntil, setPausedUntil] = useState(0);
 
   const { scrollYProgress } = useScroll({
@@ -173,8 +75,8 @@ export function ChoreographedWindow({ onBeatChange }: ChoreographedWindowProps) 
     offset: ["start end", "center center"],
   });
 
-  const rotateX = useTransform(scrollYProgress, [0, 1], prefersReducedMotion ? [0, 0] : [5, 0]);
-  const scale = useTransform(scrollYProgress, [0, 1], prefersReducedMotion ? [1, 1] : [0.975, 1]);
+  const rotateX = useTransform(scrollYProgress, [0, 1], prefersReducedMotion ? [0, 0] : [4, 0]);
+  const scale = useTransform(scrollYProgress, [0, 1], prefersReducedMotion ? [1, 1] : [0.98, 1]);
 
   const beat = BEATS[beatIndex];
   const { theme } = beat;
@@ -183,32 +85,25 @@ export function ChoreographedWindow({ onBeatChange }: ChoreographedWindowProps) 
     onBeatChange?.(theme.accent);
   }, [theme.accent, onBeatChange]);
 
-  // Smooth auto-typing choreographer
   useEffect(() => {
     if (prefersReducedMotion) return;
     let tick = 0;
 
     const timer = window.setInterval(() => {
       tick += 1;
-      setTypedLength((prev) => {
-        if (prev >= SHOWCASE_PASSAGE.length) {
-          return 22;
-        }
-        return prev + 1;
-      });
+      setTypedLength((prev) => (prev >= SHOWCASE_PASSAGE.length ? 24 : prev + 1));
 
       if (tick % 44 === 0 && Date.now() > pausedUntil) {
         setBeatIndex((prev) => (prev + 1) % BEATS.length);
       }
-    }, 92);
+    }, 94);
 
     return () => window.clearInterval(timer);
   }, [prefersReducedMotion, pausedUntil]);
 
   const handleSelectBeat = (idx: number) => {
     setBeatIndex(idx);
-    // Pause auto-cycling briefly so the user can admire the theme they clicked
-    setPausedUntil(Date.now() + 7500);
+    setPausedUntil(Date.now() + 8000);
   };
 
   const ghostIndex = beat.versusGhostOffset
@@ -220,10 +115,9 @@ export function ChoreographedWindow({ onBeatChange }: ChoreographedWindowProps) 
 
   return (
     <div ref={containerRef} className="relative mx-auto mt-12 max-w-4xl [perspective:1400px]">
-      {/* Soft ambient aura beneath window */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -inset-x-6 -bottom-8 -top-6 rounded-[36px] opacity-35 blur-3xl transition-colors duration-700"
+        className="pointer-events-none absolute -inset-x-6 -bottom-8 -top-6 rounded-[36px] opacity-30 blur-3xl transition-colors duration-700"
         style={{
           background: `radial-gradient(60% 55% at 50% 45%, ${theme.accent}33 0%, transparent 72%)`,
         }}
@@ -237,12 +131,11 @@ export function ChoreographedWindow({ onBeatChange }: ChoreographedWindowProps) 
           borderColor: theme.border,
           color: theme.text,
         }}
-        transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
       >
-        {/* Optional living weather canvas (Rainy Window / Winter Night) */}
-        <AmbientCanvas mode={theme.animated} reducedMotion={prefersReducedMotion} />
+        <ThemeBackdropCanvas mode={theme.animated} />
 
-        {/* Native Titlebar mirroring src/components/Titlebar.tsx */}
+        {/* Native Titlebar */}
         <div
           className="relative z-10 flex h-10 items-center justify-between border-b px-4 backdrop-blur-md transition-colors duration-700"
           style={{
@@ -259,7 +152,7 @@ export function ChoreographedWindow({ onBeatChange }: ChoreographedWindowProps) 
           </div>
 
           <span
-            className="text-[10px] font-semibold uppercase tracking-[0.24em] opacity-65"
+            className="text-[10px] font-semibold uppercase tracking-[0.22em] opacity-65"
             style={{ color: theme.textMuted }}
           >
             TypeRead
@@ -275,43 +168,34 @@ export function ChoreographedWindow({ onBeatChange }: ChoreographedWindowProps) 
           </div>
         </div>
 
-        {/* Main Frosted Reader Stage */}
+        {/* Reader Stage */}
         <div className="relative z-10 px-6 py-7 sm:px-10 sm:py-9">
-          {/* Chapter & Mode Header */}
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2" style={{ color: theme.textMuted }}>
-              <span className="font-medium" style={{ color: theme.text }}>
-                {beat.chapterLabel}
-              </span>
-              <span className="opacity-40">·</span>
-              <span className="hidden sm:inline">Local EPUB</span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span
-                className="rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium tracking-wider"
-                style={{
-                  borderColor: theme.border,
-                  backgroundColor: theme.isLight
-                    ? "rgba(111, 78, 55, 0.08)"
-                    : "rgba(255, 255, 255, 0.05)",
-                  color: theme.accent,
-                }}
-              >
-                {beat.modeLabel}
-              </span>
-            </div>
+          <div className="mb-4 flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium" style={{ color: theme.text }}>
+              {beat.chapterLabel}
+            </span>
+            <span
+              className="rounded-full border px-2.5 py-0.5 font-mono text-[10px]"
+              style={{
+                borderColor: theme.border,
+                backgroundColor: theme.isLight
+                  ? "rgba(111, 78, 55, 0.08)"
+                  : "rgba(255, 255, 255, 0.05)",
+                color: theme.accent,
+              }}
+            >
+              {beat.modeLabel}
+            </span>
           </div>
 
-          {/* Typing Prose Surface */}
           <div
-            className="rounded-2xl border p-5 sm:p-7 backdrop-blur-xl transition-colors duration-700"
+            className="rounded-2xl border p-5 backdrop-blur-xl transition-colors duration-700 sm:p-7"
             style={{
               backgroundColor: theme.panel,
               borderColor: theme.border,
             }}
           >
-            <p className="min-h-[110px] font-mono text-[15px] leading-[1.9] tracking-[-0.012em] sm:min-h-[104px] sm:text-[17px]">
+            <p className="min-h-[104px] font-mono text-[15px] leading-[1.9] tracking-[-0.012em] sm:text-[17px]">
               {SHOWCASE_PASSAGE.split("").map((char, idx) => {
                 const isTyped = idx < typedLength;
                 const isCaret = idx === typedLength;
@@ -357,8 +241,7 @@ export function ChoreographedWindow({ onBeatChange }: ChoreographedWindowProps) 
               })}
             </p>
 
-            {/* Subtle Chapter Progress Hairline */}
-            <div className="mt-6 flex items-center justify-between gap-4">
+            <div className="mt-6 flex items-center gap-4">
               <div
                 className="h-1 flex-1 overflow-hidden rounded-full"
                 style={{
@@ -379,47 +262,40 @@ export function ChoreographedWindow({ onBeatChange }: ChoreographedWindowProps) 
                 className="font-mono text-[10px] tabular-nums"
                 style={{ color: theme.textMuted }}
               >
-                {progressPct}% · Auto-saved
+                {progressPct}%
               </span>
             </div>
           </div>
 
-          {/* Bottom Choreography Beat Selector */}
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-[11px]" style={{ color: theme.textMuted }}>
-              <span
-                className="h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: theme.accent }}
-              />
-              <span>{beat.highlightNote}</span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Preview themes">
-              {BEATS.map((b, idx) => {
-                const active = idx === beatIndex;
-                return (
-                  <button
-                    key={b.theme.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleSelectBeat(idx)}
-                    className="rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all"
-                    style={{
-                      borderColor: active ? theme.accent : theme.border,
-                      backgroundColor: active
-                        ? theme.isLight
-                          ? "rgba(158, 87, 34, 0.12)"
-                          : "rgba(255, 255, 255, 0.10)"
-                        : "transparent",
-                      color: active ? theme.text : theme.textMuted,
-                    }}
-                  >
-                    {b.theme.name}
-                  </button>
-                );
-              })}
-            </div>
+          <div
+            className="mt-5 flex flex-wrap items-center justify-center gap-1.5"
+            role="tablist"
+            aria-label="Preview themes"
+          >
+            {BEATS.map((b, idx) => {
+              const active = idx === beatIndex;
+              return (
+                <button
+                  key={b.theme.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleSelectBeat(idx)}
+                  className="rounded-full border px-3 py-1 text-[11px] font-medium transition-all"
+                  style={{
+                    borderColor: active ? theme.accent : theme.border,
+                    backgroundColor: active
+                      ? theme.isLight
+                        ? "rgba(158, 87, 34, 0.12)"
+                        : "rgba(255, 255, 255, 0.10)"
+                      : "transparent",
+                    color: active ? theme.text : theme.textMuted,
+                  }}
+                >
+                  {b.theme.name}
+                </button>
+              );
+            })}
           </div>
         </div>
       </motion.div>

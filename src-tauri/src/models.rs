@@ -344,3 +344,36 @@ pub struct ParsedImport {
     pub chapters: Vec<BookChapter>,
 }
 
+/// Metadata for a curated public-domain book entry in the remote catalog.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogBook {
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    pub form: String,
+    pub genre: String,
+    pub language: String,
+    pub year: i32,
+    pub description: String,
+    pub source: String,
+    pub filename: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub word_count: u64,
+    pub char_count: u64,
+    pub chapter_count: u32,
+}
+
+/// Remote public-domain catalog manifest.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogManifest {
+    pub version: u32,
+    pub generated_at: String,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    pub books: Vec<CatalogBook>,
+}
+

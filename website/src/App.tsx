@@ -8,7 +8,6 @@ import { Hero } from "./components/Hero";
 import { InstallDrawer } from "./components/InstallDrawer";
 import { Navbar } from "./components/Navbar";
 import { ThemesShowcase } from "./components/ThemesShowcase";
-import { TrustBar } from "./components/TrustBar";
 import { useLatestRelease } from "./hooks/useLatestRelease";
 import { usePlatform } from "./hooks/usePlatform";
 
@@ -32,21 +31,12 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="dot-field min-h-screen bg-[#09090b] text-[#f4f4f5]">
-        <Navbar
-          platform={platform}
-          version={release.version}
-          onOpenInstall={handleOpenInstall}
-        />
+        <Navbar />
 
         <main>
-          <Hero
-            platform={platform}
-            release={release}
-            onOpenInstall={handleOpenInstall}
-          />
+          <Hero platform={platform} onOpenInstall={handleOpenInstall} />
           <BentoGrid />
           <ThemesShowcase />
-          <TrustBar />
           <DownloadSection
             release={release}
             onTriggerWindowsDownload={handleTriggerWindowsDownload}

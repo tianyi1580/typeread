@@ -40,6 +40,7 @@ interface LibraryViewProps {
   onClearSearch: () => void;
   themeName: ThemeName;
   onImportBooks: () => void;
+  onBrowseCatalog: () => void;
   onOpenBook: (bookId: number, mode?: "type" | "read") => void;
   onRenameBook: (bookId: number, title: string) => Promise<void>;
   onUpdateCover: (bookId: number, imageDataBase64: string) => Promise<void>;
@@ -59,6 +60,7 @@ export function LibraryView({
   onClearSearch,
   themeName,
   onImportBooks,
+  onBrowseCatalog,
   onOpenBook,
   onRenameBook,
   onUpdateCover,
@@ -343,6 +345,15 @@ export function LibraryView({
             </div>
 
             <Button
+              variant="secondary"
+              onClick={onBrowseCatalog}
+              className="h-9 gap-2 px-4 text-xs font-semibold"
+            >
+              <BookOpenIcon size={14} />
+              Browse Classics
+            </Button>
+
+            <Button
               id="tutorial-import-btn"
               onClick={onImportBooks}
               disabled={!desktopReady}
@@ -381,6 +392,7 @@ export function LibraryView({
             draggingFiles={draggingFiles}
             desktopReady={desktopReady}
             onImportBooks={onImportBooks}
+            onBrowseCatalog={onBrowseCatalog}
             onShowTips={() => setShowTips(true)}
           />
         ) : displayedBooks.length === 0 && uniquePendingImports.length === 0 ? (
@@ -637,7 +649,7 @@ export function LibraryView({
         )}
       </div>
 
-      {showTips && <LibraryTipsModal onClose={() => setShowTips(false)} />}
+      {showTips && <LibraryTipsModal onClose={() => setShowTips(false)} onBrowseCatalog={onBrowseCatalog} />}
 
       <Modal
         isOpen={Boolean(editingBook)}
@@ -977,7 +989,7 @@ function BookMenuDropdown({
   );
 }
 
-function LibraryTipsModal({ onClose }: { onClose: () => void }) {
+function LibraryTipsModal({ onClose, onBrowseCatalog }: { onClose: () => void; onBrowseCatalog: () => void }) {
   const [expandedSection, setExpandedSection] = useState<string | null>("resources");
 
   const toggleSection = (id: string) => {
@@ -1049,6 +1061,26 @@ function LibraryTipsModal({ onClose }: { onClose: () => void }) {
             isOpen={expandedSection === "resources"}
             onToggle={() => toggleSection("resources")}
           >
+            <div className="mb-3 rounded-2xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-[var(--text)]">Browse Free Classics in TypeRead</p>
+                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                    Download curated public-domain EPUBs directly inside the app with one click.
+                  </p>
+                </div>
+                <Button
+                  onClick={() => {
+                    onClose();
+                    onBrowseCatalog();
+                  }}
+                  className="h-8 shrink-0 gap-1.5 px-3.5 text-xs font-semibold"
+                >
+                  <BookOpenIcon size={13} />
+                  Browse Classics
+                </Button>
+              </div>
+            </div>
             <ul className="space-y-3 text-sm">
               {[
                 {
@@ -1184,11 +1216,13 @@ function EmptyLibraryState({
   draggingFiles,
   desktopReady,
   onImportBooks,
+  onBrowseCatalog,
   onShowTips,
 }: {
   draggingFiles: boolean;
   desktopReady: boolean;
   onImportBooks: () => void;
+  onBrowseCatalog: () => void;
   onShowTips: () => void;
 }) {
   return (
@@ -1209,6 +1243,10 @@ function EmptyLibraryState({
         <Button id="tutorial-import-empty-btn" onClick={onImportBooks} disabled={!desktopReady} className="gap-2 px-5">
           <UploadIcon size={15} />
           Choose Files
+        </Button>
+        <Button variant="secondary" onClick={onBrowseCatalog} className="gap-2 px-4">
+          <BookOpenIcon size={15} />
+          Browse Free Classics
         </Button>
         <Button variant="secondary" onClick={onShowTips} className="gap-2 px-4">
           <HelpCircleIcon size={15} />

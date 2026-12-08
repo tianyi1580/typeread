@@ -7,15 +7,12 @@ interface FooterProps {
 
 export function Footer({ release }: FooterProps) {
   return (
-    <footer className="border-t border-white/[0.06] py-10">
-      <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-5 px-5 text-xs text-zinc-500 sm:flex-row sm:px-8">
+    <footer className="border-t border-white/[0.06] py-9">
+      <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-4 px-5 text-xs text-zinc-500 sm:flex-row sm:px-8">
         <div className="flex items-center gap-2.5">
-          <TypeReadMark className="h-6 w-6" />
+          <TypeReadMark className="h-5 w-5" />
           <span className="font-medium text-zinc-300">TypeRead</span>
-          <span className="text-zinc-700">·</span>
           <span className="font-mono text-[11px]">v{release.version}</span>
-          <span className="hidden text-zinc-700 sm:inline">·</span>
-          <span className="hidden sm:inline">Local-first reading &amp; typing practice</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-5">
@@ -25,7 +22,7 @@ export function Footer({ release }: FooterProps) {
             rel="noreferrer"
             className="transition-colors hover:text-zinc-200"
           >
-            Changelog
+            Releases
           </a>
           <a
             href={`${RELEASE_CONFIG.repoUrl}/blob/main/LICENSE`}
@@ -33,7 +30,7 @@ export function Footer({ release }: FooterProps) {
             rel="noreferrer"
             className="transition-colors hover:text-zinc-200"
           >
-            MIT License
+            License
           </a>
           <a
             href={RELEASE_CONFIG.repoUrl}
