@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { achievementDefinitions, type AchievementDefinition } from "../lib/achievements";
+import { achievementPayload, achievementProgressPayload, type ShareCardPayload } from "../lib/share/payloads";
 import type { AchievementAward, AnalyticsSummary } from "../types";
 import { Card } from "./ui/card";
 import { InfoTooltip, InfoIcon } from "./ui/InfoTooltip";
-import { CheckIcon, TrophyIcon } from "./ui/icons";
+import { CheckIcon, ShareIcon, TrophyIcon } from "./ui/icons";
 import { cn } from "../lib/utils";
 
 type CategoryFilter = "all" | AchievementDefinition["category"];
@@ -11,9 +12,11 @@ type CategoryFilter = "all" | AchievementDefinition["category"];
 interface AchievementsViewProps {
   earnedAwards: AchievementAward[];
   analytics?: AnalyticsSummary | null;
+  /** Opens the share card for an achievement or overall progress. */
+  onShare?: (payload: ShareCardPayload) => void;
 }
 
-export function AchievementsView({ earnedAwards, analytics }: AchievementsViewProps) {
+export function AchievementsView({ earnedAwards, analytics, onShare }: AchievementsViewProps) {
   const [category, setCategory] = useState<CategoryFilter>("all");
   const earnedMap = useMemo(() => new Map(earnedAwards.map((award) => [award.key, award.earnedAt])), [earnedAwards]);
 
@@ -117,6 +120,16 @@ export function AchievementsView({ earnedAwards, analytics }: AchievementsViewPr
                 style={{ width: `${completionPct}%` }}
               />
             </div>
+            {onShare && earnedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onShare(achievementProgressPayload(earnedAwards))}
+                className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-muted)] transition hover:text-[var(--accent)]"
+              >
+                <ShareIcon size={13} />
+                Share progress
+              </button>
+            )}
           </div>
         </div>
       </Card>
@@ -189,6 +202,20 @@ export function AchievementsView({ earnedAwards, analytics }: AchievementsViewPr
               <div className="mt-5 rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] px-4 py-3">
                 <div className="flex items-center justify-between text-xs font-medium">
                   <span className={earnedAt ? "text-[var(--text)]" : "text-[var(--text-muted)]"}>{progress.label}</span>
+                  {earnedAt && onShare && (
+                    <button
+                      type="button"
+                      aria-label={`Share ${achievement.name}`}
+                      title="Share"
+                      onClick={() =>
+                        onShare(achievementPayload(achievement, earnedAt, earnedCount, totalCount))
+                      }
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold text-[var(--text-muted)] transition hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                    >
+                      <ShareIcon size={13} />
+                      Share
+                    </button>
+                  )}
                 </div>
                 {!earnedAt && (
                   <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--panel)]">

@@ -6,7 +6,9 @@ import type { SessionSummaryResponse, VersusRaceResult, WpmSample } from "../typ
 import { Button } from "./ui/button";
 import { isTopModalElement, Modal } from "./ui/modal";
 import { InfoTooltip } from "./ui/InfoTooltip";
-import { CheckIcon, CloseIcon, RotateCcwIcon, TrophyIcon } from "./ui/icons";
+import { CheckIcon, CloseIcon, RotateCcwIcon, ShareIcon, TrophyIcon } from "./ui/icons";
+import { ShareCardModal } from "./ShareCardModal";
+import { sessionPayload, type ShareCardPayload } from "../lib/share/payloads";
 import { motion, animate } from "framer-motion";
 import confetti from "canvas-confetti";
 
@@ -70,6 +72,7 @@ export function SessionSummaryModal({
   onRestart,
 }: SessionSummaryModalProps) {
   const [activeMetric, setActiveMetric] = useState<"wpm" | "accuracy">("wpm");
+  const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
   const panelContainerRef = useRef<HTMLDivElement>(null);
   const effectiveEffects = useEffectiveEffects();
   const isTypeTest = summary?.sessionPoint.source === "type-test";
@@ -138,6 +141,11 @@ export function SessionSummaryModal({
         return;
       }
       const mod = event.metaKey || event.ctrlKey;
+      if (mod && event.shiftKey && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        setSharePayload(sessionPayload(summary, versusResult));
+        return;
+      }
       if (event.key === "Enter" && !mod && !(event.target instanceof HTMLButtonElement)) {
         event.preventDefault();
         onClose();
@@ -152,7 +160,7 @@ export function SessionSummaryModal({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, onRestart, summary]);
+  }, [onClose, onRestart, summary, versusResult]);
 
   const graphPoints = useMemo(() => {
     if (!summary?.deepAnalytics) return [];
@@ -197,6 +205,11 @@ export function SessionSummaryModal({
         <h2 id="session-summary-title" className="mt-2 text-3xl font-bold tracking-tight text-[var(--text)]">
           {leveledUp ? `Level ${summary.levelAfter} Reached!` : "Performance Report"}
         </h2>
+        {!isTypeTest && summary.sessionPoint?.title && (
+          <p className="mx-auto mt-1.5 max-w-xl truncate text-sm font-medium text-[var(--text-muted)]">
+            {summary.sessionPoint.title}
+          </p>
+        )}
       </div>
 
       {/* Versus Race Outcome Banner */}
@@ -395,9 +408,19 @@ export function SessionSummaryModal({
               <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">⌘R</kbd> for new test
             </>
           )}
+          {" · "}
+          <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">⌘⇧S</kbd> to share
         </p>
 
         <div className="flex w-full items-center justify-end gap-3 sm:w-auto">
+          <Button
+            variant="ghost"
+            onClick={() => setSharePayload(sessionPayload(summary, versusResult))}
+            className="h-11 gap-2 px-4 font-semibold"
+          >
+            <ShareIcon size={15} />
+            Share
+          </Button>
           {onRestart && (
             <Button
               variant="secondary"
@@ -417,6 +440,7 @@ export function SessionSummaryModal({
         </div>
       </div>
       </div>
+      <ShareCardModal payload={sharePayload} onClose={() => setSharePayload(null)} />
     </Modal>
   );
 }

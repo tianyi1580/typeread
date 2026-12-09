@@ -1,5 +1,8 @@
 import type { ProfileProgress, UnlockState } from "../types";
 
+/** Type-progress ratio at which a book counts as finished. */
+export const BOOK_COMPLETE_THRESHOLD = 0.995;
+
 export const LEVEL_REWARDS = [
   { level: 2, label: "Custom correct colors unlocked" },
   { level: 5, label: "Smooth caret unlocked" },

@@ -21,6 +21,7 @@ import { triggerOnboardingReplay } from "./OnboardingTutorial";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../store/app-store";
 import { DEFAULT_THEME_NAME, themeMap } from "../theme";
+import { BOOK_COMPLETE_THRESHOLD } from "../lib/progression";
 import { cn } from "../lib/utils";
 import type { BookRecord, ThemeName } from "../types";
 
@@ -46,6 +47,8 @@ interface LibraryViewProps {
   onUpdateCover: (bookId: number, imageDataBase64: string) => Promise<void>;
   onTogglePinned: (bookId: number, pinned: boolean) => Promise<void>;
   onDeleteBook: (bookId: number) => Promise<void>;
+  /** Opens the share card for a completed book. */
+  onShareBook?: (book: BookRecord) => void;
 }
 
 export function LibraryView({
@@ -66,6 +69,7 @@ export function LibraryView({
   onUpdateCover,
   onTogglePinned,
   onDeleteBook,
+  onShareBook,
 }: LibraryViewProps) {
   const [menuBookId, setMenuBookId] = useState<number | null>(null);
   const [showTips, setShowTips] = useState(false);
@@ -124,7 +128,7 @@ export function LibraryView({
     }
     const inProgress = books.find((b) => {
       const p = progressForBook(b, "type");
-      return p > 0 && p < 0.995;
+      return p > 0 && p < BOOK_COMPLETE_THRESHOLD;
     });
     return inProgress ?? books[0];
   }, [books, currentBookId]);
@@ -136,7 +140,7 @@ export function LibraryView({
     for (const book of books) {
       if (book.pinned) pinned += 1;
       const p = Math.max(progressForBook(book, "type"), progressForBook(book, "read"));
-      if (p >= 0.995) completed += 1;
+      if (p >= BOOK_COMPLETE_THRESHOLD) completed += 1;
       else if (p > 0) inProgress += 1;
     }
     return { all: books.length, pinned, inProgress, completed };
@@ -146,8 +150,8 @@ export function LibraryView({
     const filtered = books.filter((book) => {
       if (filter === "pinned") return book.pinned;
       const p = Math.max(progressForBook(book, "type"), progressForBook(book, "read"));
-      if (filter === "completed") return p >= 0.995;
-      if (filter === "in-progress") return p > 0 && p < 0.995;
+      if (filter === "completed") return p >= BOOK_COMPLETE_THRESHOLD;
+      if (filter === "in-progress") return p > 0 && p < BOOK_COMPLETE_THRESHOLD;
       return true;
     });
 
@@ -488,6 +492,14 @@ export function LibraryView({
                         setShowCoverManager(true);
                         setMenuBookId(null);
                       }}
+                      onShare={
+                        onShareBook && book.typeProgress >= BOOK_COMPLETE_THRESHOLD
+                          ? () => {
+                              setMenuBookId(null);
+                              onShareBook(book);
+                            }
+                          : undefined
+                      }
                       onDelete={async () => {
                         setMenuBookId(null);
                         await onDeleteBook(book.id);
@@ -580,6 +592,14 @@ export function LibraryView({
                         setShowCoverManager(true);
                         setMenuBookId(null);
                       }}
+                      onShare={
+                        onShareBook && book.typeProgress >= BOOK_COMPLETE_THRESHOLD
+                          ? () => {
+                              setMenuBookId(null);
+                              onShareBook(book);
+                            }
+                          : undefined
+                      }
                       onDelete={async () => {
                         setMenuBookId(null);
                         await onDeleteBook(book.id);
@@ -903,6 +923,7 @@ function BookMenuDropdown({
   onEditName,
   onEditCover,
   onDelete,
+  onShare,
 }: {
   book: BookRecord;
   isOpen: boolean;
@@ -914,6 +935,7 @@ function BookMenuDropdown({
   onEditName: () => void;
   onEditCover: () => void;
   onDelete: () => Promise<void>;
+  onShare?: () => void;
 }) {
   return (
     <div className="relative">
@@ -942,6 +964,16 @@ function BookMenuDropdown({
           role="menu"
           className="absolute right-0 top-10 z-30 min-w-[196px] rounded-[20px] border border-[var(--border)] bg-[var(--panel-popout)] p-1.5 shadow-2xl backdrop-blur-2xl"
         >
+          {onShare && (
+            <BookActionButton
+              onClick={(event) => {
+                event.stopPropagation();
+                onShare();
+              }}
+            >
+              Share Milestone
+            </BookActionButton>
+          )}
           <BookActionButton
             disabled={!desktopReady}
             hint={!desktopReady ? "Desktop Only" : undefined}

@@ -5,7 +5,9 @@ import {
   INTERACTION_MODES,
   KEYBOARD_LAYOUT_IDS,
   PRACTICE_WORD_BANK_TYPES,
+  PROFILE_BIO_MAX_CHARS,
   READ_FONTS,
+  USERNAME_MAX_CHARS,
   READER_MODES,
   THEME_NAMES,
   TYPE_TEST_DURATIONS,
@@ -87,7 +89,16 @@ export const defaultSettings: AppSettings = {
   errorColor: "#ed8796",
   successColor: "#a6da95",
   effectsIntensity: "full",
+  username: "",
+  profileBio: "",
 };
+
+function normalizeProfileText(value: unknown, max: number): string {
+  if (typeof value !== "string") {
+    return "";
+  }
+  return Array.from(value.trim()).slice(0, max).join("").trimEnd();
+}
 
 function isOneOf<T extends string | number>(value: unknown, allowedValues: readonly T[]): value is T {
   return allowedValues.some((allowedValue) => allowedValue === value);
@@ -130,6 +141,8 @@ function normalizeAppSettings(settings: AppSettings): AppSettings {
     effectsIntensity: isOneOf(s.effectsIntensity, EFFECTS_INTENSITIES)
       ? s.effectsIntensity
       : defaultSettings.effectsIntensity,
+    username: normalizeProfileText(s.username, USERNAME_MAX_CHARS),
+    profileBio: normalizeProfileText(s.profileBio, PROFILE_BIO_MAX_CHARS),
 
     // Numeric bounds and types
     baseFontSize: typeof s.baseFontSize === "number" && s.baseFontSize >= 8 && s.baseFontSize <= 72

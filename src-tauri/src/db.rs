@@ -16,6 +16,7 @@ use crate::models::{
     ProfileProgress, SessionContext, SessionPoint, SessionSummaryResponse, TransitionStat,
     TypingSessionInput, UnlockState,
 };
+use crate::models::{clamp_profile_text, PROFILE_BIO_MAX_CHARS, USERNAME_MAX_CHARS};
 
 /// Manages the local SQLite database for the application.
 #[derive(Clone)]
@@ -428,6 +429,8 @@ impl Database {
             "effects_intensity",
             "TEXT NOT NULL DEFAULT 'full'",
         )?;
+        ensure_column(conn, "settings", "username", "TEXT NOT NULL DEFAULT ''")?;
+        ensure_column(conn, "settings", "profile_bio", "TEXT NOT NULL DEFAULT ''")?;
 
         // Migration: Rename enter_to_skip to tab_to_skip if it exists
         let has_enter_to_skip = {
@@ -1489,7 +1492,9 @@ impl Database {
                 practice_word_bank_type,
                 error_color,
                 success_color,
-                effects_intensity
+                effects_intensity,
+                username,
+                profile_bio
             FROM settings
             WHERE id = 1
             "#,
@@ -1516,6 +1521,8 @@ impl Database {
                     error_color: row.get(17)?,
                     success_color: row.get(18)?,
                     effects_intensity: row.get(19)?,
+                    username: row.get(20)?,
+                    profile_bio: row.get(21)?,
                 })
             },
         )
@@ -1546,7 +1553,9 @@ impl Database {
                 practice_word_bank_type = ?17,
                 error_color = ?18,
                 success_color = ?19,
-                effects_intensity = ?20
+                effects_intensity = ?20,
+                username = ?21,
+                profile_bio = ?22
             WHERE id = 1
             "#,
             params![
@@ -1573,7 +1582,9 @@ impl Database {
                 settings.practice_word_bank_type.clone(),
                 settings.error_color.clone(),
                 settings.success_color.clone(),
-                settings.effects_intensity.clone()
+                settings.effects_intensity.clone(),
+                clamp_profile_text(&settings.username, USERNAME_MAX_CHARS),
+                clamp_profile_text(&settings.profile_bio, PROFILE_BIO_MAX_CHARS)
             ],
         )
         .context("failed to save settings")?;
@@ -2605,6 +2616,32 @@ mod tests {
         let preserved_db = Database::new(&db_path)?;
         assert_eq!(preserved_db.get_settings()?.theme, "dracula");
 
+        Ok(())
+    }
+
+    #[test]
+    fn profile_fields_default_empty_persist_and_clamp() -> Result<()> {
+        let temp = TestDir::new("profile-fields-settings")?;
+        let db_path = temp.db_path("typeread.sqlite");
+
+        let db = Database::new(&db_path)?;
+        let mut settings = db.get_settings()?;
+        assert_eq!(settings.username, "");
+        assert_eq!(settings.profile_bio, "");
+
+        settings.username = format!("  {}  ", "u".repeat(50));
+        settings.profile_bio = "\u{201C}So it goes.\u{201D} \u{2014} Vonnegut".to_string();
+        let saved = db.save_settings(&settings)?;
+        assert_eq!(saved.username.chars().count(), crate::models::USERNAME_MAX_CHARS);
+
+        let reopened = Database::new(&db_path)?;
+        let reloaded = reopened.get_settings()?;
+        assert_eq!(reloaded.username, "u".repeat(crate::models::USERNAME_MAX_CHARS));
+        assert_eq!(reloaded.profile_bio, "\u{201C}So it goes.\u{201D} \u{2014} Vonnegut");
+
+        settings.profile_bio = "\u{00E9}".repeat(400);
+        let clamped = db.save_settings(&settings)?;
+        assert_eq!(clamped.profile_bio.chars().count(), crate::models::PROFILE_BIO_MAX_CHARS);
         Ok(())
     }
 

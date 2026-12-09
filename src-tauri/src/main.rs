@@ -372,6 +372,58 @@ async fn save_settings(
     .map_err(|e| e.to_string())?
 }
 
+/// Strips characters that are invalid in file names across platforms.
+fn sanitize_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    let base = if trimmed.is_empty() { "typeread-share" } else { trimmed };
+    if base.to_ascii_lowercase().ends_with(".png") {
+        base.to_string()
+    } else {
+        format!("{base}.png")
+    }
+}
+
+/// Decodes a base64 PNG and validates its signature.
+fn decode_share_png(image_base64: &str) -> Result<Vec<u8>, String> {
+    use base64::{engine::general_purpose, Engine as _};
+    let payload = image_base64
+        .split_once(',')
+        .map(|(_, data)| data)
+        .unwrap_or(image_base64);
+    let bytes = general_purpose::STANDARD
+        .decode(payload.trim())
+        .map_err(|e| format!("Invalid image data: {e}"))?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("Invalid PNG data".to_string());
+    }
+    Ok(bytes)
+}
+
+/// Opens a native save dialog and writes a share card PNG. Returns false if cancelled.
+#[tauri::command]
+async fn save_share_image(image_base64: String, default_name: String) -> Result<bool, String> {
+    let bytes = decode_share_png(&image_base64)?;
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("PNG Image", &["png"])
+        .set_file_name(sanitize_file_name(&default_name))
+        .save_file()
+    else {
+        return Ok(false);
+    };
+    tauri::async_runtime::spawn_blocking(move || fs::write(&path, bytes).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(true)
+}
+
 #[tauri::command]
 async fn export_database(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let Some(path) = rfd::FileDialog::new()
@@ -807,6 +859,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let state = prepare_state(app.handle())?;
             let use_vibrancy = state
@@ -850,7 +903,8 @@ fn main() {
             get_book_cover,
             set_window_vibrancy,
             fetch_catalog,
-            download_catalog_book
+            download_catalog_book,
+            save_share_image
         ])
         .run(tauri::generate_context!())
         .expect("failed to run application");
@@ -1119,6 +1173,26 @@ mod tests {
 
         let _ = fs::remove_dir_all(db_path.parent().unwrap_or_else(|| Path::new(".")));
         Ok(())
+    }
+
+    #[test]
+    fn share_image_helpers_sanitize_names_and_validate_png() {
+        assert_eq!(sanitize_file_name("typeread-book-2026-12-08.png"), "typeread-book-2026-12-08.png");
+        assert_eq!(sanitize_file_name("a/b:c*?"), "a-b-c--.png");
+        assert_eq!(sanitize_file_name("   "), "typeread-share.png");
+        assert_eq!(sanitize_file_name("card.PNG"), "card.PNG");
+
+        use base64::{engine::general_purpose, Engine as _};
+        let png = b"\x89PNG\r\n\x1a\nrest-of-file".to_vec();
+        let encoded = general_purpose::STANDARD.encode(&png);
+        assert_eq!(decode_share_png(&encoded).unwrap(), png);
+        assert_eq!(
+            decode_share_png(&format!("data:image/png;base64,{encoded}")).unwrap(),
+            png
+        );
+        let not_png = general_purpose::STANDARD.encode(b"GIF89a....");
+        assert!(decode_share_png(&not_png).is_err());
+        assert!(decode_share_png("%%%not-base64").is_err());
     }
 
     #[test]

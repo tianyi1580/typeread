@@ -34,6 +34,8 @@ interface SettingsViewProps {
   onClearSessionHistory: () => void;
   onDeleteLibrary: () => void;
   onRefresh: () => Promise<void>;
+  /** Opens the username/bio editor. */
+  onEditProfile?: () => void;
 }
 
 export function SettingsView({
@@ -48,6 +50,7 @@ export function SettingsView({
   onClearSessionHistory,
   onDeleteLibrary,
   onRefresh,
+  onEditProfile,
 }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>("appearance");
   const themeEntries = useMemo(
@@ -560,7 +563,20 @@ export function SettingsView({
           <div className="space-y-8">
             <SectionTitle title="Data & Storage" description="Back up your local SQLite database, replay the tour, or reset history." />
 
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 md:grid-cols-2">
+              {onEditProfile && (
+                <StorageCard
+                  title="Profile & Bio"
+                  description={
+                    settings.username || settings.profileBio
+                      ? `Shown on your shareable Typing Passport${settings.username ? ` as ${settings.username}` : ""}.`
+                      : "Add a username and a short bio or favorite quote for your shareable Typing Passport."
+                  }
+                  actionLabel="Edit Profile"
+                  disabled={false}
+                  onAction={onEditProfile}
+                />
+              )}
               <StorageCard
                 title="Export Backup"
                 description="Save a complete copy of your books, progress, and typing analytics."

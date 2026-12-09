@@ -28,6 +28,8 @@ export const demoSettings: AppSettings = {
   errorColor: "#ed8796",
   successColor: "#a6da95",
   effectsIntensity: "full",
+  username: "",
+  profileBio: "",
 };
 
 const demoText = `Chapter One

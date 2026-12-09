@@ -230,7 +230,16 @@ export interface AppSettings {
   errorColor: string;
   successColor: string;
   effectsIntensity: EffectsIntensity;
+  /** Optional public username shown on the Typing Passport. */
+  username: string;
+  /** Optional short bio or favorite quote shown on the Typing Passport. */
+  profileBio: string;
 }
+
+/** Maximum characters for a profile username (mirrors the Rust backend). */
+export const USERNAME_MAX_CHARS = 32;
+/** Maximum characters for a profile bio / favorite quote (mirrors the Rust backend). */
+export const PROFILE_BIO_MAX_CHARS = 220;
 
 /**
  * Outcome metadata for a Versus bot race.

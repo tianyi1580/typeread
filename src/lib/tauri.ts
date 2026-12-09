@@ -1,5 +1,9 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { openUrl as tauriOpenUrl } from "@tauri-apps/plugin-opener";
+import {
+  writeImage as tauriWriteImage,
+  writeText as tauriWriteText,
+} from "@tauri-apps/plugin-clipboard-manager";
 import type {
   AnalyticsSummary,
   AppSettings,
@@ -92,4 +96,50 @@ export const api = {
       window.open(url, "_blank", "noopener,noreferrer");
     }
   },
+  /**
+   * Saves a PNG share card. On desktop this opens a native save dialog (returns false if cancelled);
+   * in the browser it triggers a download.
+   */
+  saveShareImage: async (pngBytes: Uint8Array, defaultName: string): Promise<boolean> => {
+    if (isDesktop()) {
+      return call<boolean>("save_share_image", { imageBase64: bytesToBase64(pngBytes), defaultName });
+    }
+    const url = URL.createObjectURL(new Blob([pngBytes as BlobPart], { type: "image/png" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = defaultName;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  },
+  /** Copies PNG bytes to the system clipboard as an image. */
+  copyImage: async (pngBytes: Uint8Array) => {
+    if (isDesktop()) {
+      await tauriWriteImage(pngBytes);
+      return;
+    }
+    await navigator.clipboard.write([
+      new ClipboardItem({ "image/png": new Blob([pngBytes as BlobPart], { type: "image/png" }) }),
+    ]);
+  },
+  /** Copies plain text to the system clipboard. */
+  copyText: async (text: string) => {
+    if (isDesktop()) {
+      await tauriWriteText(text);
+      return;
+    }
+    await navigator.clipboard.writeText(text);
+  },
 };
+
+/**
+ * Encodes bytes as a base64 string without blowing the call stack on large buffers.
+ */
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}

@@ -14,7 +14,7 @@ import type {
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { InfoTooltip, InfoIcon } from "./ui/InfoTooltip";
-import { BookOpenIcon, CheckIcon, KeyboardIcon, ShiftIcon, TargetIcon, TrophyIcon } from "./ui/icons";
+import { BookOpenIcon, CheckIcon, KeyboardIcon, PencilIcon, ShareIcon, ShiftIcon, TargetIcon, TrophyIcon } from "./ui/icons";
 
 const SECTION_DESCRIPTIONS = {
   profile: "Your current rank, level, XP progress, and daily 2x Rested bonus.",
@@ -134,6 +134,10 @@ interface AnalyticsViewProps {
   settings: AppSettings | null;
   onOpenTab?: (tab: ActiveTab) => void;
   onStartSmartDrill?: (keys?: string[]) => void;
+  /** Opens the username/bio editor. */
+  onEditProfile?: () => void;
+  /** Opens the Typing Passport share card. */
+  onSharePassport?: () => void;
 }
 
 export function AnalyticsView({
@@ -141,6 +145,8 @@ export function AnalyticsView({
   settings,
   onOpenTab,
   onStartSmartDrill,
+  onEditProfile,
+  onSharePassport,
 }: AnalyticsViewProps) {
   const [activeTab, setActiveTab] = useState<"session" | "lifetime" | "heatmap" | "recent">("session");
   const [sessionMetric, setSessionMetric] = useState<"wpm" | "accuracy">("wpm");
@@ -303,14 +309,66 @@ export function AnalyticsView({
                 Next Unlock: Lvl {nextReward.level} · {nextReward.label.replace(" unlocked", "")}
               </span>
             )}
+            {(onEditProfile || onSharePassport) && (
+              <div className="ml-auto flex items-center gap-1.5">
+                {onEditProfile && (
+                  <button
+                    type="button"
+                    onClick={onEditProfile}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-1 text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)]"
+                  >
+                    <PencilIcon size={12} />
+                    Edit Profile
+                  </button>
+                )}
+                {onSharePassport && (
+                  <button
+                    type="button"
+                    onClick={onSharePassport}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)] transition hover:brightness-105"
+                  >
+                    <ShareIcon size={12} />
+                    Share Passport
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <h1 className="mt-3 text-4xl font-bold tracking-tight sm:text-5xl">
-            Level {profile.level} <span className="text-[var(--accent)]">·</span> {profile.title}
+            {settings?.username ? (
+              <>
+                {settings.username} <span className="text-[var(--accent)]">·</span>{" "}
+                <span className="text-[var(--text-muted)]">Lvl {profile.level}</span>{" "}
+                <span className="text-2xl font-semibold text-[var(--text-muted)] sm:text-3xl">{profile.title}</span>
+              </>
+            ) : (
+              <>
+                Level {profile.level} <span className="text-[var(--accent)]">·</span> {profile.title}
+              </>
+            )}
           </h1>
-          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--text-muted)]">
-            Earn XP across books and practice tests. Your first 100 words every day receive a 2× Rested XP multiplier.
-          </p>
+          {settings?.profileBio ? (
+            <blockquote className="mt-3 max-w-2xl whitespace-pre-line border-l-[3px] border-[var(--accent)] pl-4 text-sm italic leading-relaxed text-[var(--text)]">
+              {settings.profileBio}
+            </blockquote>
+          ) : (
+            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--text-muted)]">
+              Earn XP across books and practice tests. Your first 100 words every day receive a 2× Rested XP multiplier.
+              {onEditProfile && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    onClick={onEditProfile}
+                    className="font-semibold text-[var(--accent)] underline-offset-2 hover:underline"
+                  >
+                    Add a bio or favorite quote
+                  </button>
+                </>
+              )}
+            </p>
+          )}
 
           <div className="mt-6">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--text-muted)]">

@@ -256,6 +256,20 @@ pub struct AppSettings {
     pub success_color: String,
     #[serde(default = "default_effects_intensity")]
     pub effects_intensity: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub profile_bio: String,
+}
+
+/// Maximum number of characters allowed for a profile username.
+pub const USERNAME_MAX_CHARS: usize = 32;
+/// Maximum number of characters allowed for a profile bio / favorite quote.
+pub const PROFILE_BIO_MAX_CHARS: usize = 220;
+
+/// Trims surrounding whitespace and clamps a string to `max` Unicode scalar values.
+pub fn clamp_profile_text(value: &str, max: usize) -> String {
+    value.trim().chars().take(max).collect::<String>().trim_end().to_string()
 }
 
 /// Definition of a keyboard layout.

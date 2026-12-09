@@ -27,11 +27,15 @@ import { demoAnalytics, demoBook, demoSettings } from "./lib/demo";
 import { api } from "./lib/tauri";
 import { cn } from "./lib/utils";
 import { applyTheme, DEFAULT_THEME_NAME, themeMap } from "./theme";
-import { unlocksForLevel } from "./lib/progression";
+import { BOOK_COMPLETE_THRESHOLD, unlocksForLevel } from "./lib/progression";
 import { defaultSettings, useAppStore } from "./store/app-store";
 import { OnboardingTutorial } from "./components/OnboardingTutorial";
 import { Titlebar } from "./components/Titlebar";
 import { useEffectiveEffects } from "./hooks/useEffectiveEffects";
+import { ShareCardModal } from "./components/ShareCardModal";
+import { ProfileEditModal } from "./components/ProfileEditModal";
+import { bookPayload, passportPayload, type ShareCardPayload } from "./lib/share/payloads";
+import { resolveKeyboardLayout } from "./lib/keyboard-layouts";
 
 const ReaderView = lazy(() => import("./components/ReaderView").then((m) => ({ default: m.ReaderView })));
 const AnalyticsView = lazy(() => import("./components/AnalyticsView").then((m) => ({ default: m.AnalyticsView })));
@@ -149,6 +153,8 @@ export default function App() {
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [vibrancyActive, setVibrancyActive] = useState(false);
   const [smartDrillNonce, setSmartDrillNonce] = useState(0);
+  const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
+  const [profileEditOpen, setProfileEditOpen] = useState(false);
   const mainScrollRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const loadBookRequestIdRef = useRef(0);
@@ -636,17 +642,20 @@ export default function App() {
     }
   }
 
-  async function handleSettingsChange(nextSettings: AppSettings) {
+  /** Applies settings optimistically and persists them. Resolves false if saving failed. */
+  async function handleSettingsChange(nextSettings: AppSettings): Promise<boolean> {
     setSettings(nextSettings);
     if (!useAppStore.getState().desktopReady) {
-      return;
+      return true;
     }
 
     try {
       const saved = await api.saveSettings(nextSettings);
       setSettings(saved);
+      return true;
     } catch (caught) {
       reportError(caught instanceof Error ? caught.message : "Failed to save settings.");
+      return false;
     }
   }
 
@@ -665,6 +674,33 @@ export default function App() {
     }
   }
 
+  const openBookShare = useCallback(async (book: BookRecord) => {
+    let coverUrl: string | null = null;
+    if (book.coverPath && api.isDesktop()) {
+      try {
+        coverUrl = await api.getBookCover(book.coverPath);
+      } catch {
+        coverUrl = null;
+      }
+    }
+    setSharePayload(bookPayload(book, useAppStore.getState().analytics, coverUrl));
+  }, []);
+
+  const openPassportShare = useCallback(() => {
+    const state = useAppStore.getState();
+    setSharePayload(passportPayload(state.analytics, state.settings, resolveKeyboardLayout(state.settings)));
+  }, []);
+
+  /** Persists the profile; throws on failure so the editor stays open with the draft intact. */
+  async function handleProfileSave(profile: { username: string; profileBio: string }) {
+    const current = useAppStore.getState().settings;
+    const saved = await handleSettingsChange({ ...current, ...profile });
+    if (!saved) {
+      throw new Error("Failed to save profile.");
+    }
+    pushToast({ variant: "success", title: "Profile updated", durationMs: 2000 });
+  }
+
   const handleProgress = useCallback(
     async (bookId: number, currentIndex: number, currentChapter: number, progress?: number) => {
       const state = useAppStore.getState();
@@ -675,6 +711,25 @@ export default function App() {
 
       const existingBook = state.books.find((b) => b.id === bookId);
       const nextBookProgress = progress ?? existingBook?.typeProgress ?? 0;
+      if (
+        existingBook &&
+        existingBook.typeProgress < BOOK_COMPLETE_THRESHOLD &&
+        nextBookProgress >= BOOK_COMPLETE_THRESHOLD
+      ) {
+        const finishedBook = { ...existingBook, typeProgress: nextBookProgress };
+        pushToast({
+          id: `book-complete-${bookId}`,
+          variant: "success",
+          title: `You finished typing ${existingBook.title}!`,
+          description: "Celebrate it with a shareable milestone card.",
+          actionLabel: "Share",
+          onAction: () => {
+            const latest = useAppStore.getState().books.find((b) => b.id === bookId) ?? finishedBook;
+            void openBookShare(latest);
+          },
+          durationMs: 12000,
+        });
+      }
       if (
         existingBook &&
         (existingBook.currentIndex !== currentIndex ||
@@ -721,7 +776,7 @@ export default function App() {
         reportError(caught instanceof Error ? caught.message : "Failed to save progress.");
       }
     },
-    [reportError, setBooks, setChapterProgress, setCurrentBook],
+    [openBookShare, pushToast, reportError, setBooks, setChapterProgress, setCurrentBook],
   );
 
   const handleReadProgress = useCallback(
@@ -1071,6 +1126,7 @@ export default function App() {
               onUpdateCover={handleUpdateCover}
               onTogglePinned={handleTogglePinned}
               onDeleteBook={handleDeleteBook}
+              onShareBook={(book) => void openBookShare(book)}
             />
           )}
 
@@ -1081,11 +1137,17 @@ export default function App() {
                 settings={settings}
                 onOpenTab={setActiveTab}
                 onStartSmartDrill={handleStartSmartDrill}
+                onEditProfile={() => setProfileEditOpen(true)}
+                onSharePassport={openPassportShare}
               />
             )}
 
             {activeTab === "achievements" && (
-              <AchievementsView earnedAwards={analytics?.achievements ?? []} analytics={analytics} />
+              <AchievementsView
+                earnedAwards={analytics?.achievements ?? []}
+                analytics={analytics}
+                onShare={setSharePayload}
+              />
             )}
 
             {activeTab === "type-test" && settings && (
@@ -1187,6 +1249,7 @@ export default function App() {
             onClearSessionHistory={() => void handleClearSessionHistory()}
             onDeleteLibrary={() => void handleDeleteLibrary()}
             onRefresh={() => refreshAll()}
+            onEditProfile={() => setProfileEditOpen(true)}
           />
         </Suspense>
       )}
@@ -1242,6 +1305,16 @@ export default function App() {
           isLoading={!!busyAction}
         />
       )}
+
+      <ProfileEditModal
+        isOpen={profileEditOpen}
+        username={settings?.username ?? ""}
+        bio={settings?.profileBio ?? ""}
+        onClose={() => setProfileEditOpen(false)}
+        onSave={handleProfileSave}
+      />
+
+      <ShareCardModal payload={sharePayload} onClose={() => setSharePayload(null)} />
 
       <ToastViewport />
       <OnboardingTutorial />

@@ -330,6 +330,10 @@ const readFontFamilyMap: Record<ReadFont, string> = {
   inter: '"Inter Variable", "Inter"',
 };
 
+export function resolveMonoFontStack(font: AppFont) {
+  return `${fontFamilyMap[font] ?? fontFamilyMap["jetbrains-mono"]}, ui-monospace, monospace`;
+}
+
 export function resolveReaderFontStack(settings: AppSettings) {
   const isReadMode = settings.interactionMode === "read";
   const family = isReadMode
