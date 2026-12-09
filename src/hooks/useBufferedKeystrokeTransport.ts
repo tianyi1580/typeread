@@ -97,15 +97,17 @@ export function buildLocalSessionSummary(
   for (let i = 0; i < typingEvents.length; i += 1) {
     const ev = typingEvents[i];
     const exp = ev.expected ?? "";
-    if (exp) {
-      const entry = keyAccMap.get(exp) ?? { correct: 0, total: 0 };
+    if ([...exp].length === 1 && ev.char && [...ev.char].length === 1) {
+      const expectedKey = exp.toLowerCase();
+      const correct = ev.isCorrect ?? ev.char === exp;
+      const entry = keyAccMap.get(expectedKey) ?? { correct: 0, total: 0 };
       entry.total += 1;
-      if (ev.isCorrect) entry.correct += 1;
-      keyAccMap.set(exp, entry);
+      if (correct) entry.correct += 1;
+      keyAccMap.set(expectedKey, entry);
 
-      if (!ev.isCorrect && ev.char) {
-        const key = `${exp}->${ev.char}`;
-        const existing = confusionMap.get(key) ?? { expected: exp, typed: ev.char, count: 0 };
+      if (!correct && ev.char !== exp) {
+        const key = `${expectedKey}->${ev.char}`;
+        const existing = confusionMap.get(key) ?? { expected: expectedKey, typed: ev.char, count: 0 };
         existing.count += 1;
         confusionMap.set(key, existing);
       }
@@ -156,7 +158,7 @@ export function buildLocalSessionSummary(
     macroWpm,
     macroAccuracy,
     recentWpm: macroWpm.slice(-12),
-    confusionPairs: Array.from(confusionMap.values()).sort((a, b) => b.count - a.count).slice(0, 6),
+    confusionPairs: Array.from(confusionMap.values()).sort((a, b) => b.count - a.count),
     transitions: { fastest, slowest, errorProne },
     rhythmScore,
     cadenceCv: Number(cadenceCv.toFixed(2)),

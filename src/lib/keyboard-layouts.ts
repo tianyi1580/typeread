@@ -4,17 +4,17 @@ export const keyboardLayoutPresets: Record<Exclude<KeyboardLayoutId, "custom">, 
   "qwerty-us": {
     id: "qwerty-us",
     name: "QWERTY (US)",
-    rows: ["1234567890-=", "qwertyuiop[]\\", "asdfghjkl;'", "zxcvbnm,./"],
+    rows: ["`1234567890-=", "qwertyuiop[]\\", "asdfghjkl;'", "zxcvbnm,./"],
   },
   colemak: {
     id: "colemak",
     name: "Colemak",
-    rows: ["1234567890-=", "qwfpgjluy;[]\\", "arstdhneio'", "zxcvbkm,./"],
+    rows: ["`1234567890-=", "qwfpgjluy;[]\\", "arstdhneio'", "zxcvbkm,./"],
   },
   dvorak: {
     id: "dvorak",
     name: "Dvorak",
-    rows: ["1234567890[]", "',.pyfgcrl/=", "aoeuidhtns-", ";qjkxbmwvz"],
+    rows: ["`1234567890[]", "',.pyfgcrl/=\\", "aoeuidhtns-", ";qjkxbmwvz"],
   },
 };
 

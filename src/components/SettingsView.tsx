@@ -14,6 +14,8 @@ import { APP_FONTS, READ_FONTS, type AppSettings, type EffectsIntensity, type Pr
 
 type SettingsSection = "appearance" | "reading" | "storage";
 
+const selectionFocus = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]";
+
 const IGNORED_CHAR_PRESETS = [
   { id: "quotes", label: "Quotation Marks", chars: ["\"", "'", "“", "”", "‘", "’"] },
   { id: "dashes", label: "Dashes & Hyphens", chars: ["-", "–", "—"] },
@@ -131,7 +133,7 @@ export function SettingsView({
           </h2>
         </div>
 
-        <nav className="mt-6 flex gap-1.5 lg:flex-col">
+        <nav aria-label="Settings sections" className="mt-6 flex flex-wrap gap-1.5 lg:flex-col">
           <SidebarButton active={section === "appearance"} onClick={() => setSection("appearance")}>
             Appearance
           </SidebarButton>
@@ -175,11 +177,13 @@ export function SettingsView({
                       key={key}
                       type="button"
                       disabled={locked}
+                      aria-pressed={isActive}
                       onClick={() => onChange({ ...settings, theme: key })}
                       className={cn(
                         "group relative flex flex-col overflow-hidden rounded-[24px] border text-left transition-all duration-300 disabled:cursor-not-allowed",
+                        selectionFocus,
                         isActive
-                          ? "border-[var(--accent)] ring-2 ring-[var(--accent)]/40"
+                          ? "border-[var(--accent)]"
                           : "border-[var(--border)] bg-[var(--panel-soft)] hover:border-[var(--accent)]/50",
                       )}
                     >
@@ -237,17 +241,15 @@ export function SettingsView({
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between px-4 py-3">
-                        <span
-                          className={cn(
-                            "text-xs font-bold",
-                            isActive ? "text-[var(--accent)]" : "text-[var(--text)]",
-                          )}
-                        >
-                          {theme.name}
-                        </span>
+                      <div
+                        className={cn(
+                          "flex w-full items-center justify-between gap-2 px-4 py-3 text-xs font-bold",
+                          isActive ? "bg-[var(--accent)] text-[var(--accent-fg)]" : "text-[var(--text)]",
+                        )}
+                      >
+                        <span>{theme.name}</span>
                         {locked && unlockLevel > 0 && (
-                          <span className="text-[11px] font-semibold text-[var(--text-muted)]">Lvl {unlockLevel}</span>
+                          <span className="shrink-0 text-[11px] font-semibold">Lvl {unlockLevel}</span>
                         )}
                       </div>
                     </button>
@@ -325,19 +327,22 @@ export function SettingsView({
                       Controls animated theme backdrops, lightning, keystroke particle trails, and confetti. Automatically turns off when macOS Reduce Motion is enabled.
                     </p>
                   </div>
-                  <div className="inline-flex shrink-0 rounded-full border border-[var(--border)] bg-[var(--panel)] p-1">
+                  <div role="group" aria-label="Visual & Particle Effects" className="inline-flex shrink-0 flex-wrap gap-0.5 self-start rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-1 sm:self-center">
                     {(["full", "subtle", "off"] as EffectsIntensity[]).map((level) => (
                       <button
                         key={level}
                         type="button"
+                        aria-pressed={settings.effectsIntensity === level}
                         onClick={() => onChange({ ...settings, effectsIntensity: level })}
                         className={cn(
-                          "rounded-full px-3.5 py-1.5 text-xs font-semibold capitalize transition",
+                          "inline-flex items-center gap-1 rounded-full px-2 py-1.5 text-xs font-semibold capitalize transition-colors",
+                          selectionFocus,
                           settings.effectsIntensity === level
                             ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                            : "text-[var(--text-muted)] hover:text-[var(--text)]",
+                            : "text-[var(--text-muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--text)]",
                         )}
                       >
+                        <CheckIcon size={12} className={cn("shrink-0", settings.effectsIntensity !== level && "invisible")} />
                         {level}
                       </button>
                     ))}
@@ -493,9 +498,11 @@ export function SettingsView({
                       <button
                         key={preset.id}
                         type="button"
+                        aria-pressed={enabled}
                         onClick={() => toggleIgnoredPreset(preset.chars)}
                         className={cn(
                           "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition",
+                          selectionFocus,
                           enabled
                             ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
                             : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)]",
@@ -629,15 +636,18 @@ function SidebarButton({
   return (
     <button
       type="button"
+      aria-current={active ? "true" : undefined}
       onClick={onClick}
       className={cn(
-        "flex items-center rounded-2xl px-4 py-2.5 text-left text-xs font-semibold transition-all lg:w-full lg:text-sm",
+        "flex items-center gap-1.5 rounded-2xl px-2.5 py-2.5 text-left text-xs font-semibold transition-colors lg:w-full lg:px-4 lg:text-sm",
+        selectionFocus,
         active
           ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
           : "text-[var(--text-muted)] hover:bg-[var(--accent-soft)] hover:text-[var(--text)]",
       )}
     >
       {children}
+      <CheckIcon size={14} className={cn("ml-auto shrink-0", !active && "invisible")} />
     </button>
   );
 }
@@ -701,16 +711,22 @@ function FontPreviewCard({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "liquid-glass-soft relative rounded-2xl border p-4 text-left transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50",
+        "rounded-2xl border p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        selectionFocus,
         active
-          ? "border-[var(--accent)] ring-2 ring-[var(--accent)]/35"
-          : "border-[var(--border)] hover:border-[var(--accent)]/50",
+          ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+          : "border-[var(--border)] bg-[var(--panel-soft)] enabled:hover:border-[var(--text-muted)]",
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <p className={cn("text-xs font-bold", active && "text-[var(--accent)]")}>{label}</p>
+      <div className="flex min-h-6 items-center justify-between gap-2">
+        <p className="text-xs font-bold text-[var(--text)]">{label}</p>
+        {active && (
+          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)]">
+            <CheckIcon size={14} />
+          </span>
+        )}
         {locked && (
-          <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-muted)]">
+          <span className="shrink-0 rounded-full bg-[var(--panel)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-muted)]">
             Lvl 15
           </span>
         )}
@@ -801,15 +817,18 @@ function ToggleRow({
         onClick={() => onChange(!checked)}
         className={cn(
           "relative h-7 w-12 shrink-0 rounded-full transition disabled:cursor-not-allowed",
+          selectionFocus,
           checked ? "bg-[var(--accent)]" : "bg-[color-mix(in_srgb,var(--text-muted)_38%,transparent)]",
         )}
       >
         <span
           className={cn(
-            "absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all",
-            checked ? "left-[22px]" : "left-0.5",
+            "absolute top-0.5 flex h-6 w-6 items-center justify-center rounded-full shadow transition-all",
+            checked ? "left-[22px] bg-[var(--accent-fg)] text-[var(--accent)]" : "left-0.5 bg-white",
           )}
-        />
+        >
+          {checked && <CheckIcon size={14} />}
+        </span>
       </button>
     </div>
   );

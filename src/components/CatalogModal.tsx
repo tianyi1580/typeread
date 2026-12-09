@@ -48,6 +48,7 @@ export function CatalogModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [selectedBook, setSelectedBook] = useState<CatalogBook | null>(null);
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   const [selectedForm, setSelectedForm] = useState<string>("all");
@@ -90,6 +91,7 @@ export function CatalogModal({
 
   useEffect(() => {
     if (!isOpen) {
+      setSelectedBook(null);
       setSearchFocused(false);
       return;
     }
@@ -147,11 +149,7 @@ export function CatalogModal({
     setSelectedLength("all");
   };
 
-  const subtitle = !desktopReady
-    ? "Curated public-domain EPUBs ready to read and type"
-    : manifest
-      ? `${manifest.books.length} curated ${manifest.books.length === 1 ? "work" : "works"} ready to read and type`
-      : "Curated public-domain EPUBs ready to read and type";
+  const libraryMatch = selectedBook && findLibraryBookMatch(selectedBook, libraryBooks);
 
   return (
     <Modal
@@ -164,16 +162,13 @@ export function CatalogModal({
       <div className="shrink-0 border-b border-[var(--border)] px-6 pb-4 pt-5 sm:px-7">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
-              Public Domain Library
-            </p>
             <h2
               id="free-classics-title"
               className="mt-1 truncate text-2xl font-semibold tracking-tight text-[var(--text)]"
             >
               Browse Free Classics
             </h2>
-            <p className="mt-0.5 text-xs text-[var(--text-muted)]">{subtitle}</p>
+
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -387,85 +382,26 @@ export function CatalogModal({
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
                 {filteredBooks.map((book) => {
                   const matchingBook = findLibraryBookMatch(book, libraryBooks);
-                  const isDownloading = Boolean(downloadingIds[book.id]);
-
                   return (
-                    <article
+                    <button
                       key={book.id}
-                      className="flex flex-col justify-between gap-4 rounded-[22px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)] p-4 transition hover:border-[var(--accent)]"
+                      type="button"
+                      aria-haspopup="dialog"
+                      onClick={() => setSelectedBook(book)}
+                      className="group flex min-h-28 items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] px-5 py-4 text-left transition hover:border-[var(--accent)] focus-visible:outline-[var(--accent)]"
                     >
-                      <div className="min-w-0 space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
-                              {book.form}
-                            </span>
-                            <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
-                              {book.genre}
-                            </span>
-                          </div>
-                          <span className="text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
-                            {formatCatalogYear(book.year)}
-                          </span>
-                        </div>
-
-                        <div className="min-w-0">
-                          <h3
-                            className="line-clamp-2 text-base font-semibold leading-snug text-[var(--text)]"
-                            title={book.title}
-                          >
-                            {book.title}
-                          </h3>
-                          <p className="mt-0.5 truncate text-xs font-medium text-[var(--text-muted)]">
-                            {book.author}
-                          </p>
-                        </div>
-
-                        <p className="line-clamp-2 text-xs leading-relaxed text-[var(--text-muted)]">
-                          {book.description}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] pt-3">
-                        <p className="truncate text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
-                          {formatCatalogWordCount(book.wordCount)} · {book.chapterCount} ch ·{" "}
-                          {formatCatalogSize(book.sizeBytes)}
-                        </p>
-
-                        {matchingBook ? (
-                          <div className="flex shrink-0 items-center gap-2">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--success)_16%,transparent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--success)]">
-                              <CheckIcon size={12} />
-                              In Library
-                            </span>
-                            <Button
-                              variant="secondary"
-                              onClick={() => {
-                                onClose();
-                                onOpenBook(matchingBook.id);
-                              }}
-                              className="h-8 gap-1.5 px-3 text-xs font-semibold"
-                            >
-                              <BookOpenIcon size={13} />
-                              Open
-                            </Button>
-                          </div>
-                        ) : isDownloading ? (
-                          <Button disabled className="h-8 shrink-0 gap-1.5 px-3.5 text-xs font-semibold">
-                            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[var(--accent-fg)]/30 border-t-[var(--accent-fg)]" />
-                            Downloading…
-                          </Button>
-                        ) : (
-                          <Button
-                            onClick={() => void onDownloadBook(book)}
-                            className="h-8 shrink-0 gap-1.5 px-3.5 text-xs font-semibold"
-                          >
-                            <DownloadIcon size={13} />
-                            Download
-                          </Button>
-                        )}
-                      </div>
-                    </article>
+                      <span className="min-w-0">
+                        <span className="block font-serif text-xl leading-tight text-[var(--text)]">{book.title}</span>
+                        <span className="mt-1.5 block text-sm text-[var(--text-muted)]">{book.author}</span>
+                      </span>
+                      {matchingBook ? (
+                        <span className="shrink-0 text-[var(--success)]" title="In Library">
+                          <CheckIcon size={16} /><span className="sr-only">In Library</span>
+                        </span>
+                      ) : (
+                        <ChevronDownIcon size={15} className="shrink-0 -rotate-90 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
+                      )}
+                    </button>
                   );
                 })}
               </div>
@@ -473,6 +409,35 @@ export function CatalogModal({
           </div>
         )}
       </div>
+      {selectedBook && (
+        <Modal isOpen={isOpen} onClose={() => setSelectedBook(null)} ariaLabelledBy="classic-detail-title"
+          zIndexClassName="z-[90]" panelClassName="w-full max-w-lg max-h-[85vh] overflow-y-auto p-6 sm:p-8">
+          <div className="flex items-start justify-between gap-4">
+            <p className="text-xs font-medium text-[var(--accent)]">
+              {selectedBook.form} · {selectedBook.genre} · {formatCatalogYear(selectedBook.year)}
+            </p>
+            <button type="button" aria-label="Close book details" onClick={() => setSelectedBook(null)}
+              className="rounded-full p-2 text-[var(--text-muted)] hover:bg-[var(--accent-soft)]">
+              <CloseIcon size={18} />
+            </button>
+          </div>
+          <h2 id="classic-detail-title" className="font-serif text-3xl leading-tight text-[var(--text)]">{selectedBook.title}</h2>
+          <p className="mt-2 text-[var(--text-muted)]">{selectedBook.author}</p>
+          <p className="my-6 text-sm leading-relaxed text-[var(--text)]">{selectedBook.description}</p>
+          <p className="border-t border-[var(--border)] pt-4 text-xs text-[var(--text-muted)]">
+            {formatCatalogWordCount(selectedBook.wordCount)} · {selectedBook.chapterCount} chapters · {formatCatalogSize(selectedBook.sizeBytes)}
+          </p>
+          {libraryMatch ? (
+            <Button className="mt-5 gap-2" onClick={() => { onClose(); onOpenBook(libraryMatch.id); }}>
+              <BookOpenIcon size={15} /> Open
+            </Button>
+          ) : (
+            <Button className="mt-5 gap-2" disabled={Boolean(downloadingIds[selectedBook.id])} onClick={() => void onDownloadBook(selectedBook)}>
+              <DownloadIcon size={15} /> {downloadingIds[selectedBook.id] ? "Downloading…" : "Download"}
+            </Button>
+          )}
+        </Modal>
+      )}
     </Modal>
   );
 }

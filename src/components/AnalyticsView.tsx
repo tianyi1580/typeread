@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { resolveKeyboardLayout } from "../lib/keyboard-layouts";
+import { keyboardLayoutPresets, resolveKeyboardLayout } from "../lib/keyboard-layouts";
 import { LEVEL_REWARDS, buildProfileProgress } from "../lib/progression";
 import { formatDuration, cn } from "../lib/utils";
 import type {
@@ -20,12 +20,11 @@ const SECTION_DESCRIPTIONS = {
   profile: "Your current rank, level, XP progress, and daily 2x Rested bonus.",
   graph: "Your speed and accuracy over time. Hover any point to inspect exact values.",
   quality: "Measures your focus and rhythm consistency during sessions.",
-  heatmap: "Highlights per-key accuracy or directional finger drift across your layout.",
+  heatmap: "Lifetime totals from typing sessions with at least five words. Older sessions may contain only their most frequent substitutions. Arrows show direction on the displayed layout.",
   lifetime: "Aggregate statistics across your entire typing history.",
   transitions: "Breakdown of your fastest, slowest, and most error-prone character bigrams.",
   recent: "A chronological log of your completed typing sessions.",
-  vectors: "Visual representation of finger drift. Red dots show where your fingers actually landed.",
-  misses: "Your most frequent character substitutions for the selected key.",
+
   fastest: "Your most fluid character transitions.",
   slowest: "Transitions where your muscle memory hesitates most.",
   drills: "Character pairings with the highest error rates. Practice them directly in Weak-Key Drill.",
@@ -54,14 +53,8 @@ const SOURCE_LABELS: Record<string, string> = {
   read: "Library",
 };
 
-const FALLBACK_KEYBOARD_LAYOUT: KeyboardLayoutDefinition = {
-  id: "qwerty-us",
-  name: "QWERTY (US)",
-  rows: ["1234567890-=", "qwertyuiop[]\\", "asdfghjkl;'", "zxcvbnm,./"],
-};
-
 const SHIFT_MAP: Record<string, string> = {
-  "1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^", "7": "&", "8": "*", "9": "(", "0": ")", "-": "_", "=": "+",
+  "`": "~", "1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^", "7": "&", "8": "*", "9": "(", "0": ")", "-": "_", "=": "+",
   q: "Q", w: "W", e: "E", r: "R", t: "T", y: "Y", u: "U", i: "I", o: "O", p: "P", "[": "{", "]": "}", "\\": "|",
   a: "A", s: "S", d: "D", f: "F", g: "G", h: "H", j: "J", k: "K", l: "L", ";": ":", "'": "\"",
   z: "Z", x: "X", c: "C", v: "V", b: "B", n: "N", m: "M", ",": "<", ".": ">", "/": "?",
@@ -81,46 +74,24 @@ function resolveShiftedKey(key: string): string {
   return SHIFT_MAP[key] ?? key.toUpperCase();
 }
 
-function resolveKeyAccuracyRecord(
-  key: string,
-  accuracyMap: Map<string, KeyAccuracy>,
-): KeyAccuracy | undefined {
-  const exact = accuracyMap.get(key);
-  if (exact && exact.total > 0) {
-    return exact;
-  }
-  const baseKey = resolveBaseKey(key);
-  if (baseKey !== key) {
-    const fallback = accuracyMap.get(baseKey);
-    if (fallback && fallback.total > 0) {
-      return fallback;
-    }
-  }
-  return exact;
+const bands = {
+  strong: { label: "≥97%", color: "color-mix(in srgb, var(--success) 32%, var(--panel))" },
+  moderate: { label: "92 to <97%", color: "color-mix(in srgb, #e5ae28 38%, var(--panel))" },
+  weak: { label: "<92%", color: "color-mix(in srgb, var(--danger) 38%, var(--panel))" },
+  unknown: { label: "No data", color: "transparent" },
+};
+
+function formatKeyAccuracy(value: number) {
+  // Rounding just below a boundary must not contradict the color or imply perfection.
+  const rounded = Number(value.toFixed(1));
+  if (rounded > value && [92, 97, 100].includes(rounded)) return "<" + rounded + "%";
+  return rounded.toFixed(1) + "%";
 }
 
-function resolveDriftsForKey(
-  key: string,
-  confusions: ConfusionPair[],
-  accuracyMap: Map<string, KeyAccuracy>,
-): ConfusionPair[] {
-  const exactDrifts = confusions
-    .filter((pair) => pair.expected === key)
-    .sort((left, right) => right.count - left.count);
-  if (exactDrifts.length > 0) {
-    return exactDrifts;
-  }
-  const exactAcc = accuracyMap.get(key);
-  if (exactAcc && exactAcc.total > 0) {
-    return [];
-  }
-  const baseKey = resolveBaseKey(key);
-  if (baseKey === key) {
-    return [];
-  }
-  return confusions
-    .filter((pair) => pair.expected === baseKey)
-    .sort((left, right) => right.count - left.count);
+function keyLabel(key: string) {
+  if (key === " ") return "Space";
+  if (/^\r?\n$|^\r$/.test(key)) return "Enter";
+  return key === "\t" ? "Tab" : key;
 }
 
 interface ChartPointInput {
@@ -183,31 +154,13 @@ export function AnalyticsView({
   }, []);
 
   const layout = useMemo(() => {
-    const base = settings ? resolveKeyboardLayout(settings) : FALLBACK_KEYBOARD_LAYOUT;
+    const base = settings ? resolveKeyboardLayout(settings) : keyboardLayoutPresets["qwerty-us"];
     if (!showShift) return base;
     return {
       ...base,
       rows: base.rows.map((row) => [...row].map((char) => SHIFT_MAP[char] || char.toUpperCase()).join("")),
     };
   }, [settings, showShift]);
-
-  useEffect(() => {
-    if (!selectedKey || heatmapView !== "keyboard") return;
-    const validKeys = new Set<string>([" "]);
-    for (const row of layout.rows) {
-      for (const ch of row) {
-        validKeys.add(ch);
-      }
-    }
-    if (validKeys.has(selectedKey)) return;
-
-    const candidate = showShift ? resolveShiftedKey(selectedKey) : resolveBaseKey(selectedKey);
-    if (validKeys.has(candidate)) {
-      setSelectedKey(candidate);
-    } else {
-      setSelectedKey(null);
-    }
-  }, [heatmapView, layout, selectedKey, showShift]);
 
   const profile = analytics?.profile ?? buildProfileProgress(0, 0, 100);
   const nextReward = useMemo(
@@ -271,10 +224,22 @@ export function AnalyticsView({
   const accuracyMap = useMemo(() => {
     const map = new Map<string, KeyAccuracy>();
     for (const acc of analytics?.keyAccuracies || []) {
-      map.set(acc.key, acc);
+      const key = acc.key.toLowerCase();
+      const prior = map.get(key);
+      map.set(key, { key, correct: (prior?.correct ?? 0) + acc.correct, total: (prior?.total ?? 0) + acc.total });
     }
     return map;
   }, [analytics?.keyAccuracies]);
+
+  const driftCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const pair of analytics?.aggregateConfusions ?? []) {
+      const key = pair.expected.toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + pair.count);
+    }
+    return counts;
+  }, [analytics?.aggregateConfusions]);
+
 
   const filterTransitionRows = (rows: TransitionStat[]) =>
     excludeSpaceTransitions ? rows.filter((row) => !row.combo.includes(" ")) : rows;
@@ -428,10 +393,33 @@ export function AnalyticsView({
 
   const latestSession = filteredSessionPoints[0];
 
-  const activeKey = selectedKey ?? analytics.aggregateConfusions[0]?.expected ?? null;
-  const selectedDrifts = activeKey
-    ? resolveDriftsForKey(activeKey, analytics.aggregateConfusions, accuracyMap).slice(0, 8)
-    : [];
+  // Desktop history pools letter case. Shifted punctuation has independent counts.
+  const listRows = [...accuracyMap.values()].filter(row => row.total > 0)
+    .filter(({ key }) => {
+      // Letters and whitespace use the same recorded totals on both layers.
+      if (key.toUpperCase() !== key.toLowerCase() || !key.trim()) return true;
+      return SHIFTED_CHARS.has(key) === showShift;
+    })
+    .sort((a, b) => (keyAccuracySortOrder === "asc" ? 1 : -1) * (a.correct / a.total - b.correct / b.total)
+      || b.total - a.total || a.key.localeCompare(b.key));
+  const visibleKeys = heatmapView === "keyboard" ? [...layout.rows.join(""), " "] : listRows.map(row => row.key);
+  const candidate = selectedKey && (showShift ? resolveShiftedKey(selectedKey) : resolveBaseKey(selectedKey));
+  const activeKey = [selectedKey, candidate, selectedKey?.toLowerCase()].find(key => key && visibleKeys.includes(key))
+    ?? null;
+  const activeRecord = activeKey ? accuracyMap.get(activeKey.toLowerCase()) : undefined;
+  const selectedDrifts = analytics.aggregateConfusions.filter(pair => pair.expected.toLowerCase() === activeKey?.toLowerCase())
+    .sort((a, b) => b.count - a.count || a.typed.localeCompare(b.typed));
+
+  const focusedDrift = heatmapView === "keyboard" && heatmapMode === "drift" && activeKey !== null;
+  const counts = focusedDrift ? new Map<string, number>() : driftCounts;
+  if (focusedDrift) {
+    // Both shift layers share physical destination keys. The panel retains exact typed characters.
+    for (const pair of selectedDrifts) {
+      const destination = resolveBaseKey(pair.typed);
+      counts.set(destination, (counts.get(destination) ?? 0) + pair.count);
+    }
+  }
+  const peakDrift = Math.max(0, ...counts.values());
 
   const drillComboTargets = filterTransitionRows(analytics.aggregateTransitions.errorProne)
     .slice(0, 6)
@@ -632,14 +620,21 @@ export function AnalyticsView({
                   </InfoTooltip>
                 </div>
                 <h2 className="mt-2 text-2xl font-bold">
-                  {heatmapMode === "accuracy" ? "Key-by-key accuracy" : "Directional finger drift"}
+                  {heatmapView === "list" || heatmapMode === "accuracy" ? "Key accuracy" : "Key substitutions"}
                 </h2>
+                <p className="mt-1 text-sm text-[var(--text-muted)]">
+                  {heatmapView === "list" || heatmapMode === "accuracy"
+                    ? "Correct attempts divided by all attempts at the expected key, including retries. Letter case is combined."
+                    : focusedDrift ? `Keys typed instead of ${keyLabel(activeKey!)}. Select it again to see all expected keys.`
+                    : "Recorded substitutions by expected key. Select a key to see what you typed instead."}
+                </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
                 {/* Discoverable Shift Layer Button */}
                 <button
                   type="button"
+                  aria-pressed={showShift}
                   onClick={() => setShiftPinned((v) => !v)}
                   title="Toggle uppercase & shifted symbols (or hold Shift)"
                   className={cn(
@@ -699,77 +694,53 @@ export function AnalyticsView({
             {/* Color Scale Legend */}
             {heatmapView === "keyboard" && (
               <div className="mt-5 flex flex-wrap items-center gap-4 text-xs text-[var(--text-muted)]">
-                <span className="font-semibold">Scale:</span>
-                {heatmapMode === "accuracy" ? (
-                  <>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-3 w-3 rounded-full bg-[var(--success)]/55" /> ≥97% Strong
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-3 w-3 rounded-full bg-amber-400/60" /> 92–97% Moderate
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-3 w-3 rounded-full bg-[var(--danger)]/65" /> &lt;92% Needs Practice
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-3 w-3 rounded-full border border-dashed border-[var(--border)]" /> Untested
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-3 w-3 rounded-full bg-[var(--panel-soft)] border border-[var(--border)]" /> Low Drift
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-3 w-3 rounded-full bg-amber-400/55" /> Moderate Drift
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-3 w-3 rounded-full bg-[var(--danger)]/75" /> Frequent Drift
-                    </span>
-                  </>
+                <span className="font-semibold">{heatmapMode === "accuracy" ? "Accuracy" : "Substitutions"}</span>
+                {heatmapMode === "drift" && (
+                  <span className="inline-flex items-center gap-2 tabular-nums">
+                    0 {peakDrift > 0 && <>
+                      <span className="h-3 w-28 rounded border border-[var(--border)]" style={{ background: "linear-gradient(to right in srgb, var(--panel), color-mix(in srgb, var(--danger) 60%, var(--panel)))" }} />
+                      {peakDrift}
+                    </>}
+                  </span>
                 )}
+                {(heatmapMode === "accuracy" ? [bands.strong, bands.moderate, bands.weak, bands.unknown] : focusedDrift ? [] : [bands.unknown]).map(band => (
+                  <span key={band.label} className="inline-flex items-center gap-1.5">
+                    <span style={{ background: band.color }} className={cn("h-4 w-4 rounded border border-[var(--border)]", band === bands.unknown && "border-dashed")} />
+                    {band.label}
+                  </span>
+                ))}
               </div>
             )}
 
-            <div className="mt-6 grid gap-8 xl:grid-cols-[minmax(0,1fr)_330px]">
+            <div className="mt-5 grid min-w-0 gap-4">
               <div
                 className={cn(
-                  "flex rounded-[28px] border border-[var(--border)] bg-[var(--panel-soft)] p-6 sm:p-8 shadow-inner",
-                  heatmapView === "keyboard" ? "items-center justify-center overflow-x-auto" : "items-start",
+                  "flex rounded-[28px] border border-[var(--border)] bg-[var(--panel-soft)] min-w-0 p-3 sm:p-5",
+                  heatmapView === "keyboard" ? "items-start overflow-x-auto" : "items-start",
                 )}
               >
                 {heatmapView === "keyboard" ? (
                   <KeyboardHeatmap
                     layout={layout}
-                    confusions={analytics.aggregateConfusions}
-                    keyAccuracies={analytics.keyAccuracies}
+                    counts={counts}
+                    focusedDrift={focusedDrift}
+                    peak={peakDrift}
+                    accuracyMap={accuracyMap}
                     mode={heatmapMode}
                     selectedKey={activeKey}
-                    onSelectKey={setSelectedKey}
+                    onSelectKey={key => setSelectedKey(key === activeKey ? null : key)}
                   />
                 ) : (
                   <div className="grid max-h-[540px] w-full grid-cols-2 gap-3.5 overflow-y-auto pr-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6">
-                    {[...(analytics.keyAccuracies || [])]
-                      .filter((acc) => {
-                        if (acc.total === 0) return false;
-                        const isShiftChar = SHIFTED_CHARS.has(acc.key) || (acc.key >= "A" && acc.key <= "Z");
-                        return showShift ? isShiftChar : !isShiftChar;
-                      })
-                      .sort((a, b) => {
-                        const accA = a.correct / a.total;
-                        const accB = b.correct / b.total;
-                        if (Math.abs(accA - accB) < 0.0001) {
-                          return b.total - a.total;
-                        }
-                        return keyAccuracySortOrder === "asc" ? accA - accB : accB - accA;
-                      })
-                      .map((acc) => {
+                    {listRows.length === 0 && <p className="col-span-full py-6 text-center text-sm">No attempts recorded on this layer.</p>}
+                    {listRows.map((acc) => {
                         const accuracy = (acc.correct / acc.total) * 100;
                         const isSelected = activeKey === acc.key;
                         return (
                           <button
                             key={acc.key}
                             type="button"
+                            aria-pressed={isSelected}
                             onClick={() => setSelectedKey(acc.key)}
                             className={cn(
                               "flex flex-col items-center justify-center rounded-2xl border p-4 transition-all hover:border-[var(--accent)]",
@@ -779,15 +750,7 @@ export function AnalyticsView({
                             )}
                           >
                             <span className="font-mono text-xl font-bold text-[var(--text)]">
-                              {acc.key === " "
-                                ? "Space"
-                                : acc.key === "\n" || acc.key === "\r" || acc.key === "\r\n"
-                                  ? "Enter"
-                                  : acc.key === "\t"
-                                    ? "Tab"
-                                    : acc.key.trim() === ""
-                                      ? "Space"
-                                      : acc.key}
+                              {keyLabel(acc.key)}
                             </span>
                             <span
                               className={cn(
@@ -799,9 +762,9 @@ export function AnalyticsView({
                                     : "text-amber-400",
                               )}
                             >
-                              {accuracy.toFixed(1)}%
+                              {formatKeyAccuracy(accuracy)}
                             </span>
-                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">{acc.total} hits</p>
+                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">{acc.total} attempts</p>
                           </button>
                         );
                       })}
@@ -809,14 +772,13 @@ export function AnalyticsView({
                 )}
               </div>
 
-              <DirectionalPanel
+              {activeKey && <DirectionalPanel
                 layout={layout}
                 selectedKey={activeKey}
                 drifts={selectedDrifts}
-                mode={heatmapMode}
-                keyAccuracies={analytics.keyAccuracies}
+                record={activeRecord}
                 onDrillKey={onStartSmartDrill}
-              />
+              />}
             </div>
           </Card>
 
@@ -977,6 +939,7 @@ function ToggleButton({ active, onClick, label }: { active: boolean; onClick: ()
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={cn(
         "rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all",
@@ -1289,312 +1252,109 @@ function SessionGraph({
 
 function KeyboardHeatmap({
   layout,
-  confusions,
-  keyAccuracies,
+  counts,
+  focusedDrift,
+  peak,
+  accuracyMap,
   mode,
   selectedKey,
   onSelectKey,
 }: {
   layout: KeyboardLayoutDefinition;
-  confusions: ConfusionPair[];
-  keyAccuracies: KeyAccuracy[];
+  counts: Map<string, number>;
+  focusedDrift: boolean;
+  peak: number;
+  accuracyMap: Map<string, KeyAccuracy>;
   mode: "drift" | "accuracy";
   selectedKey: string | null;
   onSelectKey: (key: string) => void;
 }) {
-  const counts = new Map<string, number>();
-  for (const pair of confusions) {
-    counts.set(pair.expected, (counts.get(pair.expected) ?? 0) + pair.count);
+  function keyButton(key: string, index: number) {
+    const record = accuracyMap.get(key.toLowerCase());
+    const count = counts.get(focusedDrift ? resolveBaseKey(key) : key.toLowerCase()) ?? 0;
+    const accuracy = record && record.total > 0 ? 100 * record.correct / record.total : null;
+    const unknown = !focusedDrift && accuracy === null && (mode === "accuracy" || count === 0);
+    let value = "—";
+    let background = bands.unknown.color;
+    if (mode === "drift" && !unknown) {
+      value = String(count);
+      background = `color-mix(in srgb, var(--danger) ${60 * count / Math.max(1, peak)}%, var(--panel))`;
+    } else if (accuracy !== null) {
+      value = formatKeyAccuracy(accuracy);
+      background = (accuracy >= 97 ? bands.strong : accuracy >= 92 ? bands.moderate : bands.weak).color;
+    }
+    return (
+      <button key={index} type="button" aria-pressed={selectedKey === key}
+        aria-label={keyLabel(key) + ", " + (value === "—" ? "no data" : value + (mode === "accuracy" ? " accuracy" : " substitutions"))}
+        onClick={() => onSelectKey(key)} style={{ background }}
+        className={cn("flex h-12 w-11 shrink-0 flex-col items-center justify-center rounded-lg border border-[var(--border)] hover:border-[var(--text)]",
+          key === " " && "w-48", unknown && "border-dashed",
+          selectedKey === key && "border-[var(--accent)] ring-2 ring-[var(--accent)]")}>
+        <span className="font-mono text-sm font-bold">{keyLabel(key)}</span>
+        <span className="text-[10px] tabular-nums">{value}</span>
+      </button>
+    );
   }
-  const offsets = [0, 22, 38, 56];
-
-  const accuracyMap = new Map<string, KeyAccuracy>();
-  for (const acc of keyAccuracies || []) {
-    accuracyMap.set(acc.key, acc);
-  }
-
-  const resolveKeyDriftCount = (key: string) => {
-    const exactCount = counts.get(key);
-    if (exactCount !== undefined && exactCount > 0) {
-      return exactCount;
-    }
-    const exactAcc = accuracyMap.get(key);
-    if (exactAcc && exactAcc.total > 0) {
-      return 0;
-    }
-    const baseKey = resolveBaseKey(key);
-    return baseKey !== key ? (counts.get(baseKey) ?? 0) : 0;
-  };
-
-  let peak = 1;
-  for (const row of layout.rows) {
-    for (const ch of row) {
-      peak = Math.max(peak, resolveKeyDriftCount(ch));
-    }
-  }
-  peak = Math.max(peak, resolveKeyDriftCount(" "));
-
-  const resolveKeyStyle = (key: string) => {
-    const accObj = resolveKeyAccuracyRecord(key, accuracyMap);
-    const total = accObj?.total ?? 0;
-    const hasData = total > 0;
-    const accuracy = hasData ? (accObj!.correct / total) * 100 : 100;
-    const count = resolveKeyDriftCount(key);
-
-    if (mode === "accuracy") {
-      if (!hasData) {
-        return { bg: "transparent", dashed: true, textClass: "text-[var(--text-muted)]/60" };
-      }
-      if (accuracy >= 97) {
-        return {
-          bg: "color-mix(in srgb, var(--success) 24%, var(--panel))",
-          dashed: false,
-          textClass: "text-[var(--text)]",
-        };
-      }
-      if (accuracy >= 92) {
-        return {
-          bg: "rgba(251, 191, 36, 0.24)",
-          dashed: false,
-          textClass: "text-[var(--text)]",
-        };
-      }
-      return {
-        bg: "color-mix(in srgb, var(--danger) 38%, var(--panel))",
-        dashed: false,
-        textClass: "text-[var(--text)]",
-      };
-    }
-
-    const driftRatio = count / peak;
-    if (count === 0) {
-      return { bg: "var(--panel)", dashed: false, textClass: "text-[var(--text-muted)]" };
-    }
-    if (driftRatio < 0.4) {
-      return { bg: "rgba(251, 191, 36, 0.24)", dashed: false, textClass: "text-[var(--text)]" };
-    }
-    return {
-      bg: `color-mix(in srgb, var(--danger) ${Math.round(35 + driftRatio * 45)}%, var(--panel))`,
-      dashed: false,
-      textClass: "text-[var(--text)]",
-    };
-  };
-
-  const spaceStyle = resolveKeyStyle(" ");
-  const isSpaceActive = selectedKey === " ";
-
   return (
-    <div className="flex flex-col gap-3">
-      {layout.rows.map((row, rowIndex) => (
-        <div key={`row-${rowIndex}`} className="flex gap-2.5" style={{ paddingLeft: `${offsets[rowIndex] ?? 0}px` }}>
-          {[...row].map((key, keyIndex) => {
-            const isActive = selectedKey === key;
-            const style = resolveKeyStyle(key);
-
-            return (
-              <button
-                key={`${rowIndex}-${keyIndex}-${key}`}
-                type="button"
-                onClick={() => onSelectKey(key)}
-                className={cn(
-                  "flex h-[52px] w-[52px] items-center justify-center rounded-2xl border font-mono text-sm font-bold transition-all duration-150 hover:scale-105",
-                  style.dashed ? "border-dashed border-[var(--border)]" : "border-[var(--border)]",
-                  style.textClass,
-                  isActive && "z-10 scale-105 border-[var(--accent)] ring-2 ring-[var(--accent)]",
-                )}
-                style={{ width: 52, height: 52, background: style.bg }}
-              >
-                {key}
-              </button>
-            );
-          })}
-        </div>
+    <div className="mx-auto flex w-max shrink-0 flex-col gap-1.5 p-1">
+      {layout.rows.map((row, i) => (
+        <div key={i} className="flex gap-1.5" style={{ paddingLeft: rowOffset(i) * 50 }}>{[...row].map(keyButton)}</div>
       ))}
-
-      {/* Spacebar Row */}
-      <div className="mt-1 flex justify-center">
-        <button
-          type="button"
-          onClick={() => onSelectKey(" ")}
-          className={cn(
-            "flex h-12 w-72 items-center justify-center rounded-2xl border text-xs font-semibold uppercase tracking-widest transition-all hover:scale-[1.02]",
-            spaceStyle.dashed ? "border-dashed border-[var(--border)]" : "border-[var(--border)]",
-            spaceStyle.textClass,
-            isSpaceActive && "border-[var(--accent)] ring-2 ring-[var(--accent)]",
-          )}
-          style={{ background: spaceStyle.bg }}
-        >
-          Space
-        </button>
-      </div>
+      <div className="flex justify-center">{keyButton(" ", 0)}</div>
     </div>
   );
 }
 
-function DirectionalPanel({
-  layout,
-  selectedKey,
-  drifts,
-  mode,
-  keyAccuracies,
-  onDrillKey,
-}: {
+function rowOffset(row: number) {
+  return [0, 0.4, 0.7, 1.1][row] ?? 0;
+}
+
+function DirectionalPanel({ layout, selectedKey, drifts, record, onDrillKey }: {
   layout: KeyboardLayoutDefinition;
   selectedKey: string | null;
   drifts: ConfusionPair[];
-  mode: "drift" | "accuracy";
-  keyAccuracies: KeyAccuracy[];
+  record?: KeyAccuracy;
   onDrillKey?: (keys: string[]) => void;
 }) {
   const positions = useMemo(() => buildKeyPositions(layout), [layout]);
-  const accuracyMap = useMemo(() => {
-    const map = new Map<string, KeyAccuracy>();
-    for (const acc of keyAccuracies || []) {
-      map.set(acc.key, acc);
-    }
-    return map;
-  }, [keyAccuracies]);
-  const selectedPosition = selectedKey
-    ? (positions.get(selectedKey) ??
-      positions.get(resolveShiftedKey(selectedKey)) ??
-      positions.get(resolveBaseKey(selectedKey)) ??
-      null)
-    : null;
-  const displayKeyLabel = selectedKey === " " ? "Space" : selectedKey;
-  const drillableKey = selectedKey && selectedKey.trim().length > 0 ? selectedKey.trim().toLowerCase() : null;
-
+  const drillable = selectedKey?.trim().toLowerCase();
+  const origin = selectedKey && positions.get(resolveBaseKey(selectedKey));
+  const total = record?.total ?? 0;
+  const misses = total - (record?.correct ?? 0);
+  const substitutions = drifts.reduce((sum, pair) => sum + pair.count, 0);
   return (
-    <div className="space-y-4">
-      <div className="rounded-[26px] border border-[var(--border)] bg-[var(--panel-soft)] p-5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)]">
-              {mode === "accuracy" ? "Selected Key" : "Drift Vectors"}
-            </p>
-            <InfoTooltip
-              content={
-                mode === "accuracy"
-                  ? "Exact accuracy percentage and hit count for the selected key."
-                  : SECTION_DESCRIPTIONS.vectors
-              }
-              trigger="click"
-            >
-              <InfoIcon className="h-3.5 w-3.5" />
-            </InfoTooltip>
-          </div>
-          {displayKeyLabel && (
-            <span className="rounded-lg border border-[var(--border)] bg-[var(--panel)] px-2.5 py-0.5 font-mono text-xs font-bold text-[var(--accent)]">
-              {displayKeyLabel}
-            </span>
-          )}
-        </div>
-
-        <div className="relative mt-4 flex h-[168px] items-center justify-center overflow-hidden rounded-2xl bg-[var(--panel)]">
-          {mode === "accuracy" ? (
-            selectedKey ? (
-              (() => {
-                const accObj = resolveKeyAccuracyRecord(selectedKey, accuracyMap);
-                const total = accObj?.total ?? 0;
-                const accuracy = total > 0 ? (accObj!.correct / total) * 100 : null;
-                return (
-                  <div className="flex flex-col items-center gap-1.5 animate-fade-in">
-                    <span className="text-4xl font-bold tabular-nums text-[var(--text)]">
-                      {accuracy !== null ? `${accuracy.toFixed(1)}%` : "Untested"}
-                    </span>
-                    <span className="text-xs text-[var(--text-muted)]">
-                      {total > 0 ? `${accObj?.correct ?? 0} / ${total} correct hits` : "No keystrokes recorded yet"}
-                    </span>
-                  </div>
-                );
-              })()
-            ) : (
-              <p className="px-6 text-center text-xs text-[var(--text-muted)]">
-                Select any key on the keyboard to inspect its accuracy.
-              </p>
-            )
-          ) : (
-            <>
-              <svg viewBox="0 0 220 160" className="h-full w-full">
-                {selectedPosition && (
-                  <>
-                    <circle cx={selectedPosition.x} cy={selectedPosition.y} r="9" fill="var(--accent)" />
-                    {drifts.map((drift) => {
-                      const target =
-                        positions.get(drift.typed) ??
-                        positions.get(resolveShiftedKey(drift.typed)) ??
-                        positions.get(resolveBaseKey(drift.typed));
-                      if (!target) return null;
-                      return (
-                        <g key={`${drift.expected}-${drift.typed}`}>
-                          <line
-                            x1={selectedPosition.x}
-                            y1={selectedPosition.y}
-                            x2={target.x}
-                            y2={target.y}
-                            stroke="var(--accent)"
-                            strokeWidth={Math.max(2, drift.count / 4)}
-                            opacity="0.65"
-                            strokeLinecap="round"
-                          />
-                          <circle cx={target.x} cy={target.y} r="5" fill="var(--danger)" />
-                        </g>
-                      );
-                    })}
-                  </>
-                )}
-              </svg>
-              {!selectedKey && (
-                <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-xs text-[var(--text-muted)]">
-                  Select a key to inspect directional drift vectors.
-                </p>
-              )}
-            </>
-          )}
-        </div>
-
-        {drillableKey && onDrillKey && (
-          <Button
-            variant="secondary"
-            onClick={() => onDrillKey([drillableKey])}
-            className="mt-3.5 h-9 w-full gap-1.5 text-xs font-semibold"
-          >
-            <TargetIcon size={13} />
-            Drill &ldquo;{displayKeyLabel}&rdquo; in Practice
-          </Button>
-        )}
+    <div className="grid gap-4 md:grid-cols-[minmax(180px,1fr)_2fr]">
+      <div className="flex flex-col items-start rounded-2xl border border-[var(--border)] p-4">
+        <h3 className="font-bold">Expected key · {selectedKey ? keyLabel(selectedKey) : "—"}</h3>
+        <p className="mt-3 text-2xl font-bold tabular-nums">{record && total > 0 ? formatKeyAccuracy(100 * record.correct / total) : "No data"}</p>
+        <p className="text-xs text-[var(--text-muted)]">{record?.correct ?? 0} correct / {total} attempts</p>
+        {record && misses !== substitutions && <p className="mt-1 text-xs text-[var(--text-muted)]">
+          {misses > substitutions ? `${misses - substitutions} misses without a recorded replacement.` : "Recorded substitutions include attempts missing from the accuracy totals."}
+        </p>}
+        {onDrillKey && <Button variant="secondary" disabled={!drillable} className="mt-3 h-9 text-xs"
+          onClick={() => drillable && onDrillKey([drillable])}>Practice selected key</Button>}
       </div>
-
-      <div className="rounded-[26px] border border-[var(--border)] bg-[var(--panel-soft)] p-5">
-        <div className="flex items-center gap-2">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)]">Top Substitutions</p>
-          <InfoTooltip content={SECTION_DESCRIPTIONS.misses} trigger="click">
-            <InfoIcon className="h-3.5 w-3.5" />
-          </InfoTooltip>
-        </div>
-        <div className="mt-4 space-y-2.5">
-          {drifts.length > 0 ? (
-            drifts.slice(0, 5).map((drift) => (
-              <div
-                key={`${drift.expected}-${drift.typed}`}
-                className="flex h-11 items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--panel)] px-4 text-sm font-medium"
-              >
-                <span className="flex items-center gap-2 font-mono">
-                  <span className="text-[var(--text-muted)]">{drift.expected === " " ? "␣" : drift.expected}</span>
-                  <span className="text-[var(--accent)]">→</span>
-                  <span>{drift.typed === " " ? "␣" : drift.typed}</span>
-                </span>
-                <span className="rounded-full bg-[var(--danger)]/15 px-2.5 py-0.5 text-xs font-bold tabular-nums text-[var(--danger)]">
-                  {drift.count}×
-                </span>
+      <section className="min-w-0 rounded-2xl border border-[var(--border)] p-4">
+        <h3 className="font-bold">Typed instead</h3>
+        <div className="mt-2 h-32 space-y-1 overflow-y-auto">
+          {drifts.length === 0 && <p className="pt-2 text-sm text-[var(--text-muted)]">No recorded substitutions for this key.</p>}
+          {drifts.map(pair => {
+            const target = positions.get(resolveBaseKey(pair.typed));
+            let direction = "";
+            if (origin && target) {
+              const angle = Math.atan2(target.y - origin.y, target.x - origin.x);
+              direction = target === origin ? "•" : ["→", "↘", "↓", "↙", "←", "↖", "↑", "↗"][(Math.round(angle / (Math.PI / 4)) + 8) % 8];
+            }
+            return <div key={pair.expected + pair.typed} className="flex h-7 items-center gap-3 text-sm">
+              <span className="w-16 shrink-0 font-mono">{direction} {keyLabel(pair.typed)}</span>
+              <div className="h-2 flex-1 overflow-hidden rounded bg-[var(--panel-soft)]">
+                <div className="h-full min-w-px rounded bg-[var(--accent)]" style={{ width: (100 * pair.count / drifts[0].count) + "%" }} />
               </div>
-            ))
-          ) : (
-            <div className="flex h-24 items-center justify-center rounded-2xl border border-dashed border-[var(--border)] text-xs text-[var(--text-muted)]">
-              {selectedKey ? "No recorded substitutions for this key." : "Select a key to view substitutions."}
-            </div>
-          )}
+              <span className="min-w-8 text-right tabular-nums">{pair.count}×</span>
+            </div>;
+          })}
         </div>
-      </div>
+      </section>
     </div>
   );
 }
@@ -1662,15 +1422,9 @@ function TransitionTable({
 
 function buildKeyPositions(layout: KeyboardLayoutDefinition) {
   const positions = new Map<string, { x: number; y: number }>();
-  const offsets = [0, 8, 14, 24];
-  layout.rows.forEach((row, rowIndex) => {
-    [...row].forEach((key, keyIndex) => {
-      positions.set(key, {
-        x: 25 + (offsets[rowIndex] ?? 0) + keyIndex * 13,
-        y: 30 + rowIndex * 28,
-      });
-    });
+  layout.rows.forEach((row, y) => {
+    [...row].forEach((key, x) => positions.set(resolveBaseKey(key), { x: x + rowOffset(y), y }));
   });
-  positions.set(" ", { x: 110, y: 142 });
+  positions.set(" ", { x: Math.max(...layout.rows.map(row => [...row].length)) / 2, y: layout.rows.length });
   return positions;
 }

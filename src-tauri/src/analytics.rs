@@ -169,11 +169,11 @@ impl LiveSessionAnalytics {
         self.typing_timestamps.push(event.at);
 
         let expected = normalized_single_char(event.expected.as_deref());
-        let typed = normalized_single_char(event.char.as_deref());
+        let typed = event.char.as_deref().filter(|value| value.chars().count() == 1);
         let is_typed_event = matches!(event.r#type.as_str(), "char" | "space" | "enter");
         let is_correct = event
             .is_correct
-            .unwrap_or_else(|| typed.as_deref() == expected.as_deref());
+            .unwrap_or_else(|| event.char == event.expected);
 
         if is_typed_event {
             if let Some(cursor_index) = event.cursor_index {
@@ -196,6 +196,10 @@ impl LiveSessionAnalytics {
         let Some(expected_char) = expected else {
             return;
         };
+
+        if typed.is_none() {
+            return;
+        }
 
         let stats = self.key_stats.entry(expected_char.clone()).or_default();
         if is_correct {
@@ -224,10 +228,10 @@ impl LiveSessionAnalytics {
         }
 
         if let Some(typed_char) = typed {
-            if is_transition_candidate(&expected_char, &typed_char) && typed_char != expected_char {
+            if Some(typed_char) != event.expected.as_deref() {
                 *self
                     .confusions
-                    .entry((expected_char.clone(), typed_char))
+                    .entry((expected_char.clone(), typed_char.to_string()))
                     .or_default() += 1;
             }
         }
@@ -313,7 +317,7 @@ fn summarize_confusions(confusions: &HashMap<(String, String), i64>) -> Vec<Conf
             .cmp(&left.count)
             .then_with(|| left.expected.cmp(&right.expected))
     });
-    pairs.truncate(96);
+
     pairs
 }
 
@@ -567,8 +571,8 @@ fn normalized_single_char(value: Option<&str>) -> Option<String> {
     if val == " " {
         return Some(" ".to_string());
     }
-    if val == "\n" {
-        return Some("\n".to_string());
+    if val == "\n" || val == "\t" {
+        return Some(val.to_string());
     }
 
     let raw = val.trim();
@@ -617,6 +621,25 @@ mod tests {
     use crate::models::{
         KeyboardLayoutDefinition, KeystrokeEvent, SessionContext, TypingSessionInput,
     };
+
+    #[test]
+    fn heatmap_counts_retries_and_preserves_case_only_substitutions() {
+        let mut analytics = LiveSessionAnalytics::new(sample_context());
+        let mut missed_shift = typed_event(100, "char", "a", "A", false, 0);
+        missed_shift.is_correct = None;
+        analytics.push_events(&[
+            missed_shift,
+            typed_event(200, "backspace", "a", "A", false, 0),
+            typed_event(300, "char", "A", "A", true, 0),
+            typed_event(400, "char", "a", "a", true, 1),
+            typed_event(500, "char", "1", "!", false, 2),
+        ]);
+        let data = analytics.finalize(&sample_session(1, 50.0)).deep_analytics;
+        let letter = data.key_accuracies.iter().find(|row| row.key == "a").unwrap();
+        assert_eq!((letter.correct, letter.total), (2, 3));
+        assert!(data.confusion_pairs.iter().any(|row| row.expected == "a" && row.typed == "a" && row.count == 1));
+        assert!(data.key_accuracies.iter().any(|row| row.key == "!" && row.correct == 0 && row.total == 1));
+    }
 
     #[test]
     fn rolling_accuracy_tracks_first_attempts_only() {

@@ -1914,8 +1914,9 @@ impl Database {
                 count,
             })
             .collect::<Vec<_>>();
-        confusions.sort_by(|left, right| right.count.cmp(&left.count));
-        confusions.truncate(96);
+        confusions.sort_by(|left, right| right.count.cmp(&left.count)
+            .then_with(|| left.expected.cmp(&right.expected))
+            .then_with(|| left.typed.cmp(&right.typed)));
 
         let transition_stats = transition_map
             .into_iter()

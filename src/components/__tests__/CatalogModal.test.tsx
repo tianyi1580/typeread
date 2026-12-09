@@ -292,8 +292,12 @@ describe("CatalogModal", () => {
     await waitFor(() => {
       expect(screen.getByText("Pride and Prejudice")).toBeTruthy();
     });
-    expect(screen.getByText("6 curated works ready to read and type")).toBeTruthy();
-    expect(screen.getByText("380 BCE")).toBeTruthy();
+    expect(screen.queryByText(/380 BCE/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /The Republic/ }));
+    expect(within(screen.getByRole("dialog", { name: "The Republic" })).getByText(/380 BCE/)).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "The Republic" })).toBeNull();
+    expect(screen.getByRole("button", { name: /The Republic/ })).toBeTruthy();
     expect(document.querySelectorAll("img")).toHaveLength(0);
   });
 
@@ -417,7 +421,8 @@ describe("CatalogModal", () => {
     const inLibraryBadges = screen.getAllByText("In Library");
     expect(inLibraryBadges).toHaveLength(2);
 
-    const meditationsCard = screen.getByText("Meditations").closest("article")!;
+    fireEvent.click(screen.getByRole("button", { name: /Meditations/ }));
+    const meditationsCard = screen.getByRole("dialog", { name: "Meditations" });
     fireEvent.click(within(meditationsCard).getByRole("button", { name: "Open" }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onOpenBook).toHaveBeenCalledWith(42);
@@ -443,7 +448,8 @@ describe("CatalogModal", () => {
       expect(screen.getByText("Jane Eyre")).toBeTruthy();
     });
 
-    const janeEyreCard = screen.getByText("Jane Eyre").closest("article")!;
+    fireEvent.click(screen.getByRole("button", { name: /Jane Eyre/ }));
+    const janeEyreCard = screen.getByRole("dialog", { name: "Jane Eyre" });
     fireEvent.click(within(janeEyreCard).getByRole("button", { name: "Download" }));
     expect(onDownloadBook).toHaveBeenCalledWith(expect.objectContaining({ id: "jane-eyre" }));
 
@@ -471,7 +477,8 @@ describe("CatalogModal", () => {
       />,
     );
 
-    const reopenedCard = screen.getByText("Jane Eyre").closest("article")!;
+    fireEvent.click(screen.getByRole("button", { name: /Jane Eyre/ }));
+    const reopenedCard = screen.getByRole("dialog", { name: "Jane Eyre" });
     const downloadingBtn = within(reopenedCard).getByRole("button", { name: /Downloading/ });
     expect((downloadingBtn as HTMLButtonElement).disabled).toBe(true);
   });
