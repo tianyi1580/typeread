@@ -1,11 +1,13 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useBufferedKeystrokeTransport } from "../hooks/useBufferedKeystrokeTransport";
 import { useEffectiveEffects } from "../hooks/useEffectiveEffects";
+import { useFontRevision } from "../hooks/useFontRevision";
 import { resolveKeyboardLayout } from "../lib/keyboard-layouts";
 import { clamp, cn, formatPercent } from "../lib/utils";
 import { paginateText } from "../utils/pagination";
-import { themeMap } from "../theme";
+import { readingFontLabels, resolveReaderFontStack, themeMap, typingFontLabels } from "../theme";
+import { APP_FONTS, READ_FONTS } from "../types";
 import { useAppStore } from "../store/app-store";
 import {
   applyTypingInput,
@@ -26,7 +28,6 @@ import {
 import type {
   ActiveTab,
   AnalyticsSummary,
-  AppFont,
   AppSettings,
   EffectsIntensity,
   InteractionMode,
@@ -35,7 +36,6 @@ import type {
   ParsedBook,
   ProcessKeystrokeBatchInput,
   ProcessKeystrokeBatchResult,
-  ReadFont,
   ReaderMode,
   SessionSummaryResponse,
   ThemeName,
@@ -150,6 +150,12 @@ export function ReaderView({
   const effectiveEffects = useEffectiveEffects();
   const effectiveReaderMode: ReaderMode = settings.readerMode ?? readerMode ?? "spread";
 
+  const fontFamily = resolveReaderFontStack(settings, interactionMode);
+  const fontRevision = useFontRevision(fontFamily);
+  const useMeasuredPages = interactionMode === "read"
+    ? settings.readFont === "open-dyslexic"
+    : settings.font === "atkinson-mono" || settings.font === "open-dyslexic-mono";
+
   const safeChapterIndex =
     book.chapters.length > 0 ? clamp(chapterIndex, 0, book.chapters.length - 1) : 0;
   const chapter = book.chapters[safeChapterIndex];
@@ -217,7 +223,8 @@ export function ReaderView({
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [mouseActive, setMouseActive] = useState<boolean>(true);
   const [clock, setClock] = useState(Date.now());
-  const [pageIndex, setPageIndex] = useState(0);
+  const [typingPageIndex, setTypingPageIndex] = useState(0);
+  const [readIndex, setReadIndex] = useState(resumeReadIndex);
   const [summary, setSummary] = useState<SessionSummaryResponse | null>(null);
   const [versusResult, setVersusResult] = useState<VersusRaceResult | null>(null);
   const [botCursorIndex, setBotCursorIndex] = useState(0);
@@ -259,7 +266,11 @@ export function ReaderView({
   const containerRef = useRef<HTMLDivElement>(null);
   const spreadSlotRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const scrollReadIndexRef = useRef(resumeReadIndex);
+  const readIndexRef = useRef(resumeReadIndex);
+  const updateReadIndex = useCallback((index: number) => {
+    readIndexRef.current = index;
+    setReadIndex(index);
+  }, []);
   const isProgrammaticScrollRef = useRef(false);
   const prevEffectiveReaderModeRef = useRef(effectiveReaderMode);
   const pauseStartedAtRef = useRef<number | null>(null);
@@ -269,7 +280,7 @@ export function ReaderView({
   const [isHoveringHud, setIsHoveringHud] = useState(false);
   const [availableHeight, setAvailableHeight] = useState(0);
   const [availableWidth, setAvailableWidth] = useState(0);
-  const [measuredSlotHeight, setMeasuredSlotHeight] = useState(0);
+  const [spreadSlotSize, setSpreadSlotSize] = useState({ width: 0, height: 0 });
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth : 1280,
   );
@@ -381,15 +392,14 @@ export function ReaderView({
     if (!slotEl || effectiveReaderMode !== "spread") {
       return;
     }
-    setMeasuredSlotHeight(slotEl.clientHeight);
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        setMeasuredSlotHeight(entry.contentRect.height);
-      }
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      setSpreadSlotSize((size) => size.width === width && size.height === height ? size : { width, height });
     });
     observer.observe(slotEl);
     return () => observer.disconnect();
-  }, [hasChapter, effectiveReaderMode, safeChapterIndex, settings.baseFontSize, settings.lineHeight]);
+  }, [hasChapter, effectiveReaderMode]);
 
   const pagesPerSpread = viewportWidth >= 1024 ? 2 : 1;
 
@@ -402,7 +412,7 @@ export function ReaderView({
     const measuredHeight = availableHeight || (typeof window !== "undefined" ? window.innerHeight : 800);
     // Fallback overhead: outer pt-[76px]+pb-[72px] (148) + card pt-6+pb-5 (44) + header h-4+mb-3 (28) + border (2) = 222
     const fallbackUsable = Math.max(lineHeightPx, measuredHeight - 224);
-    const slotHeight = measuredSlotHeight > 0 ? measuredSlotHeight : fallbackUsable;
+    const slotHeight = spreadSlotSize.height || fallbackUsable;
     const safeSlotHeight = Math.floor(slotHeight);
     const fittingLines = Math.max(1, Math.floor(slotHeight / lineHeightPx));
     // Reserve 1 line when >= 3 lines fit so trailing paragraph newlines or sub-pixel font variance never clip.
@@ -441,24 +451,58 @@ export function ReaderView({
     settings.lineHeight,
     availableHeight,
     availableWidth,
-    measuredSlotHeight,
+    spreadSlotSize.height,
     viewportWidth,
     pagesPerSpread,
     interactionMode,
   ]);
 
-  const pageRanges = useMemo(
-    () => paginateText(normalizedText, maxLines, charsPerLine, tokens),
-    [normalizedText, maxLines, charsPerLine, tokens],
-  );
-  const pages = useMemo(
-    () => pageRanges.map((range) => normalizedText.substring(range.start, range.end)),
-    [normalizedText, pageRanges],
-  );
-  const maxSpreadStart = useMemo(
-    () => (pages.length === 0 ? 0 : Math.max(0, pages.length - 1 - ((pages.length - 1) % pagesPerSpread))),
-    [pages.length, pagesPerSpread],
-  );
+  const pageRanges = useMemo(() => {
+    if (!useMeasuredPages || effectiveReaderMode !== "spread" || spreadSlotSize.width <= 0) {
+      return paginateText(normalizedText, maxLines, charsPerLine, tokens);
+    }
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return paginateText(normalizedText, maxLines, charsPerLine, tokens);
+
+    // Canvas measures the same font stack as the text, including per-glyph fallbacks.
+    context.font = settings.baseFontSize + "px " + fontFamily;
+    const widths = new Map<string, number>();
+    const measure = (value: string) => {
+      const cached = widths.get(value);
+      if (cached !== undefined) return cached;
+      const width = context.measureText(value).width;
+      widths.set(value, width);
+      return width;
+    };
+    const newlineMarkerWidth = interactionMode === "read" ? 0 : measure("↵");
+    return paginateText(normalizedText, maxLines, charsPerLine, tokens, {
+      width: spreadSlotSize.width,
+      measure,
+      newlineMarkerWidth,
+    });
+  }, [
+    normalizedText, maxLines, charsPerLine, tokens, useMeasuredPages, effectiveReaderMode,
+    spreadSlotSize.width, settings.baseFontSize, fontFamily, fontRevision, interactionMode,
+  ]);
+  const maxSpreadStart = Math.max(0, Math.floor((pageRanges.length - 1) / pagesPerSpread) * pagesPerSpread);
+  const spreadForIndex = useCallback((index: number) => {
+    const page = findPageIndexForCursor(pageRanges, index);
+    return page < 0 ? 0 : page - (page % pagesPerSpread);
+  }, [pageRanges, pagesPerSpread]);
+
+  // In Read mode the character offset survives reflow. The visible spread is derived from it.
+  const pageIndex = interactionMode === "read" ? spreadForIndex(readIndex) : typingPageIndex;
+  const turnSpread = useCallback((direction: number) => {
+    if (interactionMode !== "read") {
+      setTypingPageIndex((current) => clamp(current + direction * pagesPerSpread, 0, maxSpreadStart));
+      return;
+    }
+    const current = spreadForIndex(readIndexRef.current);
+    const next = clamp(current + direction * pagesPerSpread, 0, maxSpreadStart);
+    if (next === current) return;
+    hasDirtyReadProgressRef.current = true;
+    updateReadIndex(pageRanges[next].start);
+  }, [interactionMode, pagesPerSpread, maxSpreadStart, spreadForIndex, updateReadIndex, pageRanges]);
 
   const isExternallyPaused = Boolean(sessionStartAt) && (Boolean(disabled) || isWindowBlurred || Boolean(summary) || versusConfigOpen);
   const effectivePaused = isPaused || isExternallyPaused;
@@ -556,9 +600,8 @@ export function ReaderView({
     isAutoAdvancingRef.current = false;
 
     const initialTarget = interactionMode === "read" ? resumeReadIndex : wasAutoAdvance ? 0 : resumeCursorIndex;
-    scrollReadIndexRef.current = initialTarget;
-    const activePage = findPageIndexForCursor(pageRanges, initialTarget);
-    setPageIndex(activePage >= 0 ? activePage - (activePage % pagesPerSpread) : 0);
+    updateReadIndex(initialTarget);
+    setTypingPageIndex(spreadForIndex(initialTarget));
 
     let rafId: number | null = null;
     if (effectiveReaderMode === "scroll" && interactionMode === "read") {
@@ -577,9 +620,7 @@ export function ReaderView({
     let rafId: number | null = null;
     if (interactionMode === "read" && prevMode !== "read") {
       const target = resumeReadIndex;
-      scrollReadIndexRef.current = target;
-      const activePage = findPageIndexForCursor(pageRanges, target);
-      setPageIndex(activePage >= 0 ? activePage - (activePage % pagesPerSpread) : 0);
+      updateReadIndex(target);
       if (effectiveReaderMode === "scroll") {
         rafId = window.requestAnimationFrame(() => scrollToReadIndex(target));
       }
@@ -589,39 +630,24 @@ export function ReaderView({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [effectiveReaderMode, interactionMode, pageRanges, pagesPerSpread, resumeReadIndex, scrollToReadIndex]);
+  }, [effectiveReaderMode, interactionMode, resumeReadIndex, scrollToReadIndex, updateReadIndex]);
 
-  // Keep scrollReadIndexRef synchronized with spread page turns in Read mode
-  useEffect(() => {
-    if (interactionMode === "read" && effectiveReaderMode === "spread") {
-      const spreadStart = pageRanges[pageIndex]?.start;
-      if (spreadStart !== undefined) {
-        scrollReadIndexRef.current = spreadStart;
-      }
+  useLayoutEffect(() => {
+    if (effectiveReaderMode === "scroll" && interactionMode === "read") {
+      scrollToReadIndex(readIndexRef.current);
     }
-  }, [effectiveReaderMode, interactionMode, pageIndex, pageRanges]);
+  }, [
+    effectiveReaderMode, interactionMode, scrollToReadIndex, fontFamily, fontRevision,
+    settings.baseFontSize, settings.lineHeight, availableWidth, availableHeight,
+  ]);
 
-  // Synchronize reading position when toggling between Spread and Scroll layouts
   useEffect(() => {
     const prevLayout = prevEffectiveReaderModeRef.current;
     prevEffectiveReaderModeRef.current = effectiveReaderMode;
-    if (prevLayout === effectiveReaderMode || interactionMode !== "read") {
-      return;
+    if (prevLayout !== effectiveReaderMode && interactionMode === "read") {
+      flushPendingProgressSaves();
     }
-    flushPendingProgressSaves();
-    let rafId: number | null = null;
-    if (effectiveReaderMode === "scroll") {
-      rafId = window.requestAnimationFrame(() => scrollToReadIndex(scrollReadIndexRef.current));
-    } else {
-      const activePage = findPageIndexForCursor(pageRanges, scrollReadIndexRef.current);
-      setPageIndex(activePage >= 0 ? activePage - (activePage % pagesPerSpread) : 0);
-    }
-    return () => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-      }
-    };
-  }, [effectiveReaderMode, flushPendingProgressSaves, interactionMode, pageRanges, pagesPerSpread, scrollToReadIndex]);
+  }, [effectiveReaderMode, flushPendingProgressSaves, interactionMode]);
 
   useEffect(() => {
     setSnapshot((prev) => {
@@ -861,6 +887,7 @@ export function ReaderView({
         if (aaMenuOpen) {
           event.preventDefault();
           setAaMenuOpen(false);
+          aaMenuRef.current?.querySelector("button")?.focus();
           return;
         }
         if (menuOpen) {
@@ -881,6 +908,15 @@ export function ReaderView({
             void flushSession(true);
           }
         }
+        return;
+      }
+
+      // Let the Aa controls handle their native keyboard actions while Type mode is active.
+      const inTypographyControl = aaMenuRef.current?.contains(target);
+      if (
+        ((aaMenuOpen || inTypographyControl) && event.key === "Tab") ||
+        (inTypographyControl && (event.key === "Enter" || event.key === " "))
+      ) {
         return;
       }
 
@@ -1043,6 +1079,7 @@ export function ReaderView({
     const handleNav = (event: KeyboardEvent) => {
       if (disabled || summary || versusConfigOpen || effectiveReaderMode !== "spread") return;
       const target = event.target as HTMLElement | null;
+      if (aaMenuRef.current?.contains(target)) return;
       if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT") {
         return;
       }
@@ -1051,17 +1088,15 @@ export function ReaderView({
       }
 
       if (event.key === "ArrowRight") {
-        hasDirtyReadProgressRef.current = true;
-        setPageIndex((current) => Math.min(maxSpreadStart, current + pagesPerSpread));
+        turnSpread(1);
       } else if (event.key === "ArrowLeft") {
-        hasDirtyReadProgressRef.current = true;
-        setPageIndex((current) => Math.max(0, current - pagesPerSpread));
+        turnSpread(-1);
       }
     };
 
     window.addEventListener("keydown", handleNav);
     return () => window.removeEventListener("keydown", handleNav);
-  }, [disabled, effectiveReaderMode, maxSpreadStart, pagesPerSpread, summary, versusConfigOpen]);
+  }, [disabled, effectiveReaderMode, summary, turnSpread, versusConfigOpen]);
 
   useEffect(() => {
     if (!hasDirtyTypingProgressRef.current) {
@@ -1093,26 +1128,14 @@ export function ReaderView({
     return () => window.clearTimeout(timer);
   }, [book.id, book.readProgress, safeChapterIndex, chapterLayoutOffsets, interactionMode, snapshot, tokens]);
 
-  const [scrollReadTick, setScrollReadTick] = useState(0);
-
   useEffect(() => {
     if (!hasDirtyReadProgressRef.current) {
       return;
     }
 
-    let readIndex = 0;
-    if (interactionMode === "read") {
-      if (effectiveReaderMode === "scroll") {
-        readIndex = scrollReadIndexRef.current;
-      } else {
-        readIndex = pageRanges[pageIndex]?.start ?? 0;
-      }
-    } else {
-      readIndex = currentCursorIndex(snapshot, tokens);
-    }
-
+    const position = interactionMode === "read" ? readIndex : currentCursorIndex(snapshot, tokens);
     const chapterBase = chapterLayoutOffsets.starts[safeChapterIndex] ?? 0;
-    const wholeReadProgress = Math.min(1, Math.max(0, (chapterBase + readIndex) / chapterLayoutOffsets.total));
+    const wholeReadProgress = Math.min(1, Math.max(0, (chapterBase + position) / chapterLayoutOffsets.total));
     if (interactionMode !== "read" && wholeReadProgress <= book.readProgress) {
       hasDirtyReadProgressRef.current = false;
       pendingReadSaveRef.current = null;
@@ -1121,7 +1144,7 @@ export function ReaderView({
 
     pendingReadSaveRef.current = {
       bookId: book.id,
-      readIndex,
+      readIndex: position,
       chapterIndex: safeChapterIndex,
       progress: wholeReadProgress,
     };
@@ -1141,11 +1164,8 @@ export function ReaderView({
     book.readProgress,
     safeChapterIndex,
     chapterLayoutOffsets,
-    effectiveReaderMode,
     interactionMode,
-    pageIndex,
-    pageRanges,
-    scrollReadTick,
+    readIndex,
     snapshot,
     tokens,
   ]);
@@ -1200,31 +1220,11 @@ export function ReaderView({
   }, [aaMenuOpen]);
 
   useEffect(() => {
-    if (pages.length === 0) {
-      if (pageIndex !== 0) setPageIndex(0);
-      return;
+    if (interactionMode !== "read") {
+      const target = spreadForIndex(currentCursorIndex(snapshot, tokens));
+      if (target !== typingPageIndex) setTypingPageIndex(target);
     }
-
-    if (interactionMode === "read") {
-      if (pageIndex > maxSpreadStart) {
-        setPageIndex(maxSpreadStart);
-      } else if (pageIndex % pagesPerSpread !== 0) {
-        setPageIndex(pageIndex - (pageIndex % pagesPerSpread));
-      }
-      return;
-    }
-
-    const currentIndex = currentCursorIndex(snapshot, tokens);
-    const activePage = findPageIndexForCursor(pageRanges, currentIndex);
-    if (activePage >= 0) {
-      const targetPageIndex = activePage - (activePage % pagesPerSpread);
-      if (targetPageIndex !== pageIndex) {
-        setPageIndex(targetPageIndex);
-      }
-    } else if (pageIndex > maxSpreadStart) {
-      setPageIndex(maxSpreadStart);
-    }
-  }, [pageRanges, pages.length, pagesPerSpread, maxSpreadStart, snapshot, tokens, interactionMode, pageIndex]);
+  }, [interactionMode, snapshot, spreadForIndex, tokens, typingPageIndex]);
 
   const navigate = useCallback(
     async (action: () => void) => {
@@ -1350,12 +1350,11 @@ export function ReaderView({
       nextReadChar = tokens[clamp(foundIdx, 0, tokens.length - 1)]?.start ?? 0;
     }
 
-    if (nextReadChar !== scrollReadIndexRef.current) {
-      scrollReadIndexRef.current = nextReadChar;
+    if (nextReadChar !== readIndexRef.current) {
       hasDirtyReadProgressRef.current = true;
-      setScrollReadTick((t) => (t + 1) % 1_000_000);
+      updateReadIndex(nextReadChar);
     }
-  }, [interactionMode, tokens]);
+  }, [interactionMode, tokens, updateReadIndex]);
 
   if (!chapter) {
     return (
@@ -1703,10 +1702,7 @@ export function ReaderView({
                 transition={READER_CHROME_TRANSITION}
                 onMouseEnter={() => setIsHoveringHud(true)}
                 onMouseLeave={() => setIsHoveringHud(false)}
-                onClick={() => {
-                  hasDirtyReadProgressRef.current = true;
-                  setPageIndex((current) => Math.max(0, current - pagesPerSpread));
-                }}
+                onClick={() => turnSpread(-1)}
                 disabled={pageIndex === 0}
                 className={cn(
                   "absolute left-3 top-1/2 z-40 h-11 w-11 md:left-4 group",
@@ -1726,12 +1722,7 @@ export function ReaderView({
                 transition={READER_CHROME_TRANSITION}
                 onMouseEnter={() => setIsHoveringHud(true)}
                 onMouseLeave={() => setIsHoveringHud(false)}
-                onClick={() => {
-                  hasDirtyReadProgressRef.current = true;
-                  setPageIndex((current) =>
-                    Math.min(maxSpreadStart, current + pagesPerSpread),
-                  );
-                }}
+                onClick={() => turnSpread(1)}
                 disabled={pageIndex >= maxSpreadStart}
                 className={cn(
                   "absolute right-3 top-1/2 z-40 h-11 w-11 md:right-4 group",
@@ -1776,13 +1767,16 @@ export function ReaderView({
                   <div
                     ref={scrollContainerRef}
                     onScroll={handleScrollRead}
-                    className="no-scrollbar min-h-0 flex-1 overflow-y-auto pr-1"
+                    className="no-scrollbar min-h-0 flex-1 overflow-y-auto pr-1 [overflow-anchor:none]"
                   >
                     <TypingLayer
                       key={`scroll-read-${chapter.id}`}
                       tokens={tokens}
                       snapshot={snapshot}
                       chapterText={normalizedText}
+                      fontFamily={fontFamily}
+                      fontRevision={fontRevision}
+                      wrapLongWords={useMeasuredPages}
                       noScroll={true}
                       faded={false}
                       interactionMode="read"
@@ -1797,6 +1791,9 @@ export function ReaderView({
                       tokens={tokens}
                       snapshot={snapshot}
                       chapterText={normalizedText}
+                      fontFamily={fontFamily}
+                      fontRevision={fontRevision}
+                      wrapLongWords={useMeasuredPages}
                       noScroll={false}
                       faded={true}
                       interactionMode={interactionMode}
@@ -1817,11 +1814,12 @@ export function ReaderView({
               )}
             >
               <SpreadPage
-                title={`Page ${pageIndex + 1} of ${Math.max(1, pages.length)}`}
+                title={`Page ${pageIndex + 1} of ${Math.max(1, pageRanges.length)}`}
                 style={settings}
                 boxHeightPx={boxHeightPx}
                 lineHeightPx={lineHeightPx}
                 maxMeasurePx={maxMeasurePx}
+                allowOverflow={useMeasuredPages}
                 slotRef={spreadSlotRef}
               >
                 {visibleLeft && (
@@ -1830,6 +1828,9 @@ export function ReaderView({
                     tokens={tokens}
                     snapshot={snapshot}
                     chapterText={normalizedText}
+                    fontFamily={fontFamily}
+                    fontRevision={fontRevision}
+                    wrapLongWords={useMeasuredPages}
                     visibleRange={visibleLeft}
                     noScroll={true}
                     faded={false}
@@ -1844,11 +1845,12 @@ export function ReaderView({
 
               {pagesPerSpread === 2 && (
                 <SpreadPage
-                  title={pageIndex + 2 <= pages.length ? `Page ${pageIndex + 2} of ${pages.length}` : ""}
+                  title={pageIndex + 2 <= pageRanges.length ? `Page ${pageIndex + 2} of ${pageRanges.length}` : ""}
                   style={settings}
                   boxHeightPx={boxHeightPx}
                   lineHeightPx={lineHeightPx}
                   maxMeasurePx={maxMeasurePx}
+                  allowOverflow={useMeasuredPages}
                 >
                   {visibleRight && (
                     <TypingLayer
@@ -1856,6 +1858,9 @@ export function ReaderView({
                       tokens={tokens}
                       snapshot={snapshot}
                       chapterText={normalizedText}
+                      fontFamily={fontFamily}
+                      fontRevision={fontRevision}
+                      wrapLongWords={useMeasuredPages}
                       visibleRange={visibleRight}
                       noScroll={true}
                       faded={false}
@@ -2116,50 +2121,49 @@ function ReaderAppearancePopover({
           {isRead ? "Reading Font" : "Typing Font"}
         </span>
         {isRead ? (
-          <div className="grid grid-cols-3 gap-1.5">
-            {([
-              ["atkinson", "Atkinson"],
-              ["lexend", "Lexend"],
-              ["inter", "Inter"],
-            ] as Array<[ReadFont, string]>).map(([val, label]) => (
+          <div className="grid grid-cols-2 gap-1.5">
+            {READ_FONTS.map((val) => (
               <button
                 key={val}
                 type="button"
+                aria-label={readingFontLabels[val].full}
+                aria-pressed={settings.readFont === val}
                 onClick={() => onChange({ ...settings, readFont: val })}
                 className={cn(
-                  "rounded-xl border py-1.5 text-xs font-medium transition",
+                  "rounded-xl border py-1.5 text-xs font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]",
                   settings.readFont === val
                     ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
                     : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:text-[var(--text)]",
                 )}
               >
-                {label}
+                {readingFontLabels[val].short}
               </button>
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-1.5">
-            {([
-              ["jetbrains-mono", "JetBrains", false],
-              ["fira-code", "Fira Code", !unlocks?.premiumTypography],
-              ["geist-mono", "Geist", false],
-            ] as Array<[AppFont, string, boolean]>).map(([val, label, locked]) => (
-              <button
-                key={val}
-                type="button"
-                disabled={locked}
-                title={locked ? "Unlocks at Level 15" : label}
-                onClick={() => onChange({ ...settings, font: val })}
-                className={cn(
-                  "rounded-xl border py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-45",
-                  settings.font === val
-                    ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
-                    : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:text-[var(--text)]",
-                )}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="grid grid-cols-2 gap-1.5">
+            {APP_FONTS.map((val) => {
+              const locked = val === "fira-code" && !unlocks?.premiumTypography;
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  disabled={locked}
+                  aria-label={typingFontLabels[val].full}
+                  aria-pressed={settings.font === val}
+                  title={locked ? "Unlocks at Level 15" : typingFontLabels[val].full}
+                  onClick={() => onChange({ ...settings, font: val })}
+                  className={cn(
+                    "rounded-xl border py-1.5 text-xs font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-45",
+                    settings.font === val
+                      ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                      : "border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:text-[var(--text)]",
+                  )}
+                >
+                  {typingFontLabels[val].short}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -2265,6 +2269,7 @@ function SpreadPage({
   boxHeightPx,
   lineHeightPx,
   maxMeasurePx,
+  allowOverflow,
   slotRef,
   children,
 }: {
@@ -2273,6 +2278,7 @@ function SpreadPage({
   boxHeightPx: number;
   lineHeightPx: number;
   maxMeasurePx: number;
+  allowOverflow: boolean;
   slotRef?: React.RefObject<HTMLDivElement>;
   children: ReactNode;
 }) {
@@ -2301,7 +2307,10 @@ function SpreadPage({
         </p>
         <div ref={slotRef} className="min-h-0 flex-1 overflow-hidden">
           <div
-            className="shrink-0 overflow-hidden whitespace-pre-wrap"
+            className={cn(
+              "shrink-0 whitespace-pre-wrap",
+              allowOverflow ? "overflow-x-hidden overflow-y-auto" : "overflow-hidden",
+            )}
             style={{
               height: `${boxHeightPx}px`,
             }}

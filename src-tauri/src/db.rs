@@ -2787,6 +2787,23 @@ mod tests {
     }
 
     #[test]
+    fn saves_accessible_font_choices_across_reopen() -> Result<()> {
+        let temp = TestDir::new("font-settings")?;
+        let path = temp.db_path("typeread.sqlite");
+        {
+            let db = Database::new(&path)?;
+            let mut settings = db.get_settings()?;
+            settings.font = "atkinson-mono".to_string();
+            settings.read_font = "open-dyslexic".to_string();
+            db.save_settings(&settings)?;
+        }
+        let saved = Database::new(&path)?.get_settings()?;
+        assert_eq!(saved.font, "atkinson-mono");
+        assert_eq!(saved.read_font, "open-dyslexic");
+        Ok(())
+    }
+
+    #[test]
     fn app_settings_json_deserializes_legacy_payload_without_effects_intensity() {
         let legacy_json = r##"{
             "theme": "dracula",

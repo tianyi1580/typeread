@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { resolveKeyboardLayout } from "../lib/keyboard-layouts";
 import { clamp, cn, formatPercent } from "../lib/utils";
 import { useBufferedKeystrokeTransport } from "../hooks/useBufferedKeystrokeTransport";
+import { useFontRevision } from "../hooks/useFontRevision";
 import { useAppStore } from "../store/app-store";
+import { resolveMonoFontStack } from "../theme";
 import {
   STARTER_DRILL_PRESETS,
   buildPracticeText,
@@ -90,6 +92,8 @@ export function PracticeView({
   disabled,
   smartDrillNonce,
 }: PracticeViewProps) {
+  const fontFamily = resolveMonoFontStack(settings.font);
+  const fontRevision = useFontRevision(fontFamily);
   const customDrillKeys = useAppStore((state) => state.practiceDrillKeys);
   const setPracticeDrillKeys = useAppStore((state) => state.setPracticeDrillKeys);
   const weakKeysEnabled = useAppStore((state) => state.practiceWeakKeysEnabled);
@@ -1247,6 +1251,8 @@ export function PracticeView({
                   tokens={tokens}
                   snapshot={snapshot}
                   chapterText={practiceText}
+                  fontFamily={fontFamily}
+                  fontRevision={fontRevision}
                   className={cn(
                     "mx-auto max-w-[68ch] text-lg leading-9 md:text-[1.35rem] md:leading-[2.5rem] transition-opacity duration-300",
                     status === "completed" && "pointer-events-none opacity-35",

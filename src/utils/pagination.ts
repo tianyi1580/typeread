@@ -35,6 +35,12 @@ function resolveWrappedLineState(charsInLine: number, charsPerLine: number) {
   };
 }
 
+interface PageMeasurements {
+  width: number;
+  measure: (text: string) => number;
+  newlineMarkerWidth?: number;
+}
+
 /**
  * Splits text into pages based on the available vertical space (maxLines).
  * It simulates word-wrapping to estimate how many lines each token will occupy.
@@ -44,13 +50,15 @@ function resolveWrappedLineState(charsInLine: number, charsPerLine: number) {
  * @param maxLines - Maximum number of lines per page.
  * @param charsPerLine - Estimated characters per line.
  * @param tokens - Tokenized words in the text.
+ * @param measurements - Optional real width and text metrics in CSS pixels.
  * @returns An array of page ranges.
  */
 export function paginateText(
   text: string, 
   maxLines: number,
   charsPerLine: number,
-  tokens: TokenizedWord[]
+  tokens: TokenizedWord[],
+  measurements?: PageMeasurements,
 ): PageRange[] {
 
   if (tokens.length === 0) {
@@ -61,7 +69,8 @@ export function paginateText(
   // We use a slightly more conservative charsPerLine internally to account for 
   // proportional font variance and potential browser wrapping differences.
   const safeMaxLines = Math.max(1, maxLines);
-  const safeCharsPerLine = Math.max(10, charsPerLine);
+  const lineCapacity = measurements ? Math.max(1, measurements.width) : Math.max(10, charsPerLine);
+  const measure = measurements?.measure ?? ((value: string) => value.length);
 
   const ranges: PageRange[] = [];
   let currentTokenIndex = 0;
@@ -75,27 +84,27 @@ export function paginateText(
     }
     const rangeStart = cursor;
     let linesUsed = 1; // Start with the first line
-    let currentLineChars = 0;
+    let lineWidth = 0;
     let bestBreakIndex = currentTokenIndex;
 
     for (let i = currentTokenIndex; i < tokens.length; i++) {
       const token = tokens[i];
-      const wordLength = token.word.length;
+      const wordWidth = measure(token.word);
       
       // 1. Simulate word wrapping
       // If adding this word exceeds the line width, it moves to a new line
-      if (currentLineChars + wordLength > safeCharsPerLine && currentLineChars > 0) {
+      if (lineWidth + wordWidth > lineCapacity && lineWidth > 0) {
         linesUsed++;
-        currentLineChars = wordLength;
+        lineWidth = wordWidth;
       } else {
-        currentLineChars += wordLength;
+        lineWidth += wordWidth;
       }
 
       // Handle words longer than a single line (rare but possible)
-      if (currentLineChars > safeCharsPerLine) {
-        const overflow = resolveWrappedLineState(currentLineChars, safeCharsPerLine);
+      if (lineWidth > lineCapacity) {
+        const overflow = resolveWrappedLineState(lineWidth, lineCapacity);
         linesUsed += overflow.additionalLines;
-        currentLineChars = overflow.charsOnLastLine;
+        lineWidth = overflow.charsOnLastLine;
       }
 
       // 2. Check if we've exceeded the page capacity BEFORE adding the separator
@@ -107,16 +116,19 @@ export function paginateText(
       // 3. Handle the separator (spaces or newlines)
       if (token.separator.includes("\n")) {
         const parts = token.separator.split("\n");
-        const newlineCount = parts.length - 1;
-        linesUsed += newlineCount;
-        // The characters after the last newline start the new line
-        currentLineChars = parts[parts.length - 1].length;
+        for (let index = 0; index < parts.length - 1; index++) {
+          // The typing view displays a return marker before each hard break.
+          const usedWidth = lineWidth + measure(parts[index]) + (measurements?.newlineMarkerWidth ?? 0);
+          linesUsed += measurements ? Math.max(1, Math.ceil(usedWidth / lineCapacity)) : 1;
+          lineWidth = 0;
+        }
+        lineWidth = measure(parts[parts.length - 1]);
       } else {
-        currentLineChars += token.separator.length;
-        if (currentLineChars > safeCharsPerLine) {
-          const overflow = resolveWrappedLineState(currentLineChars, safeCharsPerLine);
+        lineWidth += measure(token.separator);
+        if (lineWidth > lineCapacity) {
+          const overflow = resolveWrappedLineState(lineWidth, lineCapacity);
           linesUsed += overflow.additionalLines;
-          currentLineChars = overflow.charsOnLastLine;
+          lineWidth = overflow.charsOnLastLine;
         }
       }
 

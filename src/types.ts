@@ -62,10 +62,10 @@ export type ThemeName = (typeof THEME_NAMES)[number];
 /**
  * Available application fonts.
  */
-export const APP_FONTS = ["jetbrains-mono", "fira-code", "geist-mono"] as const;
+export const APP_FONTS = ["jetbrains-mono", "fira-code", "geist-mono", "atkinson-mono", "open-dyslexic-mono"] as const;
 export type AppFont = (typeof APP_FONTS)[number];
 
-export const READ_FONTS = ["atkinson", "lexend", "inter"] as const;
+export const READ_FONTS = ["atkinson", "lexend", "inter", "open-dyslexic"] as const;
 export type ReadFont = (typeof READ_FONTS)[number];
 
 /**

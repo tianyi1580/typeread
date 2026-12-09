@@ -27,6 +27,10 @@ interface TypingLayerProps {
   snapshot: TypingSnapshot;
   /** Full text of the chapter. */
   chapterText: string;
+  fontFamily: string;
+  fontRevision: number;
+  /** Match the measured paginator's wrapping of words wider than the page. */
+  wrapLongWords?: boolean;
   /** Optional visible character range for pagination. */
   visibleRange?: { start: number; end: number };
   /** Disable automatic scrolling. */
@@ -54,6 +58,9 @@ export function TypingLayer({
   tokens,
   snapshot,
   chapterText,
+  fontFamily,
+  fontRevision,
+  wrapLongWords,
   visibleRange,
   noScroll,
   className,
@@ -448,7 +455,7 @@ export function TypingLayer({
     };
 
     updateCaretAndEmit();
-  }, [snapshot.currentWordIndex, snapshot.words[snapshot.currentWordIndex]?.typed.length, interactionMode, theme, windowStart, noScroll, visibleRange, enableParticleTrails, isSubtleEffects]);
+  }, [snapshot.currentWordIndex, snapshot.words[snapshot.currentWordIndex]?.typed.length, interactionMode, theme, windowStart, noScroll, visibleRange, enableParticleTrails, isSubtleEffects, fontFamily, fontRevision]);
 
   // Stable resize handler to prevent listener churn on every keystroke
   useEffect(() => {
@@ -490,6 +497,8 @@ export function TypingLayer({
       <div
         ref={containerRef}
         style={{
+          fontFamily,
+          overflowWrap: wrapLongWords ? "anywhere" : undefined,
           paddingTop: noScroll ? undefined : "0",
           paddingBottom: noScroll ? undefined : "50vh",
         }}

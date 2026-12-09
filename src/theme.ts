@@ -322,25 +322,42 @@ const fontFamilyMap: Record<AppFont, string> = {
   "jetbrains-mono": '"JetBrains Mono Variable", "JetBrains Mono"',
   "fira-code": '"Fira Code Variable", "Fira Code"',
   "geist-mono": '"Geist Mono Variable", "Geist Mono"',
+  "atkinson-mono": '"Atkinson Hyperlegible Mono Variable"',
+  "open-dyslexic-mono": '"OpenDyslexic Mono"',
 };
 
 const readFontFamilyMap: Record<ReadFont, string> = {
   atkinson: '"Atkinson Hyperlegible"',
   lexend: '"Lexend Variable", "Lexend"',
   inter: '"Inter Variable", "Inter"',
+  "open-dyslexic": '"OpenDyslexic"',
+};
+
+export const typingFontLabels: Record<AppFont, { full: string; short: string }> = {
+  "jetbrains-mono": { full: "JetBrains Mono", short: "JetBrains" },
+  "fira-code": { full: "Fira Code", short: "Fira Code" },
+  "geist-mono": { full: "Geist Mono", short: "Geist" },
+  "atkinson-mono": { full: "Atkinson Hyperlegible Mono", short: "Atkinson Mono" },
+  "open-dyslexic-mono": { full: "OpenDyslexic Mono", short: "OpenDyslexic Mono" },
+};
+
+export const readingFontLabels: Record<ReadFont, { full: string; short: string }> = {
+  atkinson: { full: "Atkinson Hyperlegible", short: "Atkinson" },
+  lexend: { full: "Lexend", short: "Lexend" },
+  inter: { full: "Inter", short: "Inter" },
+  "open-dyslexic": { full: "OpenDyslexic", short: "OpenDyslexic" },
 };
 
 export function resolveMonoFontStack(font: AppFont) {
   return `${fontFamilyMap[font] ?? fontFamilyMap["jetbrains-mono"]}, ui-monospace, monospace`;
 }
 
-export function resolveReaderFontStack(settings: AppSettings) {
-  const isReadMode = settings.interactionMode === "read";
-  const family = isReadMode
-    ? (readFontFamilyMap[settings.readFont] ?? readFontFamilyMap["inter"])
-    : (fontFamilyMap[settings.font] ?? fontFamilyMap["jetbrains-mono"]);
-  const fallback = isReadMode ? "system-ui, -apple-system, sans-serif" : "ui-monospace, monospace";
-  return `${family}, ${fallback}`;
+export function resolveReadFontStack(font: ReadFont) {
+  return `${readFontFamilyMap[font] ?? readFontFamilyMap.inter}, system-ui, -apple-system, sans-serif`;
+}
+
+export function resolveReaderFontStack(settings: AppSettings, mode = settings.interactionMode) {
+  return mode === "read" ? resolveReadFontStack(settings.readFont) : resolveMonoFontStack(settings.font);
 }
 
 export function applyTheme(settings: AppSettings) {

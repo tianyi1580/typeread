@@ -2,6 +2,8 @@ import { Component, type ErrorInfo, type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/jetbrains-mono/wght-italic.css";
+import "@fontsource-variable/atkinson-hyperlegible-mono";
+import "@fontsource-variable/atkinson-hyperlegible-mono/wght-italic.css";
 import "@fontsource-variable/fira-code";
 import "@fontsource-variable/geist-mono";
 import "@fontsource-variable/geist-mono/wght-italic.css";

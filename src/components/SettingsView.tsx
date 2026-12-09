@@ -5,12 +5,12 @@ import { ColorPicker } from "./ui/color-picker";
 import { Modal } from "./ui/modal";
 import { CheckIcon, CloseIcon } from "./ui/icons";
 import { triggerOnboardingReplay } from "./OnboardingTutorial";
-import { themeMap } from "../theme";
+import { readingFontLabels, resolveMonoFontStack, resolveReadFontStack, themeMap, typingFontLabels } from "../theme";
 import { cn, clamp } from "../lib/utils";
 import { api } from "../lib/tauri";
 import { defaultSettings } from "../store/app-store";
 import { parseIgnoredCharacterSet } from "../utils/typing";
-import type { AppSettings, AppFont, EffectsIntensity, ReadFont, ProfileProgress, ThemeName } from "../types";
+import { APP_FONTS, READ_FONTS, type AppSettings, type EffectsIntensity, type ProfileProgress, type ThemeName } from "../types";
 
 type SettingsSection = "appearance" | "reading" | "storage";
 
@@ -264,57 +264,32 @@ export function SettingsView({
               <div className="liquid-glass-soft space-y-7 rounded-[28px] p-6 sm:p-7">
                 <div className="space-y-3">
                   <p className="text-xs font-semibold text-[var(--text-muted)]">Typing Font (Monospace)</p>
-                  <div className="grid gap-3.5 md:grid-cols-3">
-                    <FontPreviewCard
-                      label="JetBrains Mono"
-                      value="jetbrains-mono"
-                      active={settings.font === "jetbrains-mono"}
-                      sample="The quick brown fox hits 87 WPM."
-                      onClick={(font) => onChange({ ...settings, font: font as AppFont })}
-                    />
-                    <FontPreviewCard
-                      label="Fira Code"
-                      value="fira-code"
-                      active={settings.font === "fira-code"}
-                      sample="Pack my box with five dozen jugs."
-                      locked={!unlocks.premiumTypography}
-                      lockLabel="Lvl 15"
-                      onClick={(font) => onChange({ ...settings, font: font as AppFont })}
-                    />
-                    <FontPreviewCard
-                      label="Geist Mono"
-                      value="geist-mono"
-                      active={settings.font === "geist-mono"}
-                      sample="Sphinx of black quartz, judge my vow."
-                      onClick={(font) => onChange({ ...settings, font: font as AppFont })}
-                    />
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    {APP_FONTS.map((font) => (
+                      <FontPreviewCard
+                        key={font}
+                        label={typingFontLabels[font].full}
+                        fontFamily={resolveMonoFontStack(font)}
+                        active={settings.font === font}
+                        locked={font === "fira-code" && !unlocks.premiumTypography}
+                        onClick={() => onChange({ ...settings, font })}
+                      />
+                    ))}
                   </div>
                 </div>
 
                 <div className="space-y-3">
                   <p className="text-xs font-semibold text-[var(--text-muted)]">Reading Font (Proportional)</p>
-                  <div className="grid gap-3.5 md:grid-cols-3">
-                    <FontPreviewCard
-                      label="Atkinson Hyperlegible"
-                      value="atkinson"
-                      active={settings.readFont === "atkinson"}
-                      sample="Designed for maximum character distinction."
-                      onClick={(font) => onChange({ ...settings, readFont: font as ReadFont })}
-                    />
-                    <FontPreviewCard
-                      label="Lexend"
-                      value="lexend"
-                      active={settings.readFont === "lexend"}
-                      sample="Designed to reduce visual crowding while reading."
-                      onClick={(font) => onChange({ ...settings, readFont: font as ReadFont })}
-                    />
-                    <FontPreviewCard
-                      label="Inter"
-                      value="inter"
-                      active={settings.readFont === "inter"}
-                      sample="Crisp contemporary sans-serif for clean pages."
-                      onClick={(font) => onChange({ ...settings, readFont: font as ReadFont })}
-                    />
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    {READ_FONTS.map((font) => (
+                      <FontPreviewCard
+                        key={font}
+                        label={readingFontLabels[font].full}
+                        fontFamily={resolveReadFontStack(font)}
+                        active={settings.readFont === font}
+                        onClick={() => onChange({ ...settings, readFont: font })}
+                      />
+                    ))}
                   </div>
                 </div>
 
@@ -707,41 +682,26 @@ function SelectField<T extends string>({
 
 function FontPreviewCard({
   label,
-  value,
+  fontFamily,
   active,
-  sample,
   locked = false,
-  lockLabel,
   onClick,
 }: {
   label: string;
-  value: AppFont | ReadFont;
+  fontFamily: string;
   active: boolean;
-  sample: string;
   locked?: boolean;
-  lockLabel?: string;
-  onClick: (font: AppFont | ReadFont) => void;
+  onClick: () => void;
 }) {
-  const previewFont =
-    value === "fira-code"
-      ? '"Fira Code Variable", "Fira Code", ui-monospace, monospace'
-      : value === "geist-mono"
-        ? '"Geist Mono Variable", "Geist Mono", ui-monospace, monospace'
-        : value === "jetbrains-mono"
-          ? '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace'
-          : value === "atkinson"
-            ? '"Atkinson Hyperlegible", sans-serif'
-            : value === "lexend"
-              ? '"Lexend Variable", "Lexend", sans-serif'
-              : '"Inter Variable", "Inter", sans-serif';
-
   return (
     <button
       type="button"
       disabled={locked}
-      onClick={() => onClick(value)}
+      aria-label={label}
+      aria-pressed={active}
+      onClick={onClick}
       className={cn(
-        "liquid-glass-soft relative rounded-2xl border p-4 text-left transition-all disabled:cursor-not-allowed disabled:opacity-50",
+        "liquid-glass-soft relative rounded-2xl border p-4 text-left transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50",
         active
           ? "border-[var(--accent)] ring-2 ring-[var(--accent)]/35"
           : "border-[var(--border)] hover:border-[var(--accent)]/50",
@@ -749,14 +709,14 @@ function FontPreviewCard({
     >
       <div className="flex items-center justify-between gap-2">
         <p className={cn("text-xs font-bold", active && "text-[var(--accent)]")}>{label}</p>
-        {locked && lockLabel && (
+        {locked && (
           <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-muted)]">
-            {lockLabel}
+            Lvl 15
           </span>
         )}
       </div>
-      <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]" style={{ fontFamily: previewFont }}>
-        {sample}
+      <p className="mt-3 text-sm leading-relaxed text-[var(--text-muted)]" style={{ fontFamily }}>
+        Il1 O0 bdpq · Pick a quiet spot.
       </p>
     </button>
   );
