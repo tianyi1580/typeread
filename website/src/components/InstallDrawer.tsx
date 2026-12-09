@@ -19,6 +19,7 @@ export function InstallDrawer({
 }: InstallDrawerProps) {
   const [tab, setTab] = useState<"macos" | "windows">(initialPlatform);
   const [copiedBrew, setCopiedBrew] = useState(false);
+  const [copiedUpgrade, setCopiedUpgrade] = useState(false);
   const [copiedXattr, setCopiedXattr] = useState(false);
 
   useEffect(() => {
@@ -138,6 +139,29 @@ export function InstallDrawer({
                       className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/[0.14]"
                     >
                       {copiedBrew ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-400" />
+                          <span className="text-emerald-300">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-black/35 px-3 py-1.5 font-mono text-[11px] text-zinc-400">
+                    <span className="no-scrollbar overflow-x-auto whitespace-nowrap">
+                      <span className="mr-1.5 select-none font-sans text-zinc-500">Update:</span>
+                      <span className="text-zinc-300">{RELEASE_CONFIG.homebrewUpgradeCommand}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyText(RELEASE_CONFIG.homebrewUpgradeCommand, setCopiedUpgrade)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 font-sans text-[11px] font-medium text-[#8aadf4] hover:bg-white/[0.06]"
+                    >
+                      {copiedUpgrade ? (
                         <>
                           <Check className="h-3 w-3 text-emerald-400" />
                           <span className="text-emerald-300">Copied</span>

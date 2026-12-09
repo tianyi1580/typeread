@@ -14,6 +14,7 @@ export function DownloadSection({
   onTriggerWindowsDownload,
 }: DownloadSectionProps) {
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [copiedUpgrade, setCopiedUpgrade] = useState(false);
   const [showMacDmg, setShowMacDmg] = useState(false);
   const [copiedXattr, setCopiedXattr] = useState(false);
   const prefersReducedMotion = useReducedMotion() ?? false;
@@ -87,6 +88,30 @@ export function DownloadSection({
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-white/[0.12]"
                   >
                     {copiedCmd ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-400" />
+                        <span className="text-emerald-300">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-black/35 px-3.5 py-2 font-mono text-[11px] text-zinc-400">
+                  <span className="no-scrollbar overflow-x-auto whitespace-nowrap">
+                    <span className="mr-2 select-none font-sans text-zinc-500">Update:</span>
+                    <span className="text-zinc-300">{RELEASE_CONFIG.homebrewUpgradeCommand}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => copyCommand(RELEASE_CONFIG.homebrewUpgradeCommand, setCopiedUpgrade)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 font-sans text-[11px] font-medium text-[#8aadf4] transition-colors hover:bg-white/[0.06]"
+                  >
+                    {copiedUpgrade ? (
                       <>
                         <Check className="h-3 w-3 text-emerald-400" />
                         <span className="text-emerald-300">Copied</span>
