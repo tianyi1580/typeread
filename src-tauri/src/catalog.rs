@@ -2,7 +2,7 @@ use std::{
     collections::HashSet,
     fs::{self, File},
     io::{BufWriter, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -572,6 +572,7 @@ pub(crate) async fn download_and_import_catalog_book(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use crate::{db::Database, load_book_inner, parser, starter_books};
     use std::{
         collections::HashMap,
@@ -1152,7 +1153,7 @@ mod tests {
         // Direct redirect policy check for https -> http downgrade
         let https_origin = Url::parse("https://tianyi1580.github.io/typeread/catalog.json").unwrap();
         let http_downgrade = Url::parse("http://tianyi1580.github.io/typeread/catalog.json").unwrap();
-        assert!(check_redirect_allowed(&http_downgrade, &[https_origin.clone()]).is_err());
+        assert!(check_redirect_allowed(&http_downgrade, std::slice::from_ref(&https_origin)).is_err());
 
         let same_https = Url::parse("https://tianyi1580.github.io/other/catalog.json").unwrap();
         assert!(check_redirect_allowed(&same_https, &[https_origin]).is_ok());
@@ -1268,6 +1269,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "parses and imports all 100 curated catalog EPUBs; run explicitly when modifying catalog/ or parser.rs"]
     fn verify_curated_catalog_epubs() -> anyhow::Result<()> {
         let catalog_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../catalog");
         let catalog_json_path = catalog_dir.join("catalog.json");

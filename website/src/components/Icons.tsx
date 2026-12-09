@@ -6,7 +6,7 @@ export function TypeReadMark({
 }: ImgHTMLAttributes<HTMLImageElement>) {
   return (
     <img
-      src="./app-icon.png"
+      src="./app-icon.svg"
       alt="TypeRead"
       draggable={false}
       className={`select-none object-contain ${className}`}

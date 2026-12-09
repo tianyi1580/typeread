@@ -28,6 +28,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify catalog integrity
+        run: python3 scripts/build_catalog.py --verify-only
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 

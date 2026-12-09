@@ -7,6 +7,7 @@ Website & downloads: [typeread-iota.vercel.app](https://typeread-iota.vercel.app
 ## Features
 
 - **Local library**: Import `.epub`, `.md`, `.txt`, and `.pdf` files with chapter detection and local SQLite persistence.
+- **Free Classics Catalog**: Browse and download 100 curated worldwide public-domain EPUBs directly inside TypeRead with SHA-256 verification and filtering by literary form, genre, length, and search.
 - **Typing engine**:
   - Loose typing with word anchors so mistakes highlight without blocking input.
   - Punctuation normalization (maps curly quotes and em-dashes to standard ASCII characters) and customizable auto-skipped characters.
@@ -28,10 +29,13 @@ typeread/
 ├── src-tauri/
 │   └── src/
 │       ├── main.rs        # Tauri commands and app setup
+│       ├── catalog.rs     # Remote classics catalog fetch, SHA-256 verification, and import
 │       ├── db.rs          # SQLite schema, migrations, and queries
 │       ├── parser.rs      # EPUB, Markdown, TXT, and PDF parsing
 │       ├── analytics.rs   # Typing metrics and transition analysis
 │       └── models.rs      # Shared Rust data models
+├── catalog/               # Curated public-domain EPUB catalog and manifest (deployed via GitHub Pages)
+├── scripts/               # Catalog build/verify and release sync scripts
 ├── src/
 │   ├── components/        # Views and UI primitives
 │   ├── hooks/             # Keystroke batching and effects hooks

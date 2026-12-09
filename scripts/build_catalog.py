@@ -4,6 +4,7 @@ Build and verify the TypeRead curated public-domain EPUB catalog.
 
 Usage:
   python3 scripts/build_catalog.py --build [--cache-dir <dir>] [--workers 4]
+  python3 scripts/build_catalog.py --sanitize-existing
   python3 scripts/build_catalog.py --sync-from-rust <stats.tsv>
   python3 scripts/build_catalog.py --verify-only
 """
@@ -50,9 +51,11 @@ VALID_FORMS = (
     "Essays & Philosophy",
 )
 
-VALID_SOURCES = ("Standard Ebooks", "Project Gutenberg")
+CATALOG_SOURCE = "Public Domain (adapted from Standard Ebooks)"
+VALID_SOURCES = (CATALOG_SOURCE, "Public Domain")
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+SE_CITE_RE = re.compile(r"<cite>\s*—[\u2060\s]*Standard Ebooks\s*</cite>", re.IGNORECASE)
 
 BOILERPLATE_SPINE_BASENAMES = {
     "imprint.xhtml",
@@ -200,7 +203,7 @@ class CuratedSpec:
     year: int
     description: str
     branch: str = "master"
-    source: str = "Standard Ebooks"
+    source: str = CATALOG_SOURCE
 
 
 # 100 verified worldwide public-domain works (authors & translators died >= 70 years ago / pre-1928)
@@ -500,14 +503,27 @@ def curl_download(url: str, dest: Path, retries: int = 3) -> None:
     raise RuntimeError(f"Failed to download {url}: {last_err}")
 
 
+def sanitize_xhtml_trademarks(xhtml_bytes: bytes) -> bytes:
+    """Replace editorial Standard Ebooks citations in XHTML body text with neutral attribution."""
+    if b"Standard Ebooks" not in xhtml_bytes and b"standard ebooks" not in xhtml_bytes.lower():
+        return xhtml_bytes
+    text = xhtml_bytes.decode("utf-8", errors="replace")
+    updated = SE_CITE_RE.sub("<cite>—\u2060Editor</cite>", text)
+    return updated.encode("utf-8")
+
+
 def strip_boilerplate_from_opf(
     opf_bytes: bytes,
-    strip_cover: bool = False,
+    book_id: str,
+    description: str,
+    strip_cover: bool = True,
     strip_illustrations: bool = False,
 ) -> Tuple[bytes, Set[str], str, str]:
     """
-    Remove Standard Ebooks boilerplate spine items (imprint, colophon, uncopyright, titlepage, halftitlepage)
-    from content.opf and return (updated_opf_bytes, excluded_hrefs_relative_to_opf, title, author).
+    Remove Standard Ebooks boilerplate spine items, trademarked cover/publisher metadata,
+    and update OPF metadata so modified EPUBs are clearly identified as TypeRead adaptations
+    of CC0 1.0 public-domain source files.
+    Returns (updated_opf_bytes, excluded_hrefs_relative_to_opf, title, author).
     """
     ET.register_namespace("", "http://www.idpf.org/2007/opf")
     ET.register_namespace("dc", "http://purl.org/dc/elements/1.1/")
@@ -522,6 +538,66 @@ def strip_boilerplate_from_opf(
     author_el = root.find(".//dc:creator", ns)
     title = (title_el.text or "").strip() if title_el is not None else ""
     author = (author_el.text or "").strip() if author_el is not None else ""
+
+    metadata = root.find("opf:metadata", ns)
+    if metadata is not None:
+        removed_ids: Set[str] = set()
+        for child in list(metadata):
+            tag = local_tag(child.tag)
+            cid = child.attrib.get("id", "")
+            prop = child.attrib.get("property", "")
+            refines = child.attrib.get("refines", "")
+            href = child.attrib.get("href", "")
+            text_val = (child.text or "").strip()
+
+            if tag == "identifier" and (cid == "uid" or "standardebooks.org" in text_val.lower()):
+                child.text = f"urn:typeread:catalog:{book_id}"
+                continue
+
+            if tag == "publisher":
+                child.text = "TypeRead"
+                continue
+
+            if tag == "rights":
+                child.text = (
+                    "The source text of this work is in the public domain. "
+                    "This edition is adapted for TypeRead from CC0 1.0 public-domain source files."
+                )
+                continue
+
+            if tag == "description" and description:
+                child.text = description
+                continue
+
+            if tag == "meta" and prop == "file-as" and refines == "#publisher":
+                child.text = "TypeRead"
+                continue
+
+            if tag == "link" and (
+                "standardebooks" in href.lower()
+                or refines in {"#publisher", "#vcs-repository"}
+            ):
+                metadata.remove(child)
+                continue
+
+            if tag == "meta" and (
+                cid in {"conformance-statement", "long-description", "vcs-repository"}
+                or prop in {"a11y:certifiedBy", "se:long-description"}
+                or prop.startswith("se:url.")
+                or refines == "#conformance-statement"
+                or (strip_cover and child.attrib.get("name", "").lower() == "cover")
+                or "standard ebooks" in text_val.lower()
+                or "standardebooks.org" in text_val.lower()
+            ):
+                if cid:
+                    removed_ids.add(f"#{cid}")
+                metadata.remove(child)
+                continue
+
+        if removed_ids:
+            for child in list(metadata):
+                if child.attrib.get("refines", "") in removed_ids:
+                    metadata.remove(child)
 
     manifest = root.find("opf:manifest", ns)
     spine = root.find("opf:spine", ns)
@@ -561,14 +637,6 @@ def strip_boilerplate_from_opf(
             if ref.attrib.get("href", "") in excluded_hrefs:
                 guide.remove(ref)
 
-    # Remove references to excluded cover in <meta name="cover" ...> if stripped
-    if strip_cover:
-        metadata = root.find("opf:metadata", ns)
-        if metadata is not None:
-            for meta in list(metadata):
-                if meta.attrib.get("name", "").lower() == "cover":
-                    metadata.remove(meta)
-
     updated = ET.tostring(root, encoding="utf-8", xml_declaration=True)
     return updated, excluded_hrefs, title, author
 
@@ -576,11 +644,13 @@ def strip_boilerplate_from_opf(
 def build_epub_from_tarball(
     tar_path: Path,
     epub_out: Path,
-    strip_cover: bool = False,
+    book_id: str,
+    description: str,
+    strip_cover: bool = True,
     strip_illustrations: bool = False,
 ) -> Tuple[str, str, int, int, int]:
     """
-    Build a clean EPUB from a Standard Ebooks GitHub source tarball.
+    Build a clean, trademark-sanitized EPUB from a Standard Ebooks GitHub source tarball.
     Returns (title, author, chapter_count, char_count, word_count).
     """
     src_files: Dict[str, bytes] = {}
@@ -605,6 +675,8 @@ def build_epub_from_tarball(
 
     opf_bytes, excluded_hrefs, title, author = strip_boilerplate_from_opf(
         src_files["epub/content.opf"],
+        book_id=book_id,
+        description=description,
         strip_cover=strip_cover,
         strip_illustrations=strip_illustrations,
     )
@@ -635,6 +707,7 @@ def build_epub_from_tarball(
         if raw_html is None:
             raise RuntimeError(f"Missing spine file {full_zip_path} in {tar_path}")
         raw_html = convert_drama_tables_in_xhtml(raw_html)
+        raw_html = sanitize_xhtml_trademarks(raw_html)
         src_files[full_zip_path] = raw_html
         decoded = raw_html.decode("utf-8", errors="replace")
         if "project gutenberg" in decoded.lower():
@@ -673,7 +746,7 @@ def build_epub_from_tarball(
     return title, author, chapter_count, char_count, word_count
 
 
-def process_book(spec: CuratedSpec, cache_dir: Path, strip_cover: bool) -> Dict[str, object]:
+def process_book(spec: CuratedSpec, cache_dir: Path, strip_cover: bool = True) -> Dict[str, object]:
     tar_path = cache_dir / f"{spec.repo}.tar.gz"
     if not tar_path.exists() or tar_path.stat().st_size == 0:
         url = f"https://github.com/standardebooks/{spec.repo}/archive/refs/heads/{spec.branch}.tar.gz"
@@ -683,6 +756,8 @@ def process_book(spec: CuratedSpec, cache_dir: Path, strip_cover: bool) -> Dict[
     title, author, chapter_count, char_count, word_count = build_epub_from_tarball(
         tar_path,
         epub_path,
+        book_id=spec.id,
+        description=spec.description,
         strip_cover=strip_cover,
         strip_illustrations=False,
     )
@@ -692,6 +767,8 @@ def process_book(spec: CuratedSpec, cache_dir: Path, strip_cover: bool) -> Dict[
         title, author, chapter_count, char_count, word_count = build_epub_from_tarball(
             tar_path,
             epub_path,
+            book_id=spec.id,
+            description=spec.description,
             strip_cover=strip_cover,
             strip_illustrations=True,
         )
@@ -701,6 +778,8 @@ def process_book(spec: CuratedSpec, cache_dir: Path, strip_cover: bool) -> Dict[
         title, author, chapter_count, char_count, word_count = build_epub_from_tarball(
             tar_path,
             epub_path,
+            book_id=spec.id,
+            description=spec.description,
             strip_cover=True,
             strip_illustrations=True,
         )
@@ -737,7 +816,7 @@ def cmd_build(args: argparse.Namespace) -> int:
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
         fut_map = {
-            pool.submit(process_book, spec, cache_dir, args.strip_covers): spec
+            pool.submit(process_book, spec, cache_dir, True): spec
             for spec in CURATED_BOOKS
         }
         for idx, fut in enumerate(concurrent.futures.as_completed(fut_map), 1):
@@ -760,20 +839,6 @@ def cmd_build(args: argparse.Namespace) -> int:
     total_bytes = sum(int(e["sizeBytes"]) for e in entries)
     print(f"Total EPUB size: {total_bytes / (1024 * 1024):.2f} MiB (limit {MAX_TOTAL_BYTES / (1024 * 1024):.0f} MiB)")
 
-    if total_bytes > MAX_TOTAL_BYTES and not args.strip_covers:
-        print("Total exceeds 80 MiB with covers; trimming largest cover images to fit comfortably under budget...")
-        by_size = sorted(entries, key=lambda e: int(e["sizeBytes"]), reverse=True)
-        spec_by_id = {s.id: s for s in CURATED_BOOKS}
-        for e in by_size:
-            if total_bytes <= 70 * 1024 * 1024:
-                break
-            old_size = int(e["sizeBytes"])
-            updated = process_book(spec_by_id[str(e["id"])], cache_dir, strip_cover=True)
-            new_size = int(updated["sizeBytes"])
-            total_bytes = total_bytes - old_size + new_size
-            e.update(updated)
-        print(f"Adjusted total EPUB size: {total_bytes / (1024 * 1024):.2f} MiB")
-
     manifest = {
         "version": 1,
         "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -781,6 +846,74 @@ def cmd_build(args: argparse.Namespace) -> int:
     }
     CATALOG_JSON.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Wrote {CATALOG_JSON} with {len(entries)} books.")
+    return 0
+
+
+def cmd_sanitize_existing() -> int:
+    """Sanitize existing catalog EPUBs in-place for trademark cleanliness and cover consistency."""
+    if not CATALOG_JSON.exists():
+        print(f"Missing {CATALOG_JSON}", file=sys.stderr)
+        return 1
+
+    manifest = json.loads(CATALOG_JSON.read_text(encoding="utf-8"))
+    spec_by_id = {s.id: s for s in CURATED_BOOKS}
+
+    for entry in manifest["books"]:
+        book_id = str(entry["id"])
+        epub_path = BOOKS_DIR / str(entry["filename"])
+        if not epub_path.exists():
+            print(f"Missing EPUB: {epub_path}", file=sys.stderr)
+            return 1
+
+        description = spec_by_id[book_id].description if book_id in spec_by_id else str(entry.get("description", ""))
+        files: Dict[str, bytes] = {}
+        with zipfile.ZipFile(epub_path, "r") as zf:
+            for name in zf.namelist():
+                files[name] = zf.read(name)
+
+        if "epub/content.opf" not in files:
+            print(f"Missing epub/content.opf in {epub_path}", file=sys.stderr)
+            return 1
+
+        opf_bytes, excluded_hrefs, _, _ = strip_boilerplate_from_opf(
+            files["epub/content.opf"],
+            book_id=book_id,
+            description=description,
+            strip_cover=True,
+            strip_illustrations=False,
+        )
+        files["epub/content.opf"] = opf_bytes
+        excluded_paths = {posixpath.normpath(posixpath.join("epub", h)) for h in excluded_hrefs}
+
+        tmp_epub = epub_path.with_suffix(".epub.tmp")
+        with zipfile.ZipFile(tmp_epub, "w") as zf:
+            zi_mime = zipfile.ZipInfo("mimetype")
+            zi_mime.compress_type = zipfile.ZIP_STORED
+            zf.writestr(zi_mime, b"application/epub+zip")
+
+            for inner in sorted(files.keys()):
+                norm = posixpath.normpath(inner)
+                if norm == "mimetype" or norm in excluded_paths:
+                    continue
+                base = posixpath.basename(norm).lower()
+                if base in EXCLUDED_ASSET_BASENAMES or base == "toc.ncx" or base.startswith("cover."):
+                    continue
+                payload = files[inner]
+                if norm.endswith(".xhtml"):
+                    payload = sanitize_xhtml_trademarks(payload)
+                zi = zipfile.ZipInfo(norm)
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(zi, payload, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+
+        tmp_epub.replace(epub_path)
+        entry["source"] = CATALOG_SOURCE
+        entry["sizeBytes"] = epub_path.stat().st_size
+        entry["sha256"] = sha256_file(epub_path)
+
+    manifest["generatedAt"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    CATALOG_JSON.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    total_bytes = sum(int(e["sizeBytes"]) for e in manifest["books"])
+    print(f"Sanitized {len(manifest['books'])} EPUBs ({total_bytes / (1024 * 1024):.2f} MiB total).")
     return 0
 
 
@@ -849,11 +982,16 @@ def verify_single_epub(epub_path: Path, expected_id: str, expected_size: int, ex
             if not rootfile or rootfile not in names:
                 errs.append(f"{expected_id}: missing OPF rootfile {rootfile}")
                 return errs
-            opf = ET.fromstring(zf.read(rootfile))
+            opf_raw = zf.read(rootfile)
+            opf_str = opf_raw.decode("utf-8", errors="replace")
+            if "standard ebooks" in opf_str.lower() or "standardebooks" in opf_str.lower():
+                errs.append(f"{expected_id}: OPF still contains Standard Ebooks branding/URLs")
+            opf = ET.fromstring(opf_raw)
             opf_dir = posixpath.dirname(rootfile)
 
             title = ""
             author = ""
+            publisher = ""
             for elem in opf.iter():
                 if elem.tag.endswith("}title") or elem.tag == "title":
                     if elem.text and elem.text.strip():
@@ -861,10 +999,17 @@ def verify_single_epub(epub_path: Path, expected_id: str, expected_size: int, ex
                 elif elem.tag.endswith("}creator") or elem.tag == "creator":
                     if elem.text and elem.text.strip() and not author:
                         author = elem.text.strip()
+                elif elem.tag.endswith("}publisher") or elem.tag == "publisher":
+                    if elem.text and elem.text.strip() and not publisher:
+                        publisher = elem.text.strip()
             if not title:
                 errs.append(f"{expected_id}: missing <dc:title> in OPF")
             if not author:
                 errs.append(f"{expected_id}: missing <dc:creator> in OPF")
+            if publisher != "TypeRead":
+                errs.append(f"{expected_id}: expected <dc:publisher>TypeRead</dc:publisher>, got {publisher!r}")
+            if any(posixpath.basename(n).lower().startswith("cover.") for n in names):
+                errs.append(f"{expected_id}: EPUB still contains a cover.* asset")
 
             manifest_items: Dict[str, Tuple[str, str]] = {}
             spine_refs: List[str] = []
@@ -898,6 +1043,8 @@ def verify_single_epub(epub_path: Path, expected_id: str, expected_size: int, ex
                 combined_spine_text.append(body_str)
                 if "project gutenberg" in body_str.lower():
                     errs.append(f"{expected_id}: found 'Project Gutenberg' text in {zip_entry}")
+                if "standard ebooks" in body_str.lower():
+                    errs.append(f"{expected_id}: found 'Standard Ebooks' text in {zip_entry}")
                 if "z3998:drama" in body_str and "<table" in body_str.lower():
                     errs.append(f"{expected_id}: z3998:drama file {zip_entry} still contains <table> markup")
             if expected_id == "romeo-and-juliet":
@@ -1032,14 +1179,19 @@ def cmd_verify_only() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build and verify TypeRead curated EPUB catalog.")
     parser.add_argument("--build", action="store_true", help="Download sources and build EPUBs + catalog.json")
+    parser.add_argument("--sanitize-existing", action="store_true", help="Sanitize existing catalog EPUBs in-place for trademark cleanliness")
     parser.add_argument("--verify-only", action="store_true", help="Verify existing catalog.json and EPUBs offline")
     parser.add_argument("--sync-from-rust", type=str, default=None, help="Sync exact parser stats from TSV")
     parser.add_argument("--cache-dir", type=str, default=None, help="Cache directory for downloaded source tarballs")
     parser.add_argument("--workers", type=int, default=4, help="Parallel build workers")
-    parser.add_argument("--strip-covers", action="store_true", help="Strip cover images to reduce EPUB size")
     args = parser.parse_args()
 
     if args.verify_only:
+        return cmd_verify_only()
+    if args.sanitize_existing:
+        rc = cmd_sanitize_existing()
+        if rc != 0:
+            return rc
         return cmd_verify_only()
     if args.sync_from_rust:
         return cmd_sync_from_rust(args)

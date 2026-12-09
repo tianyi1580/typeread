@@ -40,7 +40,7 @@ For local development or custom static mirrors, TypeRead also honors the `TYPERE
       "language": "en",
       "year": 1813,
       "description": "Elizabeth Bennet navigates society, family expectations, and pride in Regency England.",
-      "source": "Standard Ebooks",
+      "source": "Public Domain (adapted from Standard Ebooks)",
       "filename": "pride-and-prejudice.epub",
       "path": "books/pride-and-prejudice.epub",
       "sizeBytes": 412345,
@@ -59,18 +59,23 @@ For local development or custom static mirrors, TypeRead also honors the `TYPERE
 - Each `.epub` under `catalog/books/<id>.epub` is `<= 5 MiB` (`5,242,880` bytes), and the total size of `catalog/books/` is `<= 80 MiB` (`83,886,080` bytes).
 - `sizeBytes` and `sha256` match the on-disk `.epub` files byte-for-byte.
 - `title`, `author`, `chapterCount`, `charCount` (UTF-16 length), and `wordCount` match TypeRead's Rust parser (`parser::parse_file`).
+- EPUBs are trademark-clean TypeRead adaptations of CC0 1.0 public-domain source files (Standard Ebooks publisher/cover/colophon branding stripped, `<dc:publisher>TypeRead</dc:publisher>`).
 
 ## Verification & Maintenance Commands
 
 ```bash
-# Offline integrity, schema, size-budget, and EPUB structure check
+# Offline integrity, schema, trademark-cleanliness, size-budget, and EPUB structure check
 python3 scripts/build_catalog.py --verify-only
 
 # Full Rust parser quality gate against every EPUB in catalog/books/
-cargo test --manifest-path src-tauri/Cargo.toml verify_curated_catalog_epubs
+# (marked #[ignore] so local `cargo test` stays fast; run whenever touching catalog/ or parser.rs)
+cargo test --manifest-path src-tauri/Cargo.toml verify_curated_catalog_epubs -- --ignored
 
-# Rebuild EPUBs from Standard Ebooks sources (uses /usr/bin/curl)
+# Rebuild EPUBs from CC0 Standard Ebooks sources (uses /usr/bin/curl)
 python3 scripts/build_catalog.py --build
+
+# Sanitize existing catalog EPUBs in-place for trademark cleanliness
+python3 scripts/build_catalog.py --sanitize-existing
 
 # Sync exact Rust parser stats (title, author, chapterCount, charCount, wordCount)
 cargo test --manifest-path src-tauri/Cargo.toml dump_catalog_parser_stats -- --ignored --nocapture > /tmp/catalog_stats.tsv

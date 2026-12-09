@@ -3,6 +3,9 @@ src-tauri/target/
 dist/
 .DS_Store
 npm-debug.log*
+__pycache__/
+*.py[cod]
+*.tsbuildinfo
 
 # Local data & books
 *.sqlite
