@@ -193,6 +193,20 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
     success: "#a5d6a7",
     danger: "#ffa299",
   },
+  {
+    id: "e-paper",
+    name: "E‑Paper",
+    tagline: "Matte ivory and dark ink",
+    background: "#e7dfd0",
+    panel: "#f5eddb",
+    border: "#c9bda5",
+    text: "#2c271f",
+    textMuted: "#655b4a",
+    accent: "#2c271f",
+    success: "#2c271f",
+    danger: "#2c271f",
+    isLight: true,
+  },
 ];
 
 export const HERO_THEMES = [

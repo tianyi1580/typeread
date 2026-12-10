@@ -161,6 +161,23 @@ export const themeMap: Record<ThemeName, ThemeDefinition> = {
     danger: "#a63422",
     shadow: "rgba(120, 88, 54, 0.18)",
   },
+  "e-paper": {
+    name: "E‑Paper",
+    background: "#e7dfd0",
+    panel: "#f5eddb",
+    panelSoft: "#ece2cd",
+    panelPopout: "#f5eddb",
+    border: "#c9bda5",
+    text: "#2c271f",
+    textMuted: "#655b4a",
+    textRead: "#2c271f",
+    accent: "#2c271f",
+    accentForeground: "#f5eddb",
+    accentSoft: "#ded3bd",
+    success: "#2c271f",
+    danger: "#2c271f",
+    shadow: "transparent",
+  },
   "solarized-light": {
     name: "Solarized Light",
     background: "#fdf6e3",
@@ -331,6 +348,7 @@ const readFontFamilyMap: Record<ReadFont, string> = {
   lexend: '"Lexend Variable", "Lexend"',
   inter: '"Inter Variable", "Inter"',
   "open-dyslexic": '"OpenDyslexic"',
+  georgia: 'Georgia, "Times New Roman", serif',
 };
 
 export const typingFontLabels: Record<AppFont, { full: string; short: string }> = {
@@ -346,6 +364,7 @@ export const readingFontLabels: Record<ReadFont, { full: string; short: string }
   lexend: { full: "Lexend", short: "Lexend" },
   inter: { full: "Inter", short: "Inter" },
   "open-dyslexic": { full: "OpenDyslexic", short: "OpenDyslexic" },
+  georgia: { full: "Georgia", short: "Georgia" },
 };
 
 export function resolveMonoFontStack(font: AppFont) {
@@ -353,6 +372,7 @@ export function resolveMonoFontStack(font: AppFont) {
 }
 
 export function resolveReadFontStack(font: ReadFont) {
+  if (font === "georgia") return readFontFamilyMap.georgia;
   return `${readFontFamilyMap[font] ?? readFontFamilyMap.inter}, system-ui, -apple-system, sans-serif`;
 }
 

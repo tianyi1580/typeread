@@ -46,7 +46,9 @@ export function Titlebar() {
           "relative z-40 flex h-10 w-full shrink-0 select-none items-center justify-between px-4 tauri-drag",
           isFrostedGlass
             ? "bg-white/[0.02] backdrop-blur-xl backdrop-saturate-150 border-b border-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
-            : "bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] backdrop-blur-sm border-b border-white/[0.03]",
+            : theme === "e-paper"
+              ? "border-b border-[var(--border)] bg-[var(--bg)]"
+              : "bg-[color-mix(in_srgb,var(--bg)_60%,transparent)] backdrop-blur-sm border-b border-white/[0.03]",
           "cursor-default group"
         )}
       >
@@ -90,7 +92,10 @@ export function Titlebar() {
 
         {/* App Title - Now also a drag target */}
         <div data-tauri-drag-region className="flex-1 flex h-full items-center justify-center">
-          <span data-tauri-drag-region className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--text-muted)] opacity-70 group-hover:opacity-95 transition-opacity">
+          <span data-tauri-drag-region className={cn(
+            "text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--text-muted)] transition-opacity",
+            theme !== "e-paper" && "opacity-70 group-hover:opacity-95",
+          )}>
             TypeRead
           </span>
         </div>

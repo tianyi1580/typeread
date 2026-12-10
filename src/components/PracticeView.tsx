@@ -1225,7 +1225,7 @@ export function PracticeView({
             {/* Caps Lock Warning */}
             {capsLockOn && (
               <div className="mt-4 flex items-center justify-center">
-                <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/20 px-4 py-1 text-xs font-semibold text-amber-200">
+                <div className="typing-caps-lock inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/20 px-4 py-1 text-xs font-semibold text-amber-200">
                   <CapsLockIcon size={14} />
                   <span>Caps Lock is ON</span>
                 </div>
@@ -1235,7 +1235,7 @@ export function PracticeView({
             {/* Typing Canvas */}
             <div
               className={cn(
-                "relative mt-5 h-[400px] rounded-[30px]",
+                "practice-typing-surface relative mt-5 h-[400px] rounded-[30px]",
                 settings.theme === "frosted-glass"
                   ? "frosted-reading-surface"
                   : settings.theme === "nebula-drift" ||

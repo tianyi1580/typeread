@@ -351,9 +351,11 @@ export function SettingsView({
 
                 <ToggleRow
                   label="Smooth Caret"
-                  description="Unlocks at Level 5 across all themes. Smoothly animates the typing caret between characters and enables themed caret trails."
-                  checked={settings.smoothCaret && unlocks.smoothCaret}
-                  disabled={!unlocks.smoothCaret}
+                  description={settings.theme === "e-paper"
+                    ? "E‑Paper uses a steady caret."
+                    : "Unlocks at Level 5. Smoothly animates the typing caret between characters and enables themed caret trails."}
+                  checked={settings.theme !== "e-paper" && settings.smoothCaret && unlocks.smoothCaret}
+                  disabled={settings.theme === "e-paper" || !unlocks.smoothCaret}
                   badge={!unlocks.smoothCaret ? "Lvl 5" : undefined}
                   onChange={(checked) => onChange({ ...settings, smoothCaret: checked })}
                 />

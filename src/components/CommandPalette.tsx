@@ -256,7 +256,7 @@ export function CommandPalette({
             style={{ backgroundColor: def.accent }}
           />
         ),
-        keywords: `theme color ${def.name}`,
+        keywords: `theme color ${def.name} ${key}`,
         onSelect: () => onSettingsChange({ ...settings, theme: key }),
       });
     });

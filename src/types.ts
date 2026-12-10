@@ -47,6 +47,7 @@ export const THEME_NAMES = [
   "catppuccin-macchiato",
   "gruvbox-dark",
   "sepia",
+  "e-paper",
   "solarized-light",
   "dracula",
   "nord",
@@ -65,7 +66,7 @@ export type ThemeName = (typeof THEME_NAMES)[number];
 export const APP_FONTS = ["jetbrains-mono", "fira-code", "geist-mono", "atkinson-mono", "open-dyslexic-mono"] as const;
 export type AppFont = (typeof APP_FONTS)[number];
 
-export const READ_FONTS = ["atkinson", "lexend", "inter", "open-dyslexic"] as const;
+export const READ_FONTS = ["atkinson", "lexend", "inter", "open-dyslexic", "georgia"] as const;
 export type ReadFont = (typeof READ_FONTS)[number];
 
 /**

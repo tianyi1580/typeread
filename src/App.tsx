@@ -1043,6 +1043,7 @@ export default function App() {
       )}
       style={{
         backgroundImage:
+          settings?.theme === "e-paper" ||
           settings?.theme === "nebula-drift" ||
           settings?.theme === "rainy-window" ||
           settings?.theme === "satin-heart" ||

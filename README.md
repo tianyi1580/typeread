@@ -14,8 +14,8 @@ Website & downloads: [typeread-iota.vercel.app](https://typeread-iota.vercel.app
   - Spacebar realignment, word-level deletion (`Option`/`Ctrl + Backspace`), and optional `Tab` word skipping.
 - **Reading modes & layouts**: Switch between **Type**, **Read**, and **Versus** (race a configurable CPM pace bot) in either a **2-Page Spread** or **Infinite Scroll** layout, with independent cursor persistence for reading and typing.
 - **Themes & accessible typography**:
-  - 13 themes, including 4 live animated particle backgrounds (*Rainy Window*, *Winter Night*, *Nebula Drift*, *Satin Heart*), *Frosted Glass* window vibrancy, light and dark classics (*Sepia*, *Solarized Light*, *Catppuccin Macchiato*, *Gruvbox Dark*), and level-unlockable themes (*Dracula*, *Rosewood*, *Nord*, *Mocha Blush*).
-  - Separate typing (monospace) and reading font selectors, including dyslexia-friendly and high-legibility fonts: *JetBrains Mono*, *Fira Code*, *Geist Mono*, *Atkinson Hyperlegible Mono*, *OpenDyslexic Mono*, *Inter*, *Atkinson Hyperlegible*, *Lexend*, and *OpenDyslexic*.
+  - 14 themes, including the matte *E‑Paper* theme, 4 live animated particle backgrounds (*Rainy Window*, *Winter Night*, *Nebula Drift*, *Satin Heart*), *Frosted Glass* window vibrancy, light and dark classics (*Sepia*, *Solarized Light*, *Catppuccin Macchiato*, *Gruvbox Dark*), and level-unlockable themes (*Dracula*, *Rosewood*, *Nord*, *Mocha Blush*).
+  - Separate typing and reading font selectors include *Georgia* for a book-style serif, alongside *JetBrains Mono*, *Fira Code*, *Geist Mono*, *Atkinson Hyperlegible Mono*, *OpenDyslexic Mono*, *Inter*, *Atkinson Hyperlegible*, *Lexend*, and *OpenDyslexic*.
   - Configurable font size, line height, focus mode, smooth caret, custom success/error colors, and effects intensity (`full`, `subtle`, `off`, plus OS reduced-motion support).
 - **Practice, analytics & sharing**:
   - Timed tests (`15s` / `30s` / `60s` / `120s`), difficulty word banks (*Easy*, *Medium*, *Hard*), and targeted Weak-Key Drills.

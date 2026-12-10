@@ -110,7 +110,7 @@ export function ThemesShowcase() {
         <div className="grid grid-cols-1 items-end gap-8 lg:grid-cols-12">
           <div className="lg:col-span-5">
             <h2 className="text-3xl font-semibold tracking-[-0.03em] text-white sm:text-4xl">
-              13 themes, 4 with live backgrounds
+              {TYPEREAD_THEMES.length} themes, {TYPEREAD_THEMES.filter((theme) => theme.animated).length} with live backgrounds
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-zinc-400 sm:text-base">
               Pick a look that matches the time of day. Click or hover any theme to preview Rainy
@@ -153,7 +153,7 @@ export function ThemesShowcase() {
 
                 <p className="mt-3.5 font-mono text-sm leading-[1.85]">
                   <span>Good themes and clean typography make reading feel effortless. </span>
-                  <span style={{ color: selected.textMuted, opacity: 0.65 }}>
+                  <span style={{ color: selected.textMuted, opacity: selected.id === "e-paper" ? 1 : 0.65 }}>
                     Switch anytime without losing your place in the chapter.
                   </span>
                 </p>
@@ -187,7 +187,7 @@ export function ThemesShowcase() {
             ))}
           </motion.div>
 
-          <motion.div style={{ x: row2X }} className="grid grid-cols-6 gap-3">
+          <motion.div style={{ x: row2X }} className="grid grid-cols-7 gap-3">
             {bottomRow.map((theme) => (
               <ThemeSwatch
                 key={theme.id}

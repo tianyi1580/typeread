@@ -107,10 +107,24 @@ const READER_CHROME_TRANSITION = {
 } as const;
 
 const READER_CHROME_SURFACE_CLASS =
-  "border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-popout)_84%,transparent)] shadow-[0_8px_32px_rgba(0,0,0,0.22)] backdrop-blur-2xl transform-gpu";
+  "reader-chrome border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-popout)_84%,transparent)] shadow-[0_8px_32px_rgba(0,0,0,0.22)] backdrop-blur-2xl transform-gpu";
 
 const READER_CHROME_BUTTON_CLASS =
   "pointer-events-auto flex items-center justify-center rounded-full font-medium text-[var(--text)] transition-colors duration-200 hover:border-[var(--accent)] hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed";
+
+function readerPageSurface(theme: ThemeName) {
+  if (theme === "e-paper") return "reader-paper-page";
+  if (theme === "frosted-glass") return "frosted-reading-surface";
+  if (theme === "rainy-window" || theme === "satin-heart" || theme === "everfrost-silence") {
+    return "liquid-glass-soft";
+  }
+  return cn(
+    "border border-[var(--border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]",
+    theme === "nebula-drift"
+      ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
+      : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]",
+  );
+}
 
 function findPageIndexForCursor(ranges: Array<{ start: number; end: number }>, cursorIndex: number) {
   if (ranges.length === 0) return -1;
@@ -151,11 +165,12 @@ export function ReaderView({
   const pushToast = useAppStore((state) => state.pushToast);
   const effectiveEffects = useEffectiveEffects();
   const effectiveReaderMode: ReaderMode = settings.readerMode ?? readerMode ?? "spread";
+  const isEPaper = settings.theme === "e-paper";
 
   const fontFamily = resolveReaderFontStack(settings, interactionMode);
   const fontRevision = useFontRevision(fontFamily);
   const useMeasuredPages = interactionMode === "read"
-    ? settings.readFont === "open-dyslexic"
+    ? settings.readFont === "open-dyslexic" || settings.readFont === "georgia"
     : settings.font === "atkinson-mono" || settings.font === "open-dyslexic-mono";
 
   const safeChapterIndex =
@@ -281,6 +296,7 @@ export function ReaderView({
   const pausedIntervalsRef = useRef<Array<{ start: number; end: number }>>([]);
   const uncommittedPauseMsRef = useRef(0);
   const prevInteractionModeRef = useRef(interactionMode);
+  const [controlFocused, setControlFocused] = useState(false);
   const [isHoveringHud, setIsHoveringHud] = useState(false);
   const [availableHeight, setAvailableHeight] = useState(0);
   const [availableWidth, setAvailableWidth] = useState(0);
@@ -694,6 +710,14 @@ export function ReaderView({
       }
     };
 
+    const showKeyboardControls = (event: KeyboardEvent) => {
+      if (event.key === "Tab") {
+        mouseActiveRef.current = true;
+        setMouseActive(true);
+        scheduleHide();
+      }
+    };
+    window.addEventListener("keydown", showKeyboardControls);
     window.addEventListener("mousemove", onMouseMove, { passive: true });
     return () => {
       window.clearInterval(interval);
@@ -701,6 +725,7 @@ export function ReaderView({
         window.clearTimeout(mouseHideTimeoutRef.current);
       }
       window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("keydown", showKeyboardControls);
     };
   }, []);
 
@@ -999,7 +1024,8 @@ export function ReaderView({
         return;
       }
 
-      // Let the Aa controls handle their native keyboard actions while Type mode is active.
+      // Reader shortcuts must yield to native button activation and focus traversal.
+      if (target?.closest?.("button, a") && ["Enter", " ", "Tab"].includes(event.key)) return;
       const inTypographyControl = aaMenuRef.current?.contains(target);
       if (
         ((aaMenuOpen || inTypographyControl) && event.key === "Tab") ||
@@ -1436,7 +1462,7 @@ export function ReaderView({
   const shouldAutoHideHud =
     (interactionMode === "read" ? settings.focusMode : Boolean(sessionStartAt) && !isPaused && settings.focusMode) &&
     !anyPopoverOpen;
-  const headerVisible = !shouldAutoHideHud || mouseActive || isHoveringHud;
+  const headerVisible = !shouldAutoHideHud || mouseActive || isHoveringHud || controlFocused;
 
   const visibleLeft = pageRanges[pageIndex];
   const visibleRight = pagesPerSpread === 2 ? pageRanges[pageIndex + 1] : undefined;
@@ -1448,14 +1474,17 @@ export function ReaderView({
   return (
     <>
       <div
+        onFocusCapture={event => setControlFocused(event.target.matches("button:focus-visible, input:focus-visible, select:focus-visible"))}
+        onBlurCapture={() => setControlFocused(false)}
         onClick={(event) => {
           if (!(event.target as Element).closest("button, input, textarea, select, a, [contenteditable]")) {
             typingInputRef.current?.focus({ preventScroll: true });
           }
         }}
         className={cn(
-          "relative flex h-full min-h-0 flex-1 flex-col overflow-hidden backdrop-blur-2xl",
-          settings.theme === "frosted-glass"
+          "relative flex h-full min-h-0 flex-1 flex-col overflow-hidden",
+          isEPaper ? "paper-reader" : "backdrop-blur-2xl",
+          isEPaper || settings.theme === "frosted-glass"
             ? "bg-transparent"
             : cn(
               "rounded-[34px] border border-white/5 shadow-panel",
@@ -1474,7 +1503,9 @@ export function ReaderView({
             onBlur={() => { ime.current.active = false; ime.current.committed = null; }}
           />
         )}
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_36%)]" />
+        {!isEPaper && (
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_36%)]" />
+        )}
 
         {/* Theme Ambient Particles (scaled by effectiveEffects) */}
         {effectiveEffects !== "off" && settings.theme === "nebula-drift" && (
@@ -1525,7 +1556,7 @@ export function ReaderView({
               onMouseEnter={() => setIsHoveringHud(true)}
               onMouseLeave={() => setIsHoveringHud(false)}
               className={cn(
-                "pointer-events-auto absolute left-4 right-4 top-3 z-40 mx-auto flex items-center justify-between gap-3 rounded-full px-3.5 py-2 md:left-6 md:right-6 transform-gpu",
+                "reader-chrome pointer-events-auto absolute left-4 right-4 top-3 z-40 mx-auto flex items-center justify-between gap-3 rounded-full px-3.5 py-2 md:left-6 md:right-6 transform-gpu",
                 panelMaxWidth,
                 settings.theme === "frosted-glass"
                   ? "border border-[var(--border)] bg-[rgba(26,26,28,0.78)] shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_8px_28px_rgba(0,0,0,0.42)] backdrop-blur-2xl"
@@ -1740,7 +1771,7 @@ export function ReaderView({
         {/* Floating Caps Lock & Pause Indicators */}
         <div className="pointer-events-none absolute inset-x-0 top-[68px] z-30 flex flex-col items-center gap-2">
           {interactionMode !== "read" && capsLockOn && (
-            <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/20 px-4 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-xl animate-fade-in">
+            <div className="typing-caps-lock pointer-events-auto inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/20 px-4 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-xl animate-fade-in">
               <CapsLockIcon size={14} />
               <span>Caps Lock is ON</span>
             </div>
@@ -1816,22 +1847,11 @@ export function ReaderView({
               <div
                 className={cn(
                   "font-reader flex h-full w-full max-w-[820px] flex-col overflow-hidden rounded-[34px] px-7 py-6",
-                  settings.theme === "frosted-glass"
-                    ? "frosted-reading-surface"
-                    : settings.theme === "rainy-window" ||
-                      settings.theme === "satin-heart" ||
-                      settings.theme === "everfrost-silence"
-                      ? "liquid-glass-soft"
-                      : cn(
-                        "border border-[var(--border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]",
-                        settings.theme === "nebula-drift"
-                          ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
-                          : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]",
-                      ),
+                  readerPageSurface(settings.theme),
                 )}
                 style={{ fontSize: `${settings.baseFontSize}px`, lineHeight: `${lineHeightPx}px` }}
               >
-                <p className="mb-3 h-4 leading-4 shrink-0 font-sans text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)] opacity-80">
+                <p className="reader-page-label mb-3 h-4 leading-4 shrink-0 font-sans text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)] opacity-80">
                   {chapterTitle} · Scroll
                 </p>
                 {interactionMode === "read" ? (
@@ -1880,11 +1900,13 @@ export function ReaderView({
           ) : (
             <div
               className={cn(
+                isEPaper && (pagesPerSpread === 2 ? "paper-spread paper-spread-open" : "paper-spread"),
                 "grid h-full w-full gap-6 px-16 pt-[76px] pb-[72px] transition-all duration-300 md:px-20",
                 pagesPerSpread === 2 ? "grid-cols-2" : "grid-cols-1",
               )}
             >
               <SpreadPage
+                runningHead={pagesPerSpread === 2 ? book.title : chapterTitle}
                 title={`Page ${pageIndex + 1} of ${Math.max(1, pageRanges.length)}`}
                 style={settings}
                 boxHeightPx={boxHeightPx}
@@ -1916,6 +1938,7 @@ export function ReaderView({
 
               {pagesPerSpread === 2 && (
                 <SpreadPage
+                  runningHead={chapterTitle}
                   title={pageIndex + 2 <= pageRanges.length ? `Page ${pageIndex + 2} of ${pageRanges.length}` : ""}
                   style={settings}
                   boxHeightPx={boxHeightPx}
@@ -2279,12 +2302,13 @@ function ReaderAppearancePopover({
                 type="button"
                 title={def.name}
                 aria-label={def.name}
+                aria-pressed={active}
                 onClick={() => onChange({ ...settings, theme: key })}
                 className={cn(
                   "h-7 w-7 rounded-full border transition hover:scale-110",
                   active ? "ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--panel-popout)]" : "border-white/20",
                 )}
-                style={{ backgroundColor: def.background }}
+                style={{ backgroundColor: def.background, borderColor: key === "e-paper" ? def.border : undefined }}
               >
                 <span
                   className="mx-auto block h-2.5 w-2.5 rounded-full"
@@ -2322,6 +2346,7 @@ function ModePill({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={cn(
         "rounded-full px-3.5 py-1.5 text-xs font-semibold transition",
         active
@@ -2336,6 +2361,7 @@ function ModePill({
 
 function SpreadPage({
   title,
+  runningHead,
   style,
   boxHeightPx,
   lineHeightPx,
@@ -2345,6 +2371,7 @@ function SpreadPage({
   children,
 }: {
   title: string;
+  runningHead: string;
   style: AppSettings;
   boxHeightPx: number;
   lineHeightPx: number;
@@ -2357,25 +2384,15 @@ function SpreadPage({
     <div
       className={cn(
         "font-reader flex h-full min-h-0 flex-col overflow-hidden rounded-[34px] px-7 pb-5 pt-6",
-        style.theme === "frosted-glass"
-          ? "frosted-reading-surface"
-          : style.theme === "rainy-window" ||
-            style.theme === "satin-heart" ||
-            style.theme === "everfrost-silence"
-            ? "liquid-glass-soft"
-            : cn(
-              "border border-[var(--border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]",
-              style.theme === "nebula-drift"
-                ? "bg-[color-mix(in_srgb,var(--panel-soft)_21%,transparent)]"
-                : "bg-[color-mix(in_srgb,var(--panel-soft)_68%,transparent)]",
-            ),
+        readerPageSurface(style.theme),
       )}
       style={{ fontSize: `${style.baseFontSize}px`, lineHeight: `${lineHeightPx}px` }}
     >
       <div className="mx-auto flex h-full min-h-0 w-full flex-col" style={{ maxWidth: `${maxMeasurePx}px` }}>
-        <p className="mb-3 h-4 leading-4 shrink-0 font-sans text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)] opacity-80">
-          {title}
+        <p className="reader-page-label mb-3 h-4 leading-4 shrink-0 font-sans text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)] opacity-80">
+          {style.theme === "e-paper" && title ? runningHead : title}
         </p>
+        {style.theme === "e-paper" && title && <span className="paper-folio">{title}</span>}
         <div ref={slotRef} className="min-h-0 flex-1 overflow-hidden">
           <div
             className={cn(

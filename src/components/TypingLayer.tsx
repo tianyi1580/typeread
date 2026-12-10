@@ -72,6 +72,7 @@ export function TypingLayer({
   botCursorIndex = null,
 }: TypingLayerProps) {
   const theme = useAppStore((state) => state.settings.theme);
+  const isEPaper = theme === "e-paper";
   const effectiveEffects = useEffectiveEffects();
   const isPremiumTheme =
     theme === "nebula-drift" ||
@@ -79,7 +80,7 @@ export function TypingLayer({
     theme === "satin-heart" ||
     theme === "everfrost-silence";
   // Enforce Level 5 Smooth Caret gating consistently across all themes
-  const effectiveSmoothCaret = Boolean(smoothCaret);
+  const effectiveSmoothCaret = Boolean(smoothCaret) && !isEPaper;
   const enableParticleTrails = effectiveSmoothCaret && isPremiumTheme && effectiveEffects !== "off";
   const isSubtleEffects = effectiveEffects === "subtle";
 
@@ -547,7 +548,7 @@ export function TypingLayer({
             isCurrent={index === snapshot.currentWordIndex}
             isCompleted={index < snapshot.currentWordIndex}
             isUpcoming={index > snapshot.currentWordIndex}
-            opacity={resolveWordOpacity(index, snapshot.currentWordIndex, faded && !visibleRange)}
+            opacity={resolveWordOpacity(index, snapshot.currentWordIndex, !isEPaper && faded && !visibleRange)}
             compareOptions={compareOptions}
             onClick={onWordClick}
             interactionMode={interactionMode}
@@ -974,6 +975,19 @@ const CaretTrail = memo(forwardRef(({ particles, textContainerRef }: { particles
   );
 }));
 
+function BotCaret({ atWordEnd = false }: { atWordEnd?: boolean }) {
+  return (
+    <span className="typing-bot-caret pointer-events-none absolute -left-[1px] top-[8%] z-50 h-[84%] w-[2.5px] rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] transition-all duration-100">
+      <span className={cn(
+        "typing-bot-label absolute -top-3.5 left-1/2 -translate-x-1/2 rounded bg-amber-400 px-1 py-0 text-[8px] font-bold leading-tight text-zinc-950 shadow-sm",
+        atWordEnd && "typing-bot-end-label hidden",
+      )}>
+        BOT
+      </span>
+    </span>
+  );
+}
+
 function renderWordParts(
   expected: string,
   typed: string,
@@ -1007,11 +1021,11 @@ function renderWordParts(
         isMistypedSpace = expectedChar === " ";
         isMistypedNewline = expectedChar === "\n";
         charClass = isMistypedSpace
-          ? "relative rounded-[3px] bg-[var(--danger)]/30 text-[var(--danger)]"
-          : "relative text-[var(--danger)] underline decoration-[var(--danger)]/75 decoration-2 underline-offset-4";
+          ? "typing-space-error relative rounded-[3px] bg-[var(--danger)]/30 text-[var(--danger)]"
+          : "typing-error-underline relative text-[var(--danger)] underline decoration-[var(--danger)]/75 decoration-2 underline-offset-4";
       }
     } else if (skipped) {
-      charClass = "relative text-[var(--text-muted)]/60 line-through";
+      charClass = "typing-skipped relative text-[var(--text-muted)]/60 line-through";
     } else if (completed) {
       charClass = "relative text-[var(--text-muted)]";
     } else if (current) {
@@ -1024,16 +1038,10 @@ function renderWordParts(
       <span key={index} className={charClass}>
         {!smoothCaret && index === cursorIndex && (
           <span
-            className="absolute -left-[0.5px] top-[10%] h-[80%] w-[2px] animate-pulse bg-[var(--accent)]"
+            className="typing-caret absolute -left-[0.5px] top-[10%] h-[80%] w-[2px] animate-pulse bg-[var(--accent)]"
           />
         )}
-        {index === botIdx && (
-          <span className="pointer-events-none absolute -left-[1px] top-[8%] z-50 h-[84%] w-[2.5px] rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] transition-all duration-100">
-            <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 rounded bg-amber-400 px-1 py-0 text-[8px] font-bold leading-tight text-zinc-950 shadow-sm">
-              BOT
-            </span>
-          </span>
-        )}
+        {index === botIdx && <BotCaret />}
         {isMistypedSpace && (
           <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[0.75em] font-bold text-[var(--danger)] select-none" aria-hidden="true">
             ·
@@ -1042,9 +1050,9 @@ function renderWordParts(
         {expectedChar === "\n" && (
           <span
             className={cn(
-              "pointer-events-none select-none text-[0.75em] font-sans",
+              "typing-newline pointer-events-none select-none text-[0.75em] font-sans",
               isMistypedNewline
-                ? "rounded-[3px] bg-[var(--danger)]/25 px-0.5 font-bold text-[var(--danger)]"
+                ? "typing-newline-error rounded-[3px] bg-[var(--danger)]/25 px-0.5 font-bold text-[var(--danger)]"
                 : current && index === cursorIndex
                   ? "text-[var(--accent)] opacity-85"
                   : "opacity-35",
@@ -1064,20 +1072,16 @@ function renderWordParts(
       <span key="cursor-end" className="relative">
         {!smoothCaret && (
           <span
-            className="absolute -left-[0.5px] top-[10%] z-50 h-[80%] w-[2px] animate-pulse bg-[var(--accent)]"
+            className="typing-caret absolute -left-[0.5px] top-[10%] z-50 h-[80%] w-[2px] animate-pulse bg-[var(--accent)]"
           />
         )}
-        {botIdx === expectedChars.length && (
-          <span className="pointer-events-none absolute -left-[1px] top-[8%] z-50 h-[84%] w-[2.5px] rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] transition-all duration-100" />
-        )}
+        {botIdx === expectedChars.length && <BotCaret atWordEnd />}
       </span>
     );
   } else if (botIdx === expectedChars.length) {
     output.push(
       <span key="bot-cursor-end" className="relative">
-        <span
-          className="pointer-events-none absolute -left-[1px] top-[8%] z-50 h-[84%] w-[2.5px] rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)] transition-all duration-100"
-        />
+        <BotCaret atWordEnd />
       </span>
     );
   }

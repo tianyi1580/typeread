@@ -2805,6 +2805,24 @@ mod tests {
     }
 
     #[test]
+    fn saves_e_paper_theme_and_georgia_across_reopen() -> Result<()> {
+        let temp = TestDir::new("e-paper-settings")?;
+        let path = temp.db_path("typeread.sqlite");
+        {
+            let db = Database::new(&path)?;
+            let mut settings = db.get_settings()?;
+            assert_eq!(settings.theme, "frosted-glass");
+            settings.theme = "e-paper".to_string();
+            settings.read_font = "georgia".to_string();
+            db.save_settings(&settings)?;
+        }
+        let saved = Database::new(&path)?.get_settings()?;
+        assert_eq!(saved.theme, "e-paper");
+        assert_eq!(saved.read_font, "georgia");
+        Ok(())
+    }
+
+    #[test]
     fn app_settings_json_deserializes_legacy_payload_without_effects_intensity() {
         let legacy_json = r##"{
             "theme": "dracula",

@@ -376,6 +376,185 @@ textarea {
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
+/* Keep E-Paper chrome opaque, while retaining the Tailwind focus rings. */
+[data-theme="e-paper"] [class*="backdrop-blur"] {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  --tw-shadow: 0 0 #0000;
+  --tw-shadow-colored: 0 0 #0000;
+}
+
+[data-theme="e-paper"] :is(.liquid-glass, .liquid-glass-soft, .liquid-glass-popout) {
+  box-shadow: none;
+}
+
+[data-theme="e-paper"] .reader-chrome {
+  background-color: var(--panel-popout);
+}
+
+[data-theme="e-paper"] .paper-reader {
+  background: url("/paper-grain.png") repeat,
+    radial-gradient(ellipse at 45% 30%, #e9e2d3, #ccc2b0);
+}
+
+[data-theme="e-paper"] .reader-paper-page {
+  --fold-direction: to right;
+  position: relative;
+  min-width: 0;
+  border: 1px solid #bfb29a;
+  border-radius: 2px 5px 4px 2px;
+  background: url("/paper-grain.png") repeat,
+    linear-gradient(var(--fold-direction), #d0c2a9, #e9dfcb 2%, transparent 8%),
+    linear-gradient(115deg, #fbf6e9, #f5eddb 68%, #eee4d1);
+  /* Successive leaf edges sit above the dark cloth-covered board. */
+  box-shadow: 0 2px #c4b69e, 0 3px #f4ead7, 0 4px #b9ab91,
+    0 5px #eee3ca, 0 6px #b5a58a, 0 8px 0 3px #514c40,
+    0 14px 16px -7px #473b2e66;
+}
+
+.paper-spread {
+  position: relative;
+  isolation: isolate;
+  transition: none;
+}
+
+.paper-spread-open {
+  gap: 0;
+}
+
+/* Both leaves rest on one board, with the page block ending above its lip. */
+.paper-spread-open::before {
+  position: absolute;
+  z-index: -1;
+  inset: 80px calc(5rem - 4px) 61px;
+  border: 1px solid #484336;
+  border-radius: 5px 5px 7px 7px;
+  background: url("/paper-grain.png"), #585448;
+  box-shadow: 0 8px 14px -6px #473b2e70;
+  content: "";
+  pointer-events: none;
+}
+
+.paper-spread-open .reader-paper-page {
+  box-shadow: 0 2px #c4b69e, 0 3px #f4ead7, 0 4px #b9ab91,
+    0 5px #eee3ca, 0 6px #b5a58a;
+}
+
+.paper-spread-open .reader-paper-page:first-child {
+  --fold-direction: to left;
+  border-radius: 5px 0 0 4px;
+  border-right-color: #9c8e74;
+}
+
+.paper-spread-open .reader-paper-page:last-child {
+  border-radius: 0 5px 4px 0;
+  border-left-color: #c1b297;
+}
+
+/* Keep the running head and folio outside the measured passage. */
+[data-theme="e-paper"] .reader-page-label {
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  font: italic 13px/16px Georgia, "Times New Roman", serif;
+  letter-spacing: .035em;
+  text-transform: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  height: 22px;
+  opacity: 1;
+}
+
+[data-theme="e-paper"] .reader-page-label:empty {
+  visibility: hidden;
+}
+
+.paper-spread .reader-paper-page {
+  padding-bottom: 32px;
+}
+
+.paper-spread-open .reader-paper-page:last-child .reader-page-label {
+  text-align: right;
+}
+
+.paper-folio {
+  position: absolute;
+  inset: auto 28px 9px;
+  color: var(--text-muted);
+  font: 12px/14px Georgia, "Times New Roman", serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  text-align: center;
+}
+
+.paper-spread-open .reader-paper-page:first-child .paper-folio {
+  text-align: left;
+}
+
+.paper-spread-open .reader-paper-page:last-child .paper-folio {
+  text-align: right;
+}
+
+[data-theme="e-paper"] .practice-typing-surface {
+  background: url("/paper-grain.png") repeat, var(--panel);
+}
+
+[data-theme="e-paper"] .typing-caps-lock {
+  color: var(--text);
+  background-color: var(--panel-popout);
+  border-color: var(--accent);
+}
+
+[data-theme="e-paper"] .typing-caret {
+  animation: none;
+}
+
+[data-theme="e-paper"] .typing-error-underline {
+  text-decoration-color: var(--danger);
+}
+
+[data-theme="e-paper"] :is(.typing-space-error, .typing-newline-error) {
+  background-color: var(--accent-soft);
+}
+
+[data-theme="e-paper"] .typing-skipped {
+  color: var(--text-muted);
+}
+
+[data-theme="e-paper"] .typing-newline.opacity-35 {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+[data-theme="e-paper"] .typing-bot-caret {
+  left: 3px;
+  width: 0;
+  border-left: 2px dashed var(--text-muted);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  transition: none;
+}
+
+[data-theme="e-paper"] .typing-bot-label {
+  /* Place it below the dashed marker so the first line can't clip it. */
+  top: 100%;
+  left: 2px;
+  color: var(--accent-fg);
+  background: var(--accent);
+  box-shadow: none;
+  font-size: 9px;
+  line-height: 1;
+  transform: none;
+}
+
+[data-theme="e-paper"] .typing-bot-end-label {
+  display: block;
+}
+
+[data-theme="e-paper"] :is(button, a, input, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* Theme-specific Liquid Glass Overrides */
 [data-theme="rainy-window"] .backdrop-blur-2xl:not(.fixed):not(.absolute),
 [data-theme="rainy-window"] .backdrop-blur-xl:not(.fixed):not(.absolute),
