@@ -13,11 +13,14 @@ pixel art
 sakura tree
 SRL
 
+actual book theme
+kindle paper theme
+
 Foreign language typing
+educatioon focus and target schools / special ed
 
 input custom audio files for keyboard sounds
     randomly pitch shift each key press or rotate between 3? sounds
 
 Create a test book that tests all edge cases for all conceivable interactions and text combinations
 
-educatioon focus and target schools / special ed

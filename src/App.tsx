@@ -201,13 +201,6 @@ export default function App() {
     }
   }, [settings]);
 
-  // Redirect legacy 'shop' tab if stored in state
-  useEffect(() => {
-    if (activeTab === "shop") {
-      setActiveTab("library");
-    }
-  }, [activeTab, setActiveTab]);
-
   useEffect(() => {
     const activeTheme = settings?.theme ?? DEFAULT_THEME_NAME;
     const wantVibrancy = activeTheme === "frosted-glass";
