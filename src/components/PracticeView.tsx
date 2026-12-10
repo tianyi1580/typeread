@@ -1356,8 +1356,9 @@ function ToolbarToggle({
       type="button"
       onClick={onClick}
       disabled={disabled}
+      aria-pressed={active}
       className={cn(
-        "inline-flex items-center gap-1 rounded-xl py-1.5 text-xs font-semibold transition",
+        "practice-toggle inline-flex items-center gap-1 rounded-xl py-1.5 text-xs font-semibold transition",
         compact ? "px-2" : "px-2.5",
         active
           ? "bg-[var(--accent-soft)] text-[var(--accent)]"

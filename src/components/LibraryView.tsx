@@ -322,6 +322,7 @@ export function LibraryView({
                 type="button"
                 onClick={() => setLayout("grid")}
                 aria-label="Grid view"
+                aria-pressed={layout === "grid"}
                 title="Grid view"
                 className={cn(
                   "inline-flex h-7 w-8 items-center justify-center rounded-full transition",
@@ -336,6 +337,7 @@ export function LibraryView({
                 type="button"
                 onClick={() => setLayout("list")}
                 aria-label="List view"
+                aria-pressed={layout === "list"}
                 title="List view"
                 className={cn(
                   "inline-flex h-7 w-8 items-center justify-center rounded-full transition",
@@ -418,7 +420,7 @@ export function LibraryView({
                 <div
                   key={book.id}
                   className={cn(
-                    "group relative flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_90%,transparent)] px-4 py-3 transition hover:border-[var(--accent)]",
+                    "library-record group relative flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_90%,transparent)] px-4 py-3 transition hover:border-[var(--accent)]",
                     menuBookId === book.id && "z-40",
                   )}
                 >
@@ -538,7 +540,7 @@ export function LibraryView({
                 <article
                   key={book.id}
                   className={cn(
-                    "group relative isolate flex flex-col rounded-[22px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_92%,transparent)] text-left shadow-panel transition duration-200 hover:-translate-y-1 hover:border-[var(--accent)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]",
+                    "library-record group relative isolate flex flex-col rounded-[22px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_92%,transparent)] text-left shadow-panel transition duration-200 hover:-translate-y-1 hover:border-[var(--accent)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]",
                     themeName === "frosted-glass" &&
                       "border-white/[0.09] border-t-white/[0.17] bg-[linear-gradient(180deg,rgba(36,36,40,0.68)_0%,rgba(20,20,22,0.74)_100%)]",
                     menuBookId === book.id && "z-40",
@@ -552,7 +554,7 @@ export function LibraryView({
                   />
 
                   {/* 2:3 Cover Artwork Container (matches CoverEditorModal crop aspect 2/3) */}
-                  <div className="pointer-events-none relative aspect-[2/3] w-full overflow-hidden rounded-t-[21px]">
+                  <div className="library-cover pointer-events-none relative aspect-[2/3] w-full overflow-hidden rounded-t-[21px]">
                     <BookArtwork book={book} themeName={themeName} />
 
                     {loadingBookId === book.id && (
@@ -864,7 +866,11 @@ function BookArtwork({
   const theme = themeMap[themeName] ?? themeMap[DEFAULT_THEME_NAME];
   const monogramChar = (Array.from(book.title.trim())[0] ?? "").toLocaleUpperCase();
 
-  const fallbackArtwork = (
+  const fallbackArtwork = themeName === "e-paper" ? (
+    <div aria-hidden="true" className={cn("paper-book-cover", compact && "paper-book-cover-small")}>
+      <span>{monogramChar}</span>
+    </div>
+  ) : (
     <div
       className={cn(
         "relative h-full w-full overflow-hidden",

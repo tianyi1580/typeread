@@ -1048,7 +1048,7 @@ export default function App() {
           settings?.theme === "rainy-window" ||
           settings?.theme === "satin-heart" ||
           settings?.theme === "everfrost-silence"
-            ? "none"
+            ? "var(--paper-desktop, none)"
             : (settings?.theme ?? DEFAULT_THEME_NAME) === "frosted-glass"
               ? vibrancyActive
                 ? "linear-gradient(180deg, rgba(255, 255, 255, 0.03) 0%, transparent 18%)"
@@ -1078,7 +1078,7 @@ export default function App() {
           activeTab === "reader"
             ? "flex flex-col overflow-hidden"
             : cn(
-                "overflow-y-auto overflow-x-hidden overscroll-contain px-4 pb-6 md:px-6 md:pb-8",
+                "workspace-pages overflow-y-auto overflow-x-hidden overscroll-contain px-4 pb-6 md:px-6 md:pb-8",
                 desktopReady ? "pt-2 md:pt-3" : "pt-5",
               ),
         )}
@@ -1343,7 +1343,7 @@ function WindowShell({
 }: WindowShellProps) {
   return (
     <div className="mx-auto max-w-[1480px]">
-      <div className="relative z-20 rounded-[28px] px-3 py-2.5 backdrop-blur-2xl liquid-glass">
+      <div className="workspace-navigation relative z-20 rounded-[28px] px-3 py-2.5 backdrop-blur-2xl liquid-glass">
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
           {/* Left: Inline Desktop Pill Navigation */}
           <nav

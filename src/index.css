@@ -384,8 +384,115 @@ textarea {
   --tw-shadow-colored: 0 0 #0000;
 }
 
-[data-theme="e-paper"] :is(.liquid-glass, .liquid-glass-soft, .liquid-glass-popout) {
-  box-shadow: none;
+[data-theme="e-paper"] {
+  --paper-grain: url("/paper-grain.png");
+  --paper-desktop: var(--paper-grain), linear-gradient(115deg, #e7decd, #d6cab5);
+  --paper-sheet: var(--paper-grain), linear-gradient(125deg, #fffaf04d, #b4a17a0d);
+  --paper-edge: 0 1px #b9ac94, 0 2px #ede2ca, 0 3px #bfb299, 0 5px 8px -5px #55463366;
+}
+
+[data-theme="e-paper"] :is(.liquid-glass, .liquid-glass-soft, .liquid-glass-popout, .library-record) {
+  border-radius: 4px;
+  background-image: var(--paper-sheet);
+}
+
+[data-theme="e-paper"] :is(.liquid-glass, .library-record) {
+  box-shadow: var(--paper-edge);
+}
+
+[data-theme="e-paper"] .liquid-glass-soft {
+  box-shadow: inset 0 1px #fffcf199;
+}
+
+[data-theme="e-paper"] .liquid-glass-popout {
+  box-shadow: var(--paper-edge), 0 16px 48px -12px #392f205c;
+}
+
+[data-theme="e-paper"] :is(.workspace-pages, [aria-modal="true"]) :is(h1, h2, h3) {
+  font-family: Georgia, "Times New Roman", serif;
+  letter-spacing: -.025em;
+}
+
+[data-theme="e-paper"] .workspace-navigation nav {
+  border: 0;
+  border-bottom: 1px solid #b6a890;
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-theme="e-paper"] .workspace-navigation nav button {
+  border-radius: 4px 4px 0 0;
+}
+
+[data-theme="e-paper"] .workspace-navigation nav [aria-current] {
+  background-image: var(--paper-grain);
+  box-shadow: inset 0 -2px #73674f;
+}
+
+[data-theme="e-paper"] .workspace-navigation label {
+  border-radius: 3px;
+  background: var(--paper-grain), #faf4e6;
+}
+
+[data-theme="e-paper"] :is(.workspace-pages, [aria-modal="true"]) :is(.action-button, .practice-toggle, select),
+[data-theme="e-paper"] .workspace-navigation button {
+  border-radius: 4px;
+}
+
+[data-theme="e-paper"] .practice-toggle[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--text-muted);
+}
+
+[data-theme="e-paper"] [aria-modal="true"] aside {
+  background-image: var(--paper-sheet);
+}
+
+[data-theme="e-paper"] [aria-label="Settings sections"] button {
+  border-radius: 2px;
+}
+
+[data-theme="e-paper"] .library-record {
+  background-color: var(--panel);
+}
+
+[data-theme="e-paper"] .library-cover {
+  border-radius: 3px 3px 0 0;
+}
+
+[data-theme="e-paper"] .paper-book-cover {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 10% 8% 10% 13%;
+  background: linear-gradient(to right, #0003, transparent 3%, #fff2 4%, #0003 6%, transparent 8%),
+    var(--paper-grain), #575749;
+}
+
+.paper-book-cover span {
+  display: grid;
+  place-items: center;
+  width: 82%;
+  height: 56%;
+  border: 4px double #95866b;
+  outline: 3px solid #e8dec6;
+  background: var(--paper-sheet), #e8dec6;
+  color: #494638;
+  font: italic clamp(36px, 4vw, 76px)/1 Georgia, serif;
+}
+
+.paper-book-cover-small span {
+  font-size: 1.3rem;
+  outline-width: 1px;
+}
+
+[data-theme="e-paper"] .achievement-card-earned {
+  outline: 1px solid var(--border);
+  outline-offset: -5px;
+}
+
+[data-theme="e-paper"] .tauri-drag {
+  background-image: var(--paper-grain);
 }
 
 [data-theme="e-paper"] .reader-chrome {
@@ -494,7 +601,10 @@ textarea {
 }
 
 [data-theme="e-paper"] .practice-typing-surface {
-  background: url("/paper-grain.png") repeat, var(--panel);
+  border-radius: 3px;
+  background: linear-gradient(to right, #ad766438 1px, transparent 1px) 14px 0 / 1px 100% no-repeat,
+    var(--paper-sheet), #faf5e8;
+  box-shadow: var(--paper-edge);
 }
 
 [data-theme="e-paper"] .typing-caps-lock {
