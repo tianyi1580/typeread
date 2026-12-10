@@ -14,5 +14,9 @@ __pycache__/
 !src-tauri/assets/starter_books/*.epub
 !catalog/books/*.epub
 *.pdf
+!tests/books/Typing Lab EPUB.epub
+!tests/books/Typing Lab PDF.pdf
+!tests/books/import/Typing Lab Corrupt.epub
+!tests/books/import/Typing Lab Blank.pdf
 /scratch/
 typeread.rb

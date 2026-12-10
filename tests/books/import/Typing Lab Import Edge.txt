@@ -1,0 +1,38 @@
+﻿Front matter sits before any heading and joins the first chapter.
+
+CHAPTER ONE
+
+The Subtitle Block
+
+BOM anchor: the first typeable character must be the F above, not an invisible mark.   
+Trailing spaces above vanish; one Enter remains.
+
+
+
+
+Four blank lines collapsed into one paragraph break.
+
+Chapter II
+
+Roman numeral heading body.Old Mac line ending joined here.
+
+Chapter Three. Number Word Title
+
+Number word heading body.
+
+PART 4
+
+Structural heading body.
+
+Chapter 5 is mentioned mid-sentence, so this line is not a heading.
+
+Prologue: Out of Order
+
+A prologue heading after numbered chapters.
+
+Epilogue
+
+Final edge anchor.
+
+	 
+

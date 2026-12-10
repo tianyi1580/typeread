@@ -1,3 +1,4 @@
+import { progressPercent } from "../lib/progression";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useBufferedKeystrokeTransport } from "../hooks/useBufferedKeystrokeTransport";
@@ -17,6 +18,7 @@ import {
   createTypingSnapshot,
   currentCursorIndex,
   currentProgress,
+  isTypingCharacter,
   finalizeMetrics,
   normalizeTypingText,
   parseIgnoredCharacterSet,
@@ -213,6 +215,8 @@ export function ReaderView({
     chapterReadProgressMap,
   ]);
 
+  const typingInputRef = useRef<HTMLTextAreaElement>(null);
+  const ime = useRef({ active: false, committed: null as string | null });
   const [snapshot, setSnapshot] = useState<TypingSnapshot>(() =>
     createTypingSnapshot(tokens, resumeCursorIndex, ignoredCharacterSet),
   );
@@ -860,8 +864,92 @@ export function ReaderView({
       return;
     }
 
+    const applyKey = (key: string, isWordDeletion = false) => {
+      const now = Date.now();
+      if (isPausedRef.current) {
+        if (pauseStartedAtRef.current !== null) {
+          const pauseDelta = Math.max(0, now - pauseStartedAtRef.current);
+          pausedIntervalsRef.current.push({ start: pauseStartedAtRef.current, end: now });
+          uncommittedPauseMsRef.current += pauseDelta;
+          pauseStartedAtRef.current = null;
+        }
+        setIsPaused(false);
+        isPausedRef.current = false;
+      }
+      if (chapterMenuOpen) setChapterMenuOpen(false);
+      if (aaMenuOpen) setAaMenuOpen(false);
+      if (menuOpen) onCloseMenu();
+
+      let activeStart = sessionStartRef.current;
+      if (!activeStart) {
+        activeStart = now;
+        setSessionStartAt(now);
+        sessionStartRef.current = now;
+        setClock(now);
+        pausedIntervalsRef.current = [];
+        uncommittedPauseMsRef.current = 0;
+        pauseStartedAtRef.current = null;
+      }
+
+      const previousSnapshot = snapshotRef.current;
+      const nextSnapshot: TypingSnapshot = {
+        ...previousSnapshot,
+        words: [...previousSnapshot.words],
+      };
+      nextSnapshot.words[nextSnapshot.currentWordIndex] = {
+        ...nextSnapshot.words[nextSnapshot.currentWordIndex],
+      };
+
+      const result = applyTypingInput(
+        nextSnapshot,
+        tokens,
+        { key, ctrlKey: isWordDeletion },
+        now,
+        safeChapterIndex,
+        {
+          tabToSkip: settings.tabToSkip,
+          ignoredCharacterSet,
+          layoutId: keyboardLayout.id,
+        },
+      );
+
+      hasDirtyTypingProgressRef.current = true;
+      setSnapshot(result.snapshot);
+      snapshotRef.current = result.snapshot;
+      const nextEvent = result.event;
+      if (nextEvent) {
+        eventsRef.current.push(nextEvent);
+        recordMetricsEvent(
+          metricsAccRef.current,
+          nextEvent,
+          activeStart,
+          10000,
+          uncommittedPauseMsRef.current,
+        );
+        uncommittedPauseMsRef.current = 0;
+        transport.pushEvent(nextEvent);
+      }
+      setMetrics(
+        computeLiveMetricsFromAccumulator(
+          metricsAccRef.current,
+          activeStart,
+          now,
+          result.snapshot,
+          tokens,
+          10000,
+          uncommittedPauseMsRef.current,
+        ),
+      );
+      setLastInputAt(now);
+      lastInputRef.current = now;
+
+      if (currentProgress(result.snapshot, tokens) === 1 && sessionStartRef.current !== null) {
+        void flushSession(true);
+      }
+    };
+
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.key === "Process") {
+      if (event.defaultPrevented || event.isComposing || ime.current.active || event.key === "Process") {
         return;
       }
       if (typeof event.getModifierState === "function") {
@@ -871,7 +959,7 @@ export function ReaderView({
       const target = event.target as HTMLElement;
       if (
         target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
+        (target?.tagName === "TEXTAREA" && target !== typingInputRef.current) ||
         target?.tagName === "SELECT" ||
         target?.isContentEditable
       ) {
@@ -930,7 +1018,7 @@ export function ReaderView({
 
       // If chapter is already finished, move to next chapter on non-final chapters or ignore extra typing on final chapter.
       if (currentProgress(snapshotRef.current, tokens) === 1) {
-        if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
+        if (isTypingCharacter(event.key) && !event.ctrlKey && !event.metaKey) {
           if (safeChapterIndex < book.chapters.length - 1) {
             event.preventDefault();
             isAutoAdvancingRef.current = true;
@@ -946,11 +1034,11 @@ export function ReaderView({
       }
 
       const isPrintableAlt =
-        event.altKey && event.key.length === 1 && !event.metaKey && (isMac ? !event.ctrlKey : true);
+        event.altKey && isTypingCharacter(event.key) && !event.metaKey && (isMac ? !event.ctrlKey : true);
 
       if (
         (event.altKey && !isWordDeletion && !isPrintableAlt) ||
-        (isMac && event.metaKey && !isWordDeletion) ||
+        (isMac && (event.metaKey || event.ctrlKey) && !isWordDeletion) ||
         (!isMac && event.ctrlKey && !isWordDeletion && !isPrintableAlt) ||
         (!isMac && event.metaKey)
       ) {
@@ -963,98 +1051,63 @@ export function ReaderView({
         (settings.tabToSkip && event.key === "Tab") ||
         event.key === "Enter" ||
         event.key === " " ||
-        (event.key.length === 1 && !event.key.match(/\s/) ? true : false);
+        (isTypingCharacter(event.key) && !event.key.match(/\s/) ? true : false);
 
       if (!relevant) {
         return;
       }
 
+      // The native editor resolves dead keys and IME candidates. Its input event
+      // carries the committed text, which can differ from the printable keydown.
+      if (target === typingInputRef.current && isTypingCharacter(event.key)) return;
       event.preventDefault();
-      const now = Date.now();
-      if (isPausedRef.current) {
-        if (pauseStartedAtRef.current !== null) {
-          const pauseDelta = Math.max(0, now - pauseStartedAtRef.current);
-          pausedIntervalsRef.current.push({ start: pauseStartedAtRef.current, end: now });
-          uncommittedPauseMsRef.current += pauseDelta;
-          pauseStartedAtRef.current = null;
-        }
-        setIsPaused(false);
-        isPausedRef.current = false;
-      }
-      if (chapterMenuOpen) setChapterMenuOpen(false);
-      if (aaMenuOpen) setAaMenuOpen(false);
-      if (menuOpen) onCloseMenu();
-
-      let activeStart = sessionStartRef.current;
-      if (!activeStart) {
-        activeStart = now;
-        setSessionStartAt(now);
-        sessionStartRef.current = now;
-        setClock(now);
-        pausedIntervalsRef.current = [];
-        uncommittedPauseMsRef.current = 0;
-        pauseStartedAtRef.current = null;
-      }
-
-      const previousSnapshot = snapshotRef.current;
-      const nextSnapshot: TypingSnapshot = {
-        ...previousSnapshot,
-        words: [...previousSnapshot.words],
-      };
-      nextSnapshot.words[nextSnapshot.currentWordIndex] = {
-        ...nextSnapshot.words[nextSnapshot.currentWordIndex],
-      };
-
-      const result = applyTypingInput(
-        nextSnapshot,
-        tokens,
-        { key: event.key, ctrlKey: isWordDeletion },
-        now,
-        safeChapterIndex,
-        {
-          tabToSkip: settings.tabToSkip,
-          ignoredCharacterSet,
-          layoutId: keyboardLayout.id,
-        },
-      );
-
-      hasDirtyTypingProgressRef.current = true;
-      setSnapshot(result.snapshot);
-      snapshotRef.current = result.snapshot;
-      const nextEvent = result.event;
-      if (nextEvent) {
-        eventsRef.current.push(nextEvent);
-        recordMetricsEvent(
-          metricsAccRef.current,
-          nextEvent,
-          activeStart,
-          10000,
-          uncommittedPauseMsRef.current,
-        );
-        uncommittedPauseMsRef.current = 0;
-        transport.pushEvent(nextEvent);
-      }
-      setMetrics(
-        computeLiveMetricsFromAccumulator(
-          metricsAccRef.current,
-          activeStart,
-          now,
-          result.snapshot,
-          tokens,
-          10000,
-          uncommittedPauseMsRef.current,
-        ),
-      );
-      setLastInputAt(now);
-      lastInputRef.current = now;
-
-      if (currentProgress(result.snapshot, tokens) === 1 && sessionStartRef.current !== null) {
-        void flushSession(true);
-      }
+      applyKey(event.key, isWordDeletion);
     };
 
+    const input = typingInputRef.current;
+    const commitText = (text: string) => {
+      for (const character of normalizeTypingText(text)) {
+        if (currentProgress(snapshotRef.current, tokens) === 1) break;
+        if (isTypingCharacter(character)) applyKey(character === "\n" ? "Enter" : character);
+      }
+    };
+    // WebKit may deliver the final input before or after compositionend.
+    const startComposition = () => {
+      ime.current.active = true;
+      ime.current.committed = null;
+    };
+    const endComposition = (event: CompositionEvent) => {
+      ime.current.active = false;
+      ime.current.committed = event.data;
+      commitText(event.data);
+      if (input) input.value = "";
+      window.setTimeout(() => {
+        if (ime.current.committed === event.data) ime.current.committed = null;
+      }, 0);
+    };
+    const inserted = (event: Event) => {
+      const change = event as InputEvent;
+      if (!input || ime.current.active || change.isComposing) return;
+      const value = change.data ?? input.value;
+      if (value !== ime.current.committed && ["insertText", "insertReplacementText", "insertFromComposition", "insertCompositionText"].includes(change.inputType)) {
+        commitText(value);
+      }
+      ime.current.committed = null;
+      input.value = "";
+    };
+    const clearCommit = () => { ime.current.committed = null; };
+    input?.addEventListener("compositionstart", startComposition);
+    input?.addEventListener("compositionend", endComposition);
+    input?.addEventListener("input", inserted);
+    input?.addEventListener("keydown", clearCommit);
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      input?.removeEventListener("compositionstart", startComposition);
+      input?.removeEventListener("compositionend", endComposition);
+      input?.removeEventListener("input", inserted);
+      input?.removeEventListener("keydown", clearCommit);
+    };
   }, [
     aaMenuOpen,
     book.chapters.length,
@@ -1079,8 +1132,8 @@ export function ReaderView({
     const handleNav = (event: KeyboardEvent) => {
       if (disabled || summary || versusConfigOpen || effectiveReaderMode !== "spread") return;
       const target = event.target as HTMLElement | null;
-      if (aaMenuRef.current?.contains(target)) return;
-      if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT") {
+      if (event.isComposing || ime.current.active || aaMenuRef.current?.contains(target)) return;
+      if (target?.tagName === "INPUT" || (target?.tagName === "TEXTAREA" && target !== typingInputRef.current) || target?.tagName === "SELECT") {
         return;
       }
       if (event.metaKey || event.ctrlKey || event.altKey) {
@@ -1356,6 +1409,12 @@ export function ReaderView({
     }
   }, [interactionMode, tokens, updateReadIndex]);
 
+  useEffect(() => {
+    if (!disabled && !summary && !versusConfigOpen && !menuOpen && !aaMenuOpen && !chapterMenuOpen) {
+      typingInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [disabled, summary, versusConfigOpen, menuOpen, aaMenuOpen, chapterMenuOpen, interactionMode, safeChapterIndex]);
+
   if (!chapter) {
     return (
       <div className="flex h-full flex-1 items-center justify-center p-8">
@@ -1389,6 +1448,11 @@ export function ReaderView({
   return (
     <>
       <div
+        onClick={(event) => {
+          if (!(event.target as Element).closest("button, input, textarea, select, a, [contenteditable]")) {
+            typingInputRef.current?.focus({ preventScroll: true });
+          }
+        }}
         className={cn(
           "relative flex h-full min-h-0 flex-1 flex-col overflow-hidden backdrop-blur-2xl",
           settings.theme === "frosted-glass"
@@ -1403,6 +1467,13 @@ export function ReaderView({
             ),
         )}
       >
+        {interactionMode !== "read" && (
+          <textarea ref={typingInputRef} aria-label="Type the passage" className="sr-only" tabIndex={-1}
+            autoCapitalize="off" autoCorrect="off" spellCheck={false}
+            onPaste={event => event.preventDefault()}
+            onBlur={() => { ime.current.active = false; ime.current.committed = null; }}
+          />
+        )}
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_36%)]" />
 
         {/* Theme Ambient Particles (scaled by effectiveEffects) */}
@@ -1559,7 +1630,7 @@ export function ReaderView({
                           <span className="truncate">{ch.title}</span>
                           {progress > 0 && (
                             <span className="ml-auto pl-3 text-[11px] tabular-nums text-[var(--accent)]">
-                              {Math.round(Math.min(1, progress) * 100)}%
+                              {progressPercent(progress)}%
                             </span>
                           )}
                         </button>

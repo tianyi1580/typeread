@@ -577,6 +577,7 @@ export default function App() {
         });
       }
     } catch (caught) {
+      await refreshAll();
       reportError(caught instanceof Error ? caught.message : "Failed to import books.");
     } finally {
       dismissToast(toastId);
@@ -601,6 +602,7 @@ export default function App() {
         });
       }
     } catch (caught) {
+      await refreshAll();
       reportError(caught instanceof Error ? caught.message : "Failed to import dropped books.");
     } finally {
       dismissToast(toastId);

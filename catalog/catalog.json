@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-08T22:16:06Z",
+  "generatedAt": "2026-12-10T01:57:52Z",
   "books": [
     {
       "id": "a-christmas-carol",
@@ -124,8 +124,8 @@
       "path": "books/around-the-world-in-eighty-days.epub",
       "sizeBytes": 190379,
       "sha256": "590accd73cc0592d4ecd38b300701bfbb51dfe34bb46949df748f184bf6f6d42",
-      "wordCount": 62083,
-      "charCount": 361275,
+      "wordCount": 62166,
+      "charCount": 361708,
       "chapterCount": 37
     },
     {
@@ -142,8 +142,8 @@
       "path": "books/autobiography-of-benjamin-franklin.epub",
       "sizeBytes": 185941,
       "sha256": "2f7b35c0b3af5c0e5af802ab0a0a85e3652aaf6903b58e91741ccd26b6ed4865",
-      "wordCount": 67305,
-      "charCount": 380980,
+      "wordCount": 67524,
+      "charCount": 382115,
       "chapterCount": 22
     },
     {
@@ -178,8 +178,8 @@
       "path": "books/confessions-of-an-english-opium-eater.epub",
       "sizeBytes": 99449,
       "sha256": "adc0cfb9e8e06534d947151143ac0a8d0d05433bba8a200323c7b06f9f2ac9d7",
-      "wordCount": 38469,
-      "charCount": 216433,
+      "wordCount": 38638,
+      "charCount": 216995,
       "chapterCount": 5
     },
     {
@@ -556,8 +556,8 @@
       "path": "books/journey-to-the-center-of-the-earth.epub",
       "sizeBytes": 275501,
       "sha256": "9ed3bba80ec7415e6c297b987c2f98596223e327a779c883d42735c3cd430762",
-      "wordCount": 72690,
-      "charCount": 409255,
+      "wordCount": 72742,
+      "charCount": 409628,
       "chapterCount": 46
     },
     {
@@ -646,8 +646,8 @@
       "path": "books/les-miserables.epub",
       "sizeBytes": 1721962,
       "sha256": "d00e53d56516600fa5c23aaef043e1a2774793ed375740d36c58e58c86408100",
-      "wordCount": 559895,
-      "charCount": 3187207,
+      "wordCount": 560121,
+      "charCount": 3188610,
       "chapterCount": 420
     },
     {
@@ -664,8 +664,8 @@
       "path": "books/little-women.epub",
       "sizeBytes": 485245,
       "sha256": "8f70d0ae57c1355b8b91c4547fe04270eb631b1da1d0f3e0d439e0cc0eae5e94",
-      "wordCount": 186041,
-      "charCount": 1010395,
+      "wordCount": 186047,
+      "charCount": 1010446,
       "chapterCount": 50
     },
     {
@@ -718,8 +718,8 @@
       "path": "books/m-r-james-short-fiction.epub",
       "sizeBytes": 398378,
       "sha256": "9d658f8c9d04abe7ed858c33edc2b63b30dd0693cf59c507ccb5a159830d9317",
-      "wordCount": 159500,
-      "charCount": 854315,
+      "wordCount": 159507,
+      "charCount": 854465,
       "chapterCount": 27
     },
     {
@@ -790,8 +790,8 @@
       "path": "books/moby-dick.epub",
       "sizeBytes": 647338,
       "sha256": "2ca6d292439fb3233b282cdc6c5c036140aa699117675a7b8aa8ae7c9bf5974b",
-      "wordCount": 211759,
-      "charCount": 1210897,
+      "wordCount": 211832,
+      "charCount": 1211408,
       "chapterCount": 140
     },
     {
@@ -880,8 +880,8 @@
       "path": "books/o-henry-short-fiction.epub",
       "sizeBytes": 2514984,
       "sha256": "7cb0d7432775b5e67e349a8fe45b8635e458e98a7d01fbee5060907212c0ed17",
-      "wordCount": 890602,
-      "charCount": 4960271,
+      "wordCount": 890626,
+      "charCount": 4960397,
       "chapterCount": 414
     },
     {
@@ -1006,8 +1006,8 @@
       "path": "books/poe-short-fiction.epub",
       "sizeBytes": 835634,
       "sha256": "b37e17c07cfe193363e2d2b764af6d2b1bbef640210bbf68ad9ab7d44974390d",
-      "wordCount": 318258,
-      "charCount": 1839317,
+      "wordCount": 318480,
+      "charCount": 1840369,
       "chapterCount": 70
     },
     {
@@ -1042,8 +1042,8 @@
       "path": "books/robinson-crusoe.epub",
       "sizeBytes": 256086,
       "sha256": "2a9cbaf0987a0e5d84054111c2d8f2d25e1eefeb0f870f03f8323030d98aa6e7",
-      "wordCount": 120506,
-      "charCount": 619039,
+      "wordCount": 120726,
+      "charCount": 620148,
       "chapterCount": 20
     },
     {
@@ -1312,8 +1312,8 @@
       "path": "books/the-count-of-monte-cristo.epub",
       "sizeBytes": 1170643,
       "sha256": "a5a85b79227e25292f928534e12bc0d1e50e129194e58609acd88e6b5427a20c",
-      "wordCount": 460094,
-      "charCount": 2614979,
+      "wordCount": 460140,
+      "charCount": 2615247,
       "chapterCount": 118
     },
     {
@@ -1330,8 +1330,8 @@
       "path": "books/the-divine-comedy.epub",
       "sizeBytes": 850528,
       "sha256": "0dd81f41c35095b768d48951a2a8a54ee2259492c42a7d936eba8b39d6152e4e",
-      "wordCount": 312141,
-      "charCount": 1757061,
+      "wordCount": 312247,
+      "charCount": 1757752,
       "chapterCount": 5
     },
     {
@@ -1348,8 +1348,8 @@
       "path": "books/the-great-gatsby.epub",
       "sizeBytes": 129285,
       "sha256": "0ab25dd996ec44bf8c86e80f46c8c19268a4660b7536e8cbdc24ecdddbc79350",
-      "wordCount": 48105,
-      "charCount": 268087,
+      "wordCount": 48144,
+      "charCount": 268360,
       "chapterCount": 11
     },
     {
@@ -1492,8 +1492,8 @@
       "path": "books/the-origin-of-species.epub",
       "sizeBytes": 550795,
       "sha256": "640c81877b3e61ba6e1aecdf8ead5db2b594c0834e95e42824d84246afa05023",
-      "wordCount": 200120,
-      "charCount": 1197926,
+      "wordCount": 200134,
+      "charCount": 1198035,
       "chapterCount": 20
     },
     {
@@ -1618,8 +1618,8 @@
       "path": "books/the-voyage-of-the-beagle.epub",
       "sizeBytes": 500893,
       "sha256": "dd7f49dd65598a75ad5ceb3b51da563a16bee086ed178f1b4448b02f9a7534ce",
-      "wordCount": 204249,
-      "charCount": 1170567,
+      "wordCount": 204423,
+      "charCount": 1171516,
       "chapterCount": 25
     },
     {
@@ -1744,8 +1744,8 @@
       "path": "books/walden.epub",
       "sizeBytes": 261599,
       "sha256": "6280068408b8b3d5477f7d9286220386b1de1a20c7110258d79468a588528926",
-      "wordCount": 106001,
-      "charCount": 577459,
+      "wordCount": 106248,
+      "charCount": 578945,
       "chapterCount": 18
     },
     {

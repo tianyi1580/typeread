@@ -1,0 +1,11 @@
+{
+  "chapters": [
+    {
+      "text": "Chapter 1: Legacy encoding\n\ncafé “quoted” — dash … naïve £5",
+      "title": "Chapter 1: Legacy encoding"
+    }
+  ],
+  "format": "txt",
+  "source": "import/Typing Lab Windows-1252.txt",
+  "title": "Typing Lab Windows 1252"
+}

@@ -617,6 +617,7 @@ pub(crate) async fn import_book_files(
     state: AppState,
 ) -> Result<Vec<models::BookRecord>, String> {
     let mut imported = Vec::new();
+    let mut failures = Vec::new();
 
     for path in paths {
         let path_str = path.to_string_lossy().to_string();
@@ -714,12 +715,17 @@ pub(crate) async fn import_book_files(
                 if let Some(ref w) = window {
                     let _ = w.emit("import-finished", &path_str);
                 }
-                return Err(to_message(e));
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                failures.push(format!("{name}: {e:#}"));
             }
         }
     }
 
-    Ok(imported)
+    if failures.is_empty() {
+        Ok(imported)
+    } else {
+        Err(format!("Imported {}. Failed to import {}.", imported.len(), failures.join("; ")))
+    }
 }
 
 const MAX_LIVE_SESSIONS: usize = 32;
@@ -1345,6 +1351,57 @@ mod tests {
         assert!(!gatsby_cover.exists());
 
         let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn fixture_batch_survives_rejection_reimport_and_cold_reopen() -> Result<()> {
+        let db_path = test_db_path("fixture-batch")?;
+        let base = db_path.parent().unwrap();
+        let state = AppState {
+            db: Database::new(&db_path)?,
+            covers_dir: base.join("covers"),
+            app_data_dir: base.join("library"),
+            live_sessions: Arc::new(Mutex::new(HashMap::new())),
+            parsed_cache: Arc::new(Mutex::new(HashMap::new())),
+            catalog_cache: Arc::new(Mutex::new(None)),
+            in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
+        };
+        fs::create_dir_all(&state.covers_dir)?;
+        let books = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/books");
+        let originals = base.join("originals");
+        fs::create_dir_all(&originals)?;
+        let mut paths = Vec::new();
+        for name in ["Typing Lab.txt", "Typing Lab Markdown.md", "Typing Lab EPUB.epub", "Typing Lab PDF.pdf"] {
+            let path = originals.join(name);
+            fs::copy(books.join(name), &path)?;
+            paths.push(path);
+        }
+        let import = |paths| tauri::async_runtime::block_on(import_book_files(None, paths, state.clone()));
+        assert!(import(vec![]).unwrap().is_empty());
+        let mut batch = paths.clone();
+        batch.insert(1, books.join("import/Typing Lab Corrupt.epub"));
+        let error = import(batch).unwrap_err();
+        assert!(error.contains("Imported 4") && error.contains("Typing Lab Corrupt.epub"), "{error}");
+        let records = state.db.list_books()?;
+        assert_eq!(records.len(), 4);
+        for record in &records {
+            state.db.update_progress(record.id, 2, 0, Some(0.01))?;
+        }
+        let reimported = import(paths).map_err(anyhow::Error::msg)?;
+        assert_eq!(reimported.len(), 4);
+        assert_eq!(state.db.list_books()?.len(), 4);
+        fs::remove_dir_all(originals)?;
+        state.parsed_cache.lock().unwrap().clear();
+        for record in records {
+            let book = tauri::async_runtime::block_on(load_book_inner(record.id, &state))
+                .map_err(anyhow::Error::msg)?;
+            assert_eq!(book.record.current_index, 2);
+            assert_eq!(book.record.type_progress, 0.01);
+            assert!(!book.chapters.is_empty());
+            assert!(PathBuf::from(&book.record.path).starts_with(&state.app_data_dir));
+        }
+        fs::remove_dir_all(base)?;
         Ok(())
     }
 

@@ -1,0 +1,31 @@
+{
+  "chapters": [
+    {
+      "text": "Front matter sits before any heading and joins the first chapter.\n\nCHAPTER ONE · The Subtitle Block\n\nBOM anchor: the first typeable character must be the F above, not an invisible mark.\nTrailing spaces above vanish; one Enter remains.\n\nFour blank lines collapsed into one paragraph break.",
+      "title": "CHAPTER ONE · The Subtitle Block"
+    },
+    {
+      "text": "Chapter II\n\nRoman numeral heading body.\nOld Mac line ending joined here.",
+      "title": "Chapter II"
+    },
+    {
+      "text": "Chapter Three. Number Word Title\n\nNumber word heading body.",
+      "title": "Chapter Three. Number Word Title"
+    },
+    {
+      "text": "PART 4\n\nStructural heading body.\n\nChapter 5 is mentioned mid-sentence, so this line is not a heading.",
+      "title": "PART 4"
+    },
+    {
+      "text": "Prologue: Out of Order\n\nA prologue heading after numbered chapters.",
+      "title": "Prologue: Out of Order"
+    },
+    {
+      "text": "Epilogue\n\nFinal edge anchor.",
+      "title": "Epilogue"
+    }
+  ],
+  "format": "txt",
+  "source": "import/Typing Lab Import Edge.txt",
+  "title": "Typing Lab Import Edge"
+}

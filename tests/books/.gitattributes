@@ -1,0 +1,5 @@
+# Preserve the literal whitespace and encodings exercised by native import tests.
+"Typing Lab.txt" -text -whitespace
+import/*.txt -text -whitespace
+*.pdf binary
+*.epub binary

@@ -1,0 +1,19 @@
+{
+  "chapters": [
+    {
+      "text": "Harbor\n\nLeft opening.\n\nLeft conclusion.\n\nRight opening.\n\nRight conclusion.\n\nHarbor figure caption.\n\nHarbor footnote.",
+      "title": "Harbor"
+    },
+    {
+      "text": "Orchard\n\nLeft opening.\n\nLeft conclusion.\n\nRight opening.\n\nRight conclusion.\n\nOrchard figure caption.\n\nOrchard footnote.",
+      "title": "Orchard"
+    },
+    {
+      "text": "Quarry\n\nLeft opening.\n\nLeft conclusion.\n\nRight opening.\n\nRight conclusion.\n\nQuarry figure caption.\n\nQuarry footnote.",
+      "title": "Quarry"
+    }
+  ],
+  "format": "pdf",
+  "source": "Typing Lab PDF.pdf",
+  "title": "Typing Lab PDF"
+}

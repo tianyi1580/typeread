@@ -1,0 +1,19 @@
+{
+  "chapters": [
+    {
+      "text": "Opening before the first heading.",
+      "title": "Typing Lab Markdown"
+    },
+    {
+      "text": "Same title\n\nunbreakable, H2O and label followed by punctuation.\n7. First numbered item\n• Nested bullet\n8. Next numbered item\nQuoted line\ncontinues here.\n# Literal heading\n~~~\nstill in code",
+      "title": "Same title"
+    },
+    {
+      "text": "Same title\n\nSetext subheading\nEscaped *stars*, &, é, and image description.\nDeep heading\nLast Markdown anchor.",
+      "title": "Same title"
+    }
+  ],
+  "format": "md",
+  "source": "Typing Lab Markdown.md",
+  "title": "Typing Lab Markdown"
+}

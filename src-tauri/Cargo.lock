@@ -5429,6 +5429,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
+ "encoding_rs",
  "hex",
  "pdf-extract",
  "pulldown-cmark",

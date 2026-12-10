@@ -207,7 +207,7 @@ export function TypingLayer({
       }
 
       const wordEl = currentWordRef.current;
-      const typedLength = snapshot.words[snapshot.currentWordIndex]?.typed.length ?? 0;
+      const typedLength = Array.from(snapshot.words[snapshot.currentWordIndex]?.typed ?? "").length;
       const charEl = (wordEl.children[typedLength] || wordEl.children[wordEl.children.length - 1]) as HTMLElement;
 
       if (!charEl) return;
@@ -463,7 +463,7 @@ export function TypingLayer({
       // Re-run the positioning logic
       if (currentWordRef.current) {
         const wordEl = currentWordRef.current;
-        const typedLength = snapshotRef.current.words[snapshotRef.current.currentWordIndex]?.typed.length ?? 0;
+        const typedLength = Array.from(snapshotRef.current.words[snapshotRef.current.currentWordIndex]?.typed ?? "").length;
         const charEl = (wordEl.children[typedLength] || wordEl.children[wordEl.children.length - 1]) as HTMLElement;
         if (charEl && caretRef.current) {
           const newTop = charEl.offsetTop;

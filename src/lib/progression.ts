@@ -1,7 +1,12 @@
 import type { ProfileProgress, UnlockState } from "../types";
 
 /** Type-progress ratio at which a book counts as finished. */
-export const BOOK_COMPLETE_THRESHOLD = 0.995;
+export const BOOK_COMPLETE_THRESHOLD = 1;
+
+/** Reserve 100% for a saved endpoint, even when only one character remains. */
+export function progressPercent(progress: number) {
+  return progress >= BOOK_COMPLETE_THRESHOLD ? 100 : Math.min(99, Math.round(progress * 100));
+}
 
 export const LEVEL_REWARDS = [
   { level: 2, label: "Custom correct colors unlocked" },

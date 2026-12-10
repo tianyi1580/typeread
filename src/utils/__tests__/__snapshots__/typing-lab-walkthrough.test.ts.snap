@@ -1,0 +1,157 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`walkthrough: Typing Lab EPUB.epub > records the non-ASCII targets exercised in each chapter 1`] = `
+[
+  {
+    "chapter": "First leaf",
+    "special": "まや山",
+  },
+  {
+    "chapter": "Second leaf",
+    "special": "",
+  },
+]
+`;
+
+exports[`walkthrough: Typing Lab Markdown.md > records the non-ASCII targets exercised in each chapter 1`] = `
+[
+  {
+    "chapter": "Typing Lab Markdown",
+    "special": "",
+  },
+  {
+    "chapter": "Same title",
+    "special": "•",
+  },
+  {
+    "chapter": "Same title",
+    "special": "é",
+  },
+]
+`;
+
+exports[`walkthrough: Typing Lab PDF.pdf > records the non-ASCII targets exercised in each chapter 1`] = `
+[
+  {
+    "chapter": "Harbor",
+    "special": "",
+  },
+  {
+    "chapter": "Orchard",
+    "special": "",
+  },
+  {
+    "chapter": "Quarry",
+    "special": "",
+  },
+]
+`;
+
+exports[`walkthrough: Typing Lab.txt > records the non-ASCII targets exercised in each chapter 1`] = `
+[
+  {
+    "chapter": "Chapter 1: Corrections",
+    "special": "",
+  },
+  {
+    "chapter": "Chapter 2: Keyboard",
+    "special": "",
+  },
+  {
+    "chapter": "Chapter 3: Typography",
+    "special": "¡«»¿é‐„′−「」こちにはん",
+  },
+  {
+    "chapter": "Chapter 4: Ignored characters",
+    "special": "",
+  },
+  {
+    "chapter": "Chapter 5: Whitespace",
+    "special": "",
+  },
+  {
+    "chapter": "Chapter 6: Technical text",
+    "special": "±×١٣٤٫⁄€",
+  },
+  {
+    "chapter": "Chapter 7: Normalization",
+    "special": "Åßéïñİı̧̣́̇⁄ガケ",
+  },
+  {
+    "chapter": "Chapter 8: Scripts",
+    "special": "ΕάηικλνРУаийкнрсуїבוילםערשתابةرسعلي١٢दनहिी्ংবলাทยไ。するを中入力文日有本格没空語글력입한",
+  },
+  {
+    "chapter": "Chapter 9: Graphemes",
+    "special": "­ולםשبकष्​‌‍⁠⁦⁧⁩⃣✈❤𝄞🇦🇨🇯🇵🇸🇺🏽🏾👍👦👧👨👩💻😀🚀🧡︎️",
+  },
+  {
+    "chapter": "Chapter 10: Wrapping and resume",
+    "special": "",
+  },
+  {
+    "chapter": "Chapter 11: Finish",
+    "special": "",
+  },
+]
+`;
+
+exports[`walkthrough: import/01 - Typing_Lab-No-Headings.txt > records the non-ASCII targets exercised in each chapter 1`] = `
+[
+  {
+    "chapter": "Typing Lab No Headings · Part 1",
+    "special": "",
+  },
+  {
+    "chapter": "Typing Lab No Headings · Part 2",
+    "special": "",
+  },
+]
+`;
+
+exports[`walkthrough: import/Typing Lab Import Edge.txt > records the non-ASCII targets exercised in each chapter 1`] = `
+[
+  {
+    "chapter": "CHAPTER ONE · The Subtitle Block",
+    "special": "·",
+  },
+  {
+    "chapter": "Chapter II",
+    "special": "",
+  },
+  {
+    "chapter": "Chapter Three. Number Word Title",
+    "special": "",
+  },
+  {
+    "chapter": "PART 4",
+    "special": "",
+  },
+  {
+    "chapter": "Prologue: Out of Order",
+    "special": "",
+  },
+  {
+    "chapter": "Epilogue",
+    "special": "",
+  },
+]
+`;
+
+exports[`walkthrough: import/Typing Lab UTF-16.txt > records the non-ASCII targets exercised in each chapter 1`] = `
+[
+  {
+    "chapter": "Chapter 1: Wide encoding",
+    "special": "",
+  },
+]
+`;
+
+exports[`walkthrough: import/Typing Lab Windows-1252.txt > records the non-ASCII targets exercised in each chapter 1`] = `
+[
+  {
+    "chapter": "Chapter 1: Legacy encoding",
+    "special": "£éï",
+  },
+]
+`;

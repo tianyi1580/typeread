@@ -84,15 +84,17 @@ export function parseIgnoredCharacterSet(spec: string) {
 
   const quotedPattern = /"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'/g;
   let match: RegExpExecArray | null;
+  let hasQuotedToken = false;
 
   while ((match = quotedPattern.exec(spec)) !== null) {
+    hasQuotedToken = true;
     const value = unescapeSettingToken(match[1] ?? match[2] ?? "");
     for (const character of [...value]) {
       addAllowedChar(character);
     }
   }
 
-  if (parsed.size > 0) {
+  if (hasQuotedToken) {
     return parsed;
   }
 
@@ -209,7 +211,7 @@ export function createTypingSnapshot(
 
     if (clampedIndex < token.end) {
       currentWordIndex = index;
-      currentTyped = expectedText(token).slice(0, clampedIndex - token.start);
+      currentTyped = expectedText(token).slice(0, clampedIndex - token.start).replace(/[\uD800-\uDBFF]$/, "");
       break;
     }
   }
@@ -346,8 +348,8 @@ export function textIndexForWordStart(tokens: TokenizedWord[], wordIndex: number
  * @returns Object containing correctChars, typedChars, and errors.
  */
 export function computeWordScore(expected: string, typed: string, options: TypingBehavior = {}) {
-  const normalizedExpected = normalizeForCompare(expected, options.ignoredCharacterSet);
-  const normalizedTyped = normalizeForCompare(typed, options.ignoredCharacterSet);
+  const normalizedExpected = Array.from(normalizeForCompare(expected, options.ignoredCharacterSet));
+  const normalizedTyped = Array.from(normalizeForCompare(typed, options.ignoredCharacterSet));
   const overlap = Math.max(normalizedExpected.length, normalizedTyped.length);
   let correctChars = 0;
   let errors = 0;
@@ -393,7 +395,7 @@ export function moveToPreviousWord(snapshot: TypingSnapshot) {
   current.skipped = false;
 
   if (current.typed.length > 0) {
-    current.typed = current.typed.slice(0, -1);
+    current.typed = current.typed.replace(/[\s\S]$/u, "");
   }
 
   return snapshot;
@@ -432,6 +434,13 @@ export function applyTypingInput(
     return { snapshot };
   }
 
+  if (isBackspaceInput && options.ignoredCharacterSet?.size &&
+      !current.skipped && ![...current.typed].some(ch => !charIsIgnored(ch, options.ignoredCharacterSet)) &&
+      snapshot.currentWordIndex > 0 && tokens.slice(0, snapshot.currentWordIndex)
+        .every(previous => isTokenWordEntirelyIgnored(previous, options.ignoredCharacterSet))) {
+    return { snapshot };
+  }
+
   if (input.ctrlKey && input.key === "Backspace") {
     const expected = currentExpectedCharacter(current, token);
     deleteCurrentWord(snapshot, tokens, options.ignoredCharacterSet);
@@ -445,27 +454,22 @@ export function applyTypingInput(
         expected,
         layout: options.layoutId,
         chapterIndex,
-        cursorIndex: (activeToken?.start ?? 0) + (activeWord?.typed.length ?? 0),
+        cursorIndex: activeWord && activeToken ? activeToken.start + targetOffset(activeWord, activeToken) : 0,
       },
     };
   }
 
   if (input.key === "Backspace") {
     const expected = currentExpectedCharacter(current, token);
-    const expectedValue = expectedText(token);
     const hasNonIgnoredTyped = [...current.typed].some(
       (ch) => !charIsIgnored(ch, options.ignoredCharacterSet),
     );
     if (current.typed.length > 0 && hasNonIgnoredTyped) {
-      while (
-        current.typed.length > 0 &&
-        charIsIgnored(expectedValue[current.typed.length - 1] ?? "", options.ignoredCharacterSet) &&
-        current.typed[current.typed.length - 1] === expectedValue[current.typed.length - 1]
-      ) {
-        current.typed = current.typed.slice(0, -1);
+      while (current.typed && charIsIgnored(Array.from(current.typed).pop()!, options.ignoredCharacterSet)) {
+        current.typed = current.typed.replace(/[\s\S]$/u, "");
       }
       if (current.typed.length > 0) {
-        current.typed = current.typed.slice(0, -1);
+        current.typed = current.typed.replace(/[\s\S]$/u, "");
       }
       current.completed = false;
       current.skipped = false;
@@ -473,6 +477,10 @@ export function applyTypingInput(
         current.typed = "";
         autoConsumeIgnoredCharacters(current, token, options.ignoredCharacterSet);
       }
+    } else if (current.skipped && current.completed) {
+      current.completed = false;
+      current.skipped = false;
+      autoConsumeIgnoredCharacters(current, token, options.ignoredCharacterSet);
     } else {
       current.typed = "";
       current.completed = false;
@@ -507,7 +515,7 @@ export function applyTypingInput(
     }
     const updatedToken = tokens[snapshot.currentWordIndex];
     const updatedWord = snapshot.words[snapshot.currentWordIndex];
-    const cursorIndex = (updatedToken?.start ?? 0) + (updatedWord?.typed.length ?? 0);
+    const cursorIndex = updatedWord && updatedToken ? updatedToken.start + targetOffset(updatedWord, updatedToken) : 0;
     return {
       snapshot,
       event: {
@@ -549,18 +557,16 @@ export function applyTypingInput(
 
 
   const isEnter = input.key === "Enter";
-  if (isEnter || input.key.length === 1) {
+  if (isEnter || isTypingCharacter(input.key)) {
     autoConsumeIgnoredCharacters(current, token, options.ignoredCharacterSet);
 
-    const expected = currentExpectedCharacter(current, token);
-    const cursorIndex = token.start + current.typed.length;
-    const inputChar = isEnter
-      ? "\n"
-      : input.key === "—"
-        ? "-"
-        : input.key === "…"
-          ? "."
-          : normalizeTypingChar(input.key);
+    const offset = targetOffset(current, token);
+    const cursorIndex = token.start + offset;
+    const normalized = isEnter ? "\n" : normalizeTypingText(input.key);
+    const remaining = expectedText(token).slice(offset);
+    const matchesExpansion = normalized.length > 1 && remaining.startsWith(normalized);
+    const expected = matchesExpansion ? normalized : currentExpectedCharacter(current, token);
+    const inputChar = matchesExpansion ? normalized : Array.from(normalized)[0];
 
     if (charIsIgnored(inputChar, options.ignoredCharacterSet)) {
       return { snapshot };
@@ -573,7 +579,7 @@ export function applyTypingInput(
     autoConsumeIgnoredCharacters(current, token, options.ignoredCharacterSet);
 
     const expectedValue = expectedText(token);
-    if (current.typed.length >= expectedValue.length) {
+    if (targetOffset(current, token) >= expectedValue.length) {
       current.completed = true;
       const score = computeWordScore(expectedValue, current.typed, options);
       if (snapshot.currentWordIndex < snapshot.words.length - 1) {
@@ -636,7 +642,7 @@ export function currentCursorIndex(snapshot: TypingSnapshot, tokens: TokenizedWo
     return currentToken.start;
   }
 
-  return Math.min(currentToken.start + wordState.typed.length, currentToken.end);
+  return wordState.completed ? currentToken.end : currentToken.start + targetOffset(wordState, currentToken);
 }
 
 /**
@@ -652,7 +658,8 @@ export function currentProgress(snapshot: TypingSnapshot, tokens: TokenizedWord[
     return 1;
   }
 
-  return currentCursorIndex(snapshot, tokens) / Math.max(lastToken.end, 1);
+  const start = tokens[0].start;
+  return (currentCursorIndex(snapshot, tokens) - start) / Math.max(lastToken.end - start, 1);
 }
 
 function computePausedOverlapMs(
@@ -1036,7 +1043,7 @@ function advanceIgnoredWordsAndLeadingChars(
     }
 
     autoConsumeIgnoredCharacters(wordState, token, ignoredCharacterSet);
-    if (wordState.typed.length >= expectedText(token).length) {
+    if (targetOffset(wordState, token) >= expectedText(token).length) {
       wordState.completed = true;
       if (snapshot.currentWordIndex < tokens.length - 1) {
         snapshot.currentWordIndex += 1;
@@ -1056,9 +1063,10 @@ function autoConsumeIgnoredCharacters(
     return;
   }
 
-  const expected = expectedText(token);
-  while (state.typed.length < expected.length && charIsIgnored(expected[state.typed.length] ?? "", ignoredCharacterSet)) {
-    state.typed += expected[state.typed.length];
+  let next = currentExpectedCharacter(state, token);
+  while (next && charIsIgnored(next, ignoredCharacterSet)) {
+    state.typed += next;
+    next = currentExpectedCharacter(state, token);
   }
 }
 
@@ -1066,8 +1074,28 @@ function expectedText(token: TokenizedWord) {
   return token.word + token.separator;
 }
 
+export function isTypingCharacter(key: string) {
+  return /^[^\uD800-\uDFFF]$/u.test(key);
+}
+
+// Persistent offsets use UTF-16. A mistyped scalar still consumes exactly one target scalar.
+function targetOffset(state: WordTypingState, token: TokenizedWord) {
+  const expected = expectedText(token);
+  if (!/[\uD800-\uDFFF]/.test(expected) && !/[\uD800-\uDFFF]/.test(state.typed)) {
+    return Math.min(expected.length, state.typed.length);
+  }
+  let offset = 0;
+  for (const _ of state.typed) {
+    const code = expected.codePointAt(offset);
+    if (code === undefined) break;
+    offset += code > 0xffff ? 2 : 1;
+  }
+  return offset;
+}
+
 function currentExpectedCharacter(state: WordTypingState, token: TokenizedWord) {
-  return expectedText(token)[state.typed.length];
+  const code = expectedText(token).codePointAt(targetOffset(state, token));
+  return code === undefined ? undefined : String.fromCodePoint(code);
 }
 
 function getMutableWord(snapshot: TypingSnapshot, index: number) {

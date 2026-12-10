@@ -21,7 +21,7 @@ import { triggerOnboardingReplay } from "./OnboardingTutorial";
 import { api } from "../lib/tauri";
 import { useAppStore } from "../store/app-store";
 import { DEFAULT_THEME_NAME, themeMap } from "../theme";
-import { BOOK_COMPLETE_THRESHOLD } from "../lib/progression";
+import { BOOK_COMPLETE_THRESHOLD, progressPercent } from "../lib/progression";
 import { cn } from "../lib/utils";
 import type { BookRecord, ThemeName } from "../types";
 
@@ -242,18 +242,18 @@ export function LibraryView({
                 <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-[var(--text-muted)]">
                   <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text)]">
                     <KeyboardIcon size={13} className="text-[var(--accent)]" />
-                    {Math.round(progressForBook(spotlightBook, "type") * 100)}% typed
+                    {progressPercent(progressForBook(spotlightBook, "type"))}% typed
                   </span>
                   {progressForBook(spotlightBook, "read") > 0 && (
                     <span className="inline-flex items-center gap-1.5 font-medium">
                       <BookOpenIcon size={13} />
-                      {Math.round(progressForBook(spotlightBook, "read") * 100)}% read
+                      {progressPercent(progressForBook(spotlightBook, "read"))}% read
                     </span>
                   )}
                   <div className="hidden h-1.5 w-36 overflow-hidden rounded-full bg-[var(--panel-soft)] sm:block">
                     <div
                       className="h-full rounded-full bg-[var(--accent)] transition-all duration-500"
-                      style={{ width: `${Math.round(progressForBook(spotlightBook, "type") * 100)}%` }}
+                      style={{ width: `${progressPercent(progressForBook(spotlightBook, "type"))}%` }}
                     />
                   </div>
                 </div>
@@ -452,12 +452,12 @@ export function LibraryView({
                     )}
                     <span className="inline-flex min-w-[68px] items-center justify-end gap-1.5 tabular-nums text-[var(--text)]">
                       <KeyboardIcon size={13} className="text-[var(--accent)]" />
-                      {Math.round(typeProgress * 100)}%
+                      {progressPercent(typeProgress)}%
                     </span>
                     {readProgress > 0 && (
                       <span className="inline-flex min-w-[64px] items-center justify-end gap-1.5 tabular-nums">
                         <BookOpenIcon size={13} />
-                        {Math.round(readProgress * 100)}%
+                        {progressPercent(readProgress)}%
                       </span>
                     )}
                   </div>
@@ -624,12 +624,12 @@ export function LibraryView({
                         <div className="flex items-center gap-2 tabular-nums">
                           <span className="inline-flex items-center gap-1 text-[var(--text)]" title="Typing progress">
                             <KeyboardIcon size={12} className="text-[var(--accent)]" />
-                            {Math.round(typeProgress * 100)}%
+                            {progressPercent(typeProgress)}%
                           </span>
                           {readProgress > 0 && (
                             <span className="inline-flex items-center gap-1 text-[var(--accent)]" title="Reading progress">
                               <BookOpenIcon size={12} />
-                              {Math.round(readProgress * 100)}%
+                              {progressPercent(readProgress)}%
                             </span>
                           )}
                         </div>

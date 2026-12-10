@@ -83,8 +83,7 @@ def convert_drama_tables_in_xhtml(xhtml_bytes: bytes) -> bytes:
     """
     Standard Ebooks encodes plays, choruses, and philosophical dialogues in <table>
     elements (with epub:type="z3998:persona", "z3998:stage-direction", or
-    "z3998:verse" inside z3998:drama documents). TypeRead's parser strips <table>
-    elements, so convert those tables into semantic <div class="dialogue"><p>...</p></div>
+    "z3998:verse" inside z3998:drama documents). Convert those tables into semantic <div class="dialogue"><p>...</p></div>
     blocks preserving speakers, stage directions, and verse line breaks.
     """
     text_preview = xhtml_bytes.decode("utf-8", errors="replace")
@@ -425,10 +424,10 @@ CURATED_BOOKS: List[CuratedSpec] = [
 class PlainTextExtractor(HTMLParser):
     """Lightweight fallback HTML text extractor for offline verification."""
 
-    SKIP_TAGS = {"script", "style", "table", "svg", "nav", "footer", "header", "head"}
+    SKIP_TAGS = {"script", "style", "svg", "nav", "footer", "header", "head"}
     BLOCK_TAGS = {
         "p", "div", "section", "h1", "h2", "h3", "h4", "h5", "h6",
-        "li", "blockquote", "pre", "br", "hr", "article", "aside", "main",
+        "li", "blockquote", "pre", "br", "hr", "article", "aside", "main", "table", "tr", "caption",
     }
 
     def __init__(self) -> None:
@@ -449,6 +448,8 @@ class PlainTextExtractor(HTMLParser):
             self.skip_depth -= 1
         elif self.skip_depth == 0 and t in self.BLOCK_TAGS:
             self.chunks.append("\n")
+        elif self.skip_depth == 0 and t in {"td", "th"}:
+            self.chunks.append(" ")
 
     def handle_data(self, data: str) -> None:
         if self.skip_depth == 0:

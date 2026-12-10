@@ -1,3 +1,5 @@
+mod pdf_layout;
+
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -75,9 +77,26 @@ fn recompute_chapter_offsets(chapters: &mut [BookChapter]) {
 }
 
 
+/// Reads a plain-text source, honouring UTF-8/UTF-16 byte-order marks (the BOM is stripped so
+/// it never becomes an invisible, untypeable first character) and falling back to
+/// Windows-1252 for legacy files that are not valid UTF-8.
+fn read_text_source(path: &Path) -> Result<String> {
+    let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    if let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(&bytes) {
+        let (text, _) = encoding.decode_without_bom_handling(&bytes[bom_len..]);
+        return Ok(text.into_owned());
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(err) => {
+            let (text, _, _) = encoding_rs::WINDOWS_1252.decode(err.as_bytes());
+            Ok(text.into_owned())
+        }
+    }
+}
+
 fn parse_txt(path: &Path) -> Result<ParsedImport> {
-    let source =
-        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let source = read_text_source(path)?;
     let title = fallback_title(path);
     let chapters = chapters_from_text(&source, &title);
     if chapters.is_empty() {
@@ -124,8 +143,7 @@ fn is_closing_fence(line: &str, fence_char: char, fence_len: usize) -> bool {
 }
 
 fn parse_markdown(path: &Path) -> Result<ParsedImport> {
-    let raw_source =
-        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let raw_source = read_text_source(path)?;
     let source = raw_source.replace("\r\n", "\n").replace('\r', "\n");
     let fallback = fallback_title(path);
     let mut sections: Vec<(Option<String>, String)> = Vec::new();
@@ -234,29 +252,19 @@ fn parse_pdf(path: &Path) -> Result<ParsedImport> {
     let bytes = fs::read(path).with_context(|| format!("failed to read PDF {}", path.display()))?;
     let title = fallback_title(path);
 
-    // Extract pages from memory
-    let raw_pages = match pdf_extract::extract_text_from_mem_by_pages(&bytes) {
-        Ok(pages) if !pages.is_empty() => pages,
-        _ => {
-            let single_blob = pdf_extract::extract_text_from_mem(&bytes)
-                .with_context(|| format!("failed to extract text from PDF {}", path.display()))?;
-            vec![single_blob]
-        }
-    };
-
+    let mut document = pdf_extract::Document::load_mem(&bytes)
+        .with_context(|| format!("failed to read PDF {}", path.display()))?;
+    if document.is_encrypted() {
+        document.decrypt("").context("failed to decrypt PDF")?;
+    }
+    let raw_pages = pdf_layout::extract_pages(&document)
+        .with_context(|| format!("failed to extract text from PDF {}", path.display()))?;
     let cleaned_pages = clean_pdf_pages(&raw_pages, &title);
 
-    // Try TOC / Bookmarks first
     let mut chapters = Vec::new();
-    if let Ok(doc) = pdf_extract::Document::load_mem(&bytes) {
-        if let Ok(toc) = doc.get_toc() {
-            let toc_items: Vec<(String, usize)> = toc
-                .toc
-                .iter()
-                .map(|item| (item.title.clone(), item.page))
-                .collect();
-            chapters = chapters_from_pdf_toc(&toc_items, &cleaned_pages, raw_pages.len());
-        }
+    if let Ok(toc) = document.get_toc() {
+        let toc_items: Vec<_> = toc.toc.into_iter().map(|item| (item.title, item.page)).collect();
+        chapters = chapters_from_pdf_toc(&toc_items, &cleaned_pages, raw_pages.len());
     }
 
     // If TOC did not produce chapters, try text-based chapter detection
@@ -1232,7 +1240,7 @@ fn collect_inline_text(
                 let tag = el.name();
                 if matches!(
                     tag,
-                    "script" | "style" | "table" | "svg" | "nav" | "footer" | "header" | "img"
+                    "script" | "style" | "svg" | "nav" | "footer" | "header" | "img"
                 ) {
                     continue;
                 }
@@ -1276,7 +1284,6 @@ fn walk_html_element(
         "head"
             | "script"
             | "style"
-            | "table"
             | "svg"
             | "nav"
             | "footer"
@@ -1319,6 +1326,9 @@ fn walk_html_element(
             | "dd"
             | "figure"
             | "figcaption"
+            | "table"
+            | "caption"
+            | "tr"
             | "address"
     );
 
@@ -1351,6 +1361,10 @@ fn walk_html_element(
         }
     }
 
+    // Cells stay on one row and retain an explicit word boundary.
+    if matches!(tag, "th" | "td") {
+        inline_buf.push(' ');
+    }
     if is_block {
         flush_html_inline(inline_buf, blocks);
     }
@@ -1359,7 +1373,7 @@ fn walk_html_element(
 fn html_to_text(source: &str) -> (Option<String>, String) {
     static SANITIZE_REGEXES: OnceLock<Vec<Regex>> = OnceLock::new();
     let regexes = SANITIZE_REGEXES.get_or_init(|| {
-        ["script", "style", "table", "svg", "nav", "footer", "header"]
+        ["script", "style", "svg", "nav", "footer", "header"]
             .iter()
             .map(|tag| {
                 Regex::new(&format!(r"(?is)<{tag}[^>]*>.*?</{tag}>"))
@@ -1872,6 +1886,186 @@ mod tests {
     }
 
     #[test]
+    fn typing_lab_import_preserves_navigation_and_probe_text() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/books/Typing Lab.txt");
+        let book = parse_file(&path, path.parent().unwrap()).expect("import typing lab");
+        assert_eq!(book.chapters.len(), 11);
+        for (index, chapter) in book.chapters.iter().enumerate() {
+            assert!(chapter.title.starts_with(&format!("Chapter {}:", index + 1)));
+            assert_eq!(chapter.end - chapter.start, chapter.text.encode_utf16().count());
+        }
+        assert!(book.chapters[4].text.contains("left right tab glue narrow thin wide"));
+        assert!(book.chapters[6].text.contains("cafe\u{301}"));
+        assert!(book.chapters[8].text.contains("👩‍💻"));
+        assert!(book.chapters[9].chunks.len() > 1);
+        assert!(book.chapters[9].text.contains("p40w30"));
+        assert!(book.chapters[10].text.ends_with('Z'));
+    }
+
+    #[test]
+    fn typing_lab_native_formats_retain_body_anchors() {
+        let books = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/books");
+        for (file, anchors) in [
+            ("Typing Lab Markdown.md", &["Opening before", "unbreakable", "still in code", "Last Markdown anchor."][..]),
+            ("Typing Lab EPUB.epub", &["unbreakable", "Silver caption.", "Item Quantity", "Pears Three", "Copper footnote.", "Final amber anchor."][..]),
+            ("Typing Lab PDF.pdf", &["Harbor figure caption.", "Orchard figure caption.", "Quarry figure caption."][..]),
+        ] {
+            let book = parse_file(&books.join(file), &books).expect(file);
+            let text = book.chapters.iter().map(|chapter| chapter.text.as_str()).collect::<Vec<_>>().join("\n");
+            let mut remaining = text.as_str();
+            for anchor in anchors {
+                remaining = remaining.split_once(anchor)
+                    .unwrap_or_else(|| panic!("{file}: missing or out of order {anchor:?}"))
+                    .1;
+            }
+        }
+    }
+
+    #[test]
+    fn pdf_columns_read_down_each_column_before_captions() {
+        let books = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/books");
+        let book = parse_file(&books.join("Typing Lab PDF.pdf"), &books).unwrap();
+        assert_eq!(book.chapters.len(), 3);
+        for (chapter, title) in book.chapters.iter().zip(["Harbor", "Orchard", "Quarry"]) {
+            assert_eq!(chapter.title, title);
+            assert_eq!(
+                chapter.text.split_whitespace().collect::<Vec<_>>().join(" "),
+                format!("{title} Left opening. Left conclusion. Right opening. Right conclusion. {title} figure caption. {title} footnote.")
+            );
+        }
+    }
+
+    /// Every importable fixture in tests/books has a golden JSON snapshot of the text the
+    /// reader will ask the user to type. The frontend walkthrough test types through these
+    /// snapshots, so parser and engine are exercised against the same strings.
+    /// Regenerate after an intentional parser change with:
+    ///   UPDATE_GOLDEN=1 cargo test typing_lab_golden
+    #[test]
+    fn typing_lab_golden_snapshots_match_parser_output() {
+        let books = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/books");
+        let golden_dir = books.join("__golden__");
+        let update = std::env::var("UPDATE_GOLDEN").is_ok();
+        let fixtures = [
+            "Typing Lab.txt",
+            "Typing Lab Markdown.md",
+            "Typing Lab EPUB.epub",
+            "Typing Lab PDF.pdf",
+            "import/Typing Lab Import Edge.txt",
+            "import/01 - Typing_Lab-No-Headings.txt",
+            "import/Typing Lab UTF-16.txt",
+            "import/Typing Lab Windows-1252.txt",
+        ];
+        let covers = std::env::temp_dir().join("typeread-golden-covers");
+        fs::create_dir_all(&covers).unwrap();
+        let mut mismatches = Vec::new();
+        for fixture in fixtures {
+            let book = parse_file(&books.join(fixture), &covers).expect(fixture);
+            let snapshot = serde_json::json!({
+                "source": fixture,
+                "title": book.title,
+                "format": book.format,
+                "chapters": book.chapters.iter().map(|chapter| serde_json::json!({
+                    "title": chapter.title,
+                    "text": chapter.text,
+                })).collect::<Vec<_>>(),
+            });
+            let rendered = serde_json::to_string_pretty(&snapshot).unwrap() + "\n";
+            let name = format!("{}.json", fixture.rsplit('/').next().unwrap());
+            let golden_path = golden_dir.join(name);
+            if update {
+                fs::create_dir_all(&golden_dir).unwrap();
+                fs::write(&golden_path, &rendered).unwrap();
+                continue;
+            }
+            match fs::read_to_string(&golden_path) {
+                Ok(existing) if existing == rendered => {}
+                _ => mismatches.push(fixture),
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "golden snapshots out of date for {mismatches:?}; rerun with UPDATE_GOLDEN=1 if the change is intended"
+        );
+    }
+
+    #[test]
+    fn import_edge_txt_strips_bom_and_detects_heading_variants() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/books/import/Typing Lab Import Edge.txt");
+        let book = parse_file(&path, path.parent().unwrap()).expect("import edge fixture");
+        let first = &book.chapters[0];
+        assert!(
+            first.text.starts_with("Front matter"),
+            "first typeable character must not be a BOM: {:?}",
+            first.text.chars().take(3).collect::<String>()
+        );
+        assert!(book.chapters.iter().all(|c| !c.text.contains('\u{feff}') && !c.text.contains('\r')));
+        let titles: Vec<&str> = book.chapters.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles.len(), 6, "{titles:?}");
+        assert!(titles[0].starts_with("CHAPTER ONE"));
+        assert_eq!(titles[1], "Chapter II");
+        assert!(titles[2].starts_with("Chapter Three"));
+        assert_eq!(titles[3], "PART 4");
+        assert!(titles[4].starts_with("Prologue"));
+        assert_eq!(titles[5], "Epilogue");
+        assert!(book.chapters[3].text.contains("Chapter 5 is mentioned mid-sentence"));
+        assert!(first.text.contains("vanish; one Enter remains.\n\nFour blank lines"));
+        assert!(first.text.contains("not an invisible mark.\nTrailing"));
+        assert!(book.chapters[5].text.ends_with("Final edge anchor."));
+        for chapter in &book.chapters {
+            assert_eq!(chapter.end - chapter.start, chapter.text.encode_utf16().count());
+        }
+    }
+
+    #[test]
+    fn headless_txt_uses_cleaned_filename_and_splits_into_parts() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/books/import/01 - Typing_Lab-No-Headings.txt");
+        let book = parse_file(&path, path.parent().unwrap()).expect("headless fixture");
+        assert_eq!(book.title, "Typing Lab No Headings");
+        assert!(book.chapters.len() >= 2);
+        for (index, chapter) in book.chapters.iter().enumerate() {
+            assert_eq!(chapter.title, format!("Typing Lab No Headings · Part {}", index + 1));
+        }
+        let joined = book.chapters.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" ");
+        let mut remaining = joined.as_str();
+        for n in 1..=60 {
+            let anchor = format!("Sentence {n:03} of the headless book ends here.");
+            remaining = remaining
+                .split_once(anchor.as_str())
+                .unwrap_or_else(|| panic!("missing or out of order {anchor:?}"))
+                .1;
+        }
+        assert!(remaining.trim_end().ends_with("Headless final anchor."));
+    }
+
+    #[test]
+    fn rejected_import_fixtures_fail_with_clear_messages() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/books/import");
+        for (file, needle) in [
+            ("Typing Lab Empty.txt", "No readable text"),
+            ("Typing Lab Corrupt.epub", ""),
+            ("Typing Lab Blank.pdf", "No readable text"),
+            ("Typing Lab Unsupported.rtf", "unsupported file type: rtf"),
+        ] {
+            let error = match parse_file(&dir.join(file), &dir) {
+                Ok(book) => panic!("{file} should be rejected, got {} chapters", book.chapters.len()),
+                Err(error) => format!("{error:#}"),
+            };
+            assert!(error.contains(needle), "{file}: {error}");
+        }
+    }
+
+    #[test]
+    fn legacy_encoded_txt_imports_without_losing_text() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/books/import");
+        let cp1252 = parse_file(&dir.join("Typing Lab Windows-1252.txt"), &dir).expect("windows-1252 txt");
+        assert!(cp1252.chapters[0].text.contains("café “quoted” — dash … naïve £5"));
+        let utf16 = parse_file(&dir.join("Typing Lab UTF-16.txt"), &dir).expect("utf-16 txt");
+        assert!(utf16.chapters[0].text.starts_with("Chapter 1: Wide encoding"));
+        assert!(utf16.chapters[0].text.contains("UTF-16 body anchor."));
+    }
+
+    #[test]
     fn normalize_text_compacts_whitespace() {
         let normalized = normalize_text("A   B\r\n\r\nC");
         assert_eq!(normalized, "A B\n\nC");
@@ -1927,7 +2121,7 @@ mod tests {
               <body>
                 <h1>Chapter Alpha</h1>
                 <p>Hello <strong>world</strong>.</p>
-                <table><tr><td>should disappear</td></tr></table>
+                <table><tr><td>table cell</td></tr></table>
                 <img src="cover.png" alt="ignored" />
               </body>
             </html>"#,
@@ -1940,7 +2134,7 @@ mod tests {
         assert_eq!(parsed.author.as_deref(), Some("Test Author"));
         assert_eq!(parsed.chapters.len(), 1);
         assert!(parsed.chapters[0].text.contains("Hello world."));
-        assert!(!parsed.chapters[0].text.contains("should disappear"));
+        assert!(parsed.chapters[0].text.contains("table cell"));
     }
 
     #[test]

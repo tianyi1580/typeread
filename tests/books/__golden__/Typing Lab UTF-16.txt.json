@@ -1,0 +1,11 @@
+{
+  "chapters": [
+    {
+      "text": "Chapter 1: Wide encoding\n\nUTF-16 body anchor.",
+      "title": "Chapter 1: Wide encoding"
+    }
+  ],
+  "format": "txt",
+  "source": "import/Typing Lab UTF-16.txt",
+  "title": "Typing Lab UTF 16"
+}
