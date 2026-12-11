@@ -1,3 +1,4 @@
+import { playKeyboardSound } from "../lib/keyboard-sound";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { resolveKeyboardLayout } from "../lib/keyboard-layouts";
 import { clamp, cn, formatPercent } from "../lib/utils";
@@ -764,6 +765,8 @@ export function PracticeView({
         return;
       }
 
+      if (!event.repeat) playKeyboardSound(settings.keyboardSound, event.code || event.key);
+
       if (event.key !== "Tab") {
         restartArmedAtRef.current = 0;
       }
@@ -837,7 +840,7 @@ export function PracticeView({
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [disabled, flushSession, ignoredCharacterSet, keyboardLayout.id, restart, settings.tabToSkip, summaryOpen, tokens, transport, weakMenuOpen]);
+  }, [disabled, flushSession, ignoredCharacterSet, keyboardLayout.id, restart, settings.keyboardSound, settings.tabToSkip, summaryOpen, tokens, transport, weakMenuOpen]);
 
   const activePauseMs =
     pauseStartedAtRef.current !== null ? Math.max(0, clock - pauseStartedAtRef.current) : 0;

@@ -1,3 +1,4 @@
+import { prepareKeyboardSound, wakeKeyboardAudio } from "./lib/keyboard-sound";
 import { lazy, Suspense, startTransition, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { LibraryView } from "./components/LibraryView";
@@ -178,6 +179,21 @@ export default function App() {
     },
     [pushToast],
   );
+
+  useEffect(() => {
+    let current = true;
+    void prepareKeyboardSound(settings.keyboardSound).catch(error => {
+      if (current) reportError(error instanceof Error ? error.message : "Could not load the keyboard sound.");
+    });
+    if (settings.keyboardSound === "off") return;
+    window.addEventListener("pointerdown", wakeKeyboardAudio, true);
+    window.addEventListener("keydown", wakeKeyboardAudio, true);
+    return () => {
+      current = false;
+      window.removeEventListener("pointerdown", wakeKeyboardAudio, true);
+      window.removeEventListener("keydown", wakeKeyboardAudio, true);
+    };
+  }, [settings.keyboardSound, reportError]);
 
   useEffect(() => {
     const ready = api.isDesktop();

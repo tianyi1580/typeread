@@ -368,6 +368,12 @@ impl Database {
             "ignored_characters",
             "TEXT NOT NULL DEFAULT ''",
         )?;
+        ensure_column(
+            conn,
+            "settings",
+            "keyboard_sound",
+            "TEXT NOT NULL DEFAULT 'off'",
+        )?;
         ensure_column(conn, "settings", "focus_mode", "INTEGER NOT NULL DEFAULT 1")?;
         ensure_column(
             conn,
@@ -1494,7 +1500,8 @@ impl Database {
                 success_color,
                 effects_intensity,
                 username,
-                profile_bio
+                profile_bio,
+                keyboard_sound
             FROM settings
             WHERE id = 1
             "#,
@@ -1523,6 +1530,7 @@ impl Database {
                     effects_intensity: row.get(19)?,
                     username: row.get(20)?,
                     profile_bio: row.get(21)?,
+                    keyboard_sound: row.get(22)?,
                 })
             },
         )
@@ -1555,7 +1563,8 @@ impl Database {
                 success_color = ?19,
                 effects_intensity = ?20,
                 username = ?21,
-                profile_bio = ?22
+                profile_bio = ?22,
+                keyboard_sound = ?23
             WHERE id = 1
             "#,
             params![
@@ -1584,7 +1593,8 @@ impl Database {
                 settings.success_color.clone(),
                 settings.effects_intensity.clone(),
                 clamp_profile_text(&settings.username, USERNAME_MAX_CHARS),
-                clamp_profile_text(&settings.profile_bio, PROFILE_BIO_MAX_CHARS)
+                clamp_profile_text(&settings.profile_bio, PROFILE_BIO_MAX_CHARS),
+                settings.keyboard_sound
             ],
         )
         .context("failed to save settings")?;
@@ -2814,11 +2824,14 @@ mod tests {
             assert_eq!(settings.theme, "frosted-glass");
             settings.theme = "e-paper".to_string();
             settings.read_font = "georgia".to_string();
+            assert_eq!(settings.keyboard_sound, "off");
+            settings.keyboard_sound = "mchose-k99".to_string();
             db.save_settings(&settings)?;
         }
         let saved = Database::new(&path)?.get_settings()?;
         assert_eq!(saved.theme, "e-paper");
         assert_eq!(saved.read_font, "georgia");
+        assert_eq!(saved.keyboard_sound, "mchose-k99");
         Ok(())
     }
 

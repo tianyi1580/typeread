@@ -231,6 +231,10 @@ fn default_effects_intensity() -> String {
     "full".to_string()
 }
 
+fn default_keyboard_sound() -> String {
+    "off".to_string()
+}
+
 /// Application settings and preferences.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -246,6 +250,8 @@ pub struct AppSettings {
     pub ignore_quotation_marks: bool,
     pub ignored_characters: String,
     pub focus_mode: bool,
+    #[serde(default = "default_keyboard_sound")]
+    pub keyboard_sound: String,
     pub keyboard_layout: String,
     pub custom_keyboard_layout: String,
     pub smooth_caret: bool,

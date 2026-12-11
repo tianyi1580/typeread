@@ -1,3 +1,4 @@
+import { KeyboardSoundPicker } from "./KeyboardSoundPicker";
 import { type ReactNode, useMemo, useState } from "react";
 import { keyboardLayoutPresets } from "../lib/keyboard-layouts";
 import { Button } from "./ui/button";
@@ -450,6 +451,11 @@ export function SettingsView({
                 description="Press Tab while typing a book or test to skip unfamiliar names or symbols without counting them toward WPM or errors."
                 checked={settings.tabToSkip}
                 onChange={(checked) => onChange({ ...settings, tabToSkip: checked })}
+              />
+
+              <KeyboardSoundPicker
+                value={settings.keyboardSound}
+                onChange={keyboardSound => onChange({ ...settings, keyboardSound })}
               />
 
               <SelectField

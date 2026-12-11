@@ -149,4 +149,4 @@ The `version` script runs `scripts/sync_version.cjs` to keep `package.json`, `sr
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+TypeRead’s code uses the [MIT License](LICENSE). The three bundled keyboard sound packs use CC BY 4.0. The [recording credits](public/keyboard-sounds/CREDITS.txt) identify the creators, sources and edits for each pack. Desktop installations include the credits and license in the application resources under `licenses/keyboard-sounds/`.

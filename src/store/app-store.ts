@@ -4,6 +4,7 @@ import {
   EFFECTS_INTENSITIES,
   INTERACTION_MODES,
   KEYBOARD_LAYOUT_IDS,
+  isKeyboardSound,
   PRACTICE_WORD_BANK_TYPES,
   PROFILE_BIO_MAX_CHARS,
   READ_FONTS,
@@ -80,6 +81,7 @@ export const defaultSettings: AppSettings = {
   ignoreQuotationMarks: false,
   ignoredCharacters: "",
   focusMode: true,
+  keyboardSound: "off",
   keyboardLayout: "qwerty-us",
   customKeyboardLayout: "",
   smoothCaret: false,
@@ -131,6 +133,7 @@ function normalizeAppSettings(settings: AppSettings): AppSettings {
     readFont: isOneOf(s.readFont, READ_FONTS) ? s.readFont : defaultSettings.readFont,
     readerMode: isOneOf(s.readerMode, READER_MODES) ? s.readerMode : defaultSettings.readerMode,
     interactionMode: isOneOf(s.interactionMode, INTERACTION_MODES) ? s.interactionMode : defaultSettings.interactionMode,
+    keyboardSound: isKeyboardSound(s.keyboardSound) ? s.keyboardSound : "off",
     keyboardLayout: isOneOf(s.keyboardLayout, KEYBOARD_LAYOUT_IDS) ? s.keyboardLayout : defaultSettings.keyboardLayout,
     typeTestDuration: isOneOf(s.typeTestDuration, TYPE_TEST_DURATIONS)
       ? s.typeTestDuration

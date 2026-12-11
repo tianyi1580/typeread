@@ -19,6 +19,7 @@ export const demoSettings: AppSettings = {
   ignoreQuotationMarks: false,
   ignoredCharacters: "",
   focusMode: true,
+  keyboardSound: "off",
   keyboardLayout: "qwerty-us",
   customKeyboardLayout: "",
   smoothCaret: false,

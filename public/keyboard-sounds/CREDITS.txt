@@ -1,0 +1,20 @@
+Keyboard sounds from Mechvibes (https://mechvibes.com)
+Recorded by Hai Nguyen. Copyright Hai Nguyen, licensed under CC BY 4.0.
+https://creativecommons.org/licenses/by/4.0/ — see LICENSE.txt for the license.
+
+Source recordings and key maps:
+https://github.com/hainguyents13/mechvibes/tree/d9192e34885dc8700806361301d0d4c3ccf3382b/soundpacks/keyboard
+Pack: topre-purple-hybrid-pbt.
+TypeRead extracted the press segments, trimmed leading silence, tapered their
+ends, adjusted levels and repacked them as mono PCM with a physical-key index.
+
+MCHOSE K99 v2 by c☆rti. Recording by ricecloud ASMR.
+https://mechvibes.com/sound-packs/mchose-k99
+
+Wallhack K-001 v1 by enxircy. Recording by Euphrao's stuff.
+https://mechvibes.com/sound-packs/wallhack-k-001
+
+Both community packs are listed under CC BY 4.0.
+https://creativecommons.org/licenses/by/4.0/
+TypeRead trimmed leading silence, tapered clip endings, adjusted levels and
+converted each pack to mono PCM while retaining its key assignments.

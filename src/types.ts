@@ -208,6 +208,24 @@ export interface AnalyticsSummary {
   keyAccuracies: KeyAccuracy[];
 }
 
+export const KEYBOARD_PACKS = {
+  "topre-purple-hybrid-pbt": "Topre Purple Hybrid · soft dome",
+  "mchose-k99": "MCHOSE K99",
+  "wallhack-k-001": "Wallhack K-001",
+} as const;
+
+export type CustomKeyboardSound = `custom:${string}`;
+export type KeyboardSound = "off" | keyof typeof KEYBOARD_PACKS | CustomKeyboardSound;
+
+export function isCustomKeyboardSound(value: unknown): value is CustomKeyboardSound {
+  return typeof value === "string" && /^custom:[0-9a-f-]{36}\/.+$/u.test(value);
+}
+
+export function isKeyboardSound(value: unknown): value is KeyboardSound {
+  return value === "off" || isCustomKeyboardSound(value) ||
+    (typeof value === "string" && Object.prototype.hasOwnProperty.call(KEYBOARD_PACKS, value));
+}
+
 /**
  * Application settings and preferences.
  */
@@ -223,6 +241,7 @@ export interface AppSettings {
   ignoreQuotationMarks: boolean;
   ignoredCharacters: string;
   focusMode: boolean;
+  keyboardSound: KeyboardSound;
   keyboardLayout: KeyboardLayoutId;
   customKeyboardLayout: string;
   smoothCaret: boolean;

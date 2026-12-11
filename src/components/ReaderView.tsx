@@ -1,3 +1,4 @@
+import { playKeyboardSound } from "../lib/keyboard-sound";
 import { progressPercent } from "../lib/progression";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -1084,6 +1085,8 @@ export function ReaderView({
         return;
       }
 
+      if (!event.repeat) playKeyboardSound(settings.keyboardSound, event.code || event.key);
+
       // The native editor resolves dead keys and IME candidates. Its input event
       // carries the committed text, which can differ from the printable keydown.
       if (target === typingInputRef.current && isTypingCharacter(event.key)) return;
@@ -1149,6 +1152,7 @@ export function ReaderView({
     onChapterChange,
     onCloseMenu,
     settings.tabToSkip,
+    settings.keyboardSound,
     summary,
     tokens,
     transport,
