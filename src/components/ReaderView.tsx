@@ -113,6 +113,7 @@ const READER_CHROME_BUTTON_CLASS =
   "pointer-events-auto flex items-center justify-center rounded-full font-medium text-[var(--text)] transition-colors duration-200 hover:border-[var(--accent)] hover:text-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed";
 
 function readerPageSurface(theme: ThemeName) {
+  if (theme === "cat-cafe") return "cafe-reader-page";
   if (theme === "e-paper") return "reader-paper-page";
   if (theme === "frosted-glass") return "frosted-reading-surface";
   if (theme === "rainy-window" || theme === "satin-heart" || theme === "everfrost-silence") {

@@ -866,3 +866,268 @@ html[data-effects="off"] .nebula-blob,
 html[data-effects="off"] .satin-wisp {
   animation: none !important;
 }
+
+/* Theme scope includes body portals (dialogs, tooltips and transient notices).
+   Keep the original boxes and overflow so menus, focus rings and reader
+   pagination still use the same geometry. */
+[data-theme="cat-cafe"] {
+  --cafe-display: "Pixelify Sans Variable", var(--font-ui);
+  --cafe-bevel: inset 1px 1px #e0b48d33, inset -1px -1px #261c1ca6;
+}
+[data-theme="cat-cafe"] :is([class*="rounded"], button, input, textarea, select) {
+  border-radius: 0;
+}
+[data-theme="cat-cafe"] [class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-theme="cat-cafe"] :is(.liquid-glass, .liquid-glass-soft, .liquid-glass-popout,
+    .library-record, .reader-chrome, .cafe-reader-page, .practice-typing-surface, [role="dialog"]) {
+  border: 1px solid var(--border);
+  /* The base glass surfaces declare their border shorthand as important. */
+  border-image: url("/cat-cafe/frame.png") 4 / 5px / 0 stretch !important;
+  box-shadow: 2px 3px #291f20;
+  background-image: none;
+}
+[data-theme="cat-cafe"] :is(.cafe-reader-page, .practice-typing-surface) {
+  background-color: var(--panel);
+}
+[data-theme="cat-cafe"] :is(.reader-chrome, .liquid-glass-popout) {
+  background-color: var(--panel-popout);
+}
+[data-theme="cat-cafe"] :is(.workspace-pages, [role="dialog"]) :is(h1, h2, h3),
+[data-theme="cat-cafe"] :is(.workspace-navigation nav button, .action-button, .tauri-drag > div > span) {
+  font-family: var(--cafe-display);
+  letter-spacing: 0;
+}
+[data-theme="cat-cafe"] .workspace-navigation nav button {
+  font-size: 0.9375rem;
+}
+[data-theme="cat-cafe"] :is(button[class*="bg-"], select, input:not([type="range"])[class*="border"],
+    .workspace-navigation label, .workspace-navigation nav) {
+  box-shadow: var(--cafe-bevel);
+}
+[data-theme="cat-cafe"] :is(.action-button, .workspace-navigation [aria-current="page"]) {
+  box-shadow: var(--cafe-bevel), 0 2px #2b2020;
+}
+[data-theme="cat-cafe"] :is(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid #ffe1a6;
+  outline-offset: -2px;
+}
+[data-theme="cat-cafe"] svg[aria-hidden="true"][stroke="currentColor"] {
+  shape-rendering: crispEdges;
+  stroke-linejoin: miter;
+}
+[data-theme="cat-cafe"] ::-webkit-scrollbar-thumb {
+  border-radius: 0;
+  background: #967861;
+  border: 2px solid var(--panel);
+}
+[data-theme="cat-cafe"] .workspace-navigation,
+[data-theme="cat-cafe"] .tauri-drag {
+  /* A short tiled valance sits above the controls, clear of their hit areas. */
+  background-image: repeating-linear-gradient(90deg, #ad725c 0 12px, #dabb90 12px 24px);
+  background-repeat: repeat-x;
+  background-size: 24px 5px;
+}
+.cafe-book-cover {
+  height: 100%;
+  width: 100%;
+  text-align: center;
+  padding: 20% 0 0 10%;
+  background: #52635b url("/cat-cafe/bookcloth.png") center / 100% 100%;
+  image-rendering: pixelated;
+  container-type: inline-size;
+}
+.cafe-book-cover span {
+  color: #f0d5a4;
+  font: 600 30cqw/1 var(--cafe-display);
+}
+/* Use one width for the painted cases and their reserved margins. At phone
+   widths the artwork peeks out behind the existing content gutters. */
+[data-theme="cat-cafe"] {
+  --cafe-unit: 2px;
+  --cafe-case-width: calc(48 * var(--cafe-unit));
+}
+.cat-cafe-scene {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: #654b44 url("/cat-cafe/room.png") center / cover no-repeat;
+  image-rendering: pixelated;
+}
+.cat-cafe-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("/cat-cafe/room-steam.png") center / cover no-repeat;
+  opacity: .35;
+}
+.cafe-case {
+  position: absolute;
+  inset-block: 0;
+  width: var(--cafe-case-width);
+  overflow: hidden;
+}
+.cafe-case-left { left: 0; --case-art: url("/cat-cafe/shelves-left.png"); }
+.cafe-case-right { right: 0; --case-art: url("/cat-cafe/shelves-right.png"); }
+.cafe-shelf {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 64 / 58;
+  background-image: var(--case-art);
+  background-size: 100% 800%;
+  background-repeat: no-repeat;
+}
+.cafe-cat {
+  position: absolute;
+  aspect-ratio: 32 / 26;
+  background-size: 400% 100%;
+  background-repeat: no-repeat;
+}
+.cafe-route {
+  position: absolute;
+  aspect-ratio: 32 / 26;
+  --walking: 0;
+  --facing: 1;
+}
+.cafe-walker {
+  inset: 0;
+  transform: scaleX(var(--facing));
+}
+.cafe-walker > i {
+  position: absolute;
+  inset: 0;
+  background-image: var(--route-art);
+  background-size: 400% 200%;
+  background-repeat: no-repeat;
+}
+.cafe-gait { opacity: var(--walking); }
+.cafe-activity {
+  opacity: calc(1 - var(--walking));
+  background-position-y: bottom;
+}
+.cafe-room-cats {
+  /* Match background-size: cover, including its centered crop on tall screens. */
+  position: absolute;
+  width: max(100%, 150vh);
+  aspect-ratio: 480 / 320;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+/* Room pixels (405, 121) place the paws at y=144 on the right window ledge.
+   The last two sprite rows let spilled coffee overlap the face of the sill. */
+.cafe-windowsill-cup {
+  position: absolute;
+  left: 84.375%;
+  top: 37.8125%;
+  width: 8.333333%;
+  aspect-ratio: 40 / 25;
+  background: url("/cat-cafe/orange-cat-coffee.png") left / 800% 100% no-repeat;
+}
+.cafe-workspace {
+  margin-inline: var(--cafe-case-width);
+}
+/* Dim the room behind freestanding labels, keeping both shelves in full color. */
+[data-theme="cat-cafe"] .workspace-pages.cafe-workspace {
+  background-color: rgb(40 30 30 / 68%);
+}
+@media (min-width: 1600px) {
+  [data-theme="cat-cafe"] { --cafe-unit: 3px; }
+}
+@media (max-width: 959px), (max-height: 480px) {
+  [data-theme="cat-cafe"] { --cafe-unit: 1px; }
+}
+@media (max-width: 760px) {
+  .cafe-workspace { margin-inline: 0; }
+  [data-theme="cat-cafe"] .workspace-pages.cafe-workspace {
+    padding-inline: clamp(10px, 3vw, 22px);
+    background-color: rgb(40 30 30 / 54%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-effects="full"] .cafe-cat, [data-effects="subtle"] .cafe-cat {
+    animation: cafe-idle var(--cat-cycle) step-end var(--cat-phase) infinite;
+  }
+  [data-effects="full"] .cafe-tabby {
+    animation: cafe-idle var(--cat-cycle) step-end var(--cat-phase) infinite,
+      cafe-pace 38s steps(4, end) var(--cat-phase) infinite;
+  }
+  [data-effects="full"] .cafe-route, [data-effects="subtle"] .cafe-route {
+    --lap: var(--route-time);
+    animation: cafe-round-trip var(--lap) linear var(--route-phase) infinite,
+      cafe-itinerary var(--lap) step-end var(--route-phase) infinite;
+  }
+  [data-effects="subtle"] .cafe-route { --lap: calc(var(--route-time) * 1.5); }
+  :is([data-effects="full"], [data-effects="subtle"]) .cafe-gait {
+    animation: cafe-stride 1.2s step-end var(--route-phase) infinite;
+  }
+  :is([data-effects="full"], [data-effects="subtle"]) .cafe-activity {
+    animation: cafe-stop 4s step-end var(--route-phase) infinite;
+  }
+  [data-effects="full"] .cafe-book-cover, [data-effects="subtle"] .cafe-book-cover {
+    animation: cafe-embroidered-tail 17s step-end infinite;
+  }
+  [data-effects="full"] .cafe-windowsill-cup, [data-effects="subtle"] .cafe-windowsill-cup {
+    animation: cafe-coffee-topple 40s step-end infinite;
+  }
+  [data-effects="subtle"] .cafe-windowsill-cup { animation-duration: 60s; }
+  [data-effects="full"] .cat-cafe-scene::before { animation: cafe-cup-steam 12s steps(3, end) infinite; }
+}
+@keyframes cafe-idle {
+  0%, 82%, 100% { background-position-x: 0%; }
+  49%, 66% { background-position-x: 33.3333%; }
+  56% { background-position-x: 66.6667%; }
+  74% { background-position-x: 100%; }
+}
+/* Pose and heading change at the same landmarks as the translation. Negative
+   delays seek the whole route together, including when the theme is mounted. */
+@keyframes cafe-round-trip {
+  0%, 96%, 100% { transform: translateX(0); }
+  18%, 40% { transform: translateX(var(--route-stop)); }
+  58%, 70% { transform: translateX(var(--route-end)); }
+}
+@keyframes cafe-itinerary {
+  0%, 40%, 100% { --walking: 1; --facing: -1; }
+  18%, 58% { --walking: 0; --facing: -1; }
+  70% { --walking: 1; --facing: 1; }
+  96% { --walking: 0; --facing: 1; }
+}
+@keyframes cafe-stride {
+  0%, 100% { background-position-x: 0%; }
+  25% { background-position-x: 33.3333%; }
+  50% { background-position-x: 66.6667%; }
+  75% { background-position-x: 100%; }
+}
+@keyframes cafe-stop {
+  0%, 88%, 100% { background-position-x: 0%; }
+  42% { background-position-x: 33.3333%; }
+  54% { background-position-x: 66.6667%; }
+  69% { background-position-x: 100%; }
+}
+@keyframes cafe-embroidered-tail {
+  0%, 77%, 100% { background-image: url("/cat-cafe/bookcloth.png"); }
+  74% { background-image: url("/cat-cafe/bookcloth-tail.png"); }
+}
+@keyframes cafe-pace {
+  0%, 27%, 100% { transform: translateX(0); }
+  35%, 65% { transform: translateX(calc(-4 * var(--cafe-unit))); }
+}
+@keyframes cafe-cup-steam {
+  0%, 86%, 100% { opacity: 0; transform: translateY(0); }
+  35% { opacity: .45; }
+  75% { opacity: .15; transform: translateY(-4px); }
+}
+
+@keyframes cafe-coffee-topple {
+  0%, 14%, 78%, 100% { background-position-x: 0%; }
+  12% { background-position-x: 14.285714%; } /* Blink, then watch the cup. */
+  29% { background-position-x: 28.571429%; } /* Raise paw. */
+  31% { background-position-x: 42.857143%; } /* Tap. */
+  31.6% { background-position-x: 57.142857%; } /* Cup tips. */
+  32% { background-position-x: 71.428571%; } /* Lands on its side. */
+  32.6% { background-position-x: 85.714286%; } /* Withdraw paw. */
+  34% { background-position-x: 100%; } /* Hold until the upright reset at 78%. */
+}

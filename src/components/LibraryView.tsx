@@ -866,7 +866,9 @@ function BookArtwork({
   const theme = themeMap[themeName] ?? themeMap[DEFAULT_THEME_NAME];
   const monogramChar = (Array.from(book.title.trim())[0] ?? "").toLocaleUpperCase();
 
-  const fallbackArtwork = themeName === "e-paper" ? (
+  const fallbackArtwork = themeName === "cat-cafe" ? (
+    <div aria-hidden="true" className="cafe-book-cover"><span>{monogramChar}</span></div>
+  ) : themeName === "e-paper" ? (
     <div aria-hidden="true" className={cn("paper-book-cover", compact && "paper-book-cover-small")}>
       <span>{monogramChar}</span>
     </div>

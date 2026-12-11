@@ -8,6 +8,7 @@ import "@fontsource-variable/fira-code";
 import "@fontsource-variable/geist-mono";
 import "@fontsource-variable/geist-mono/wght-italic.css";
 import "@fontsource-variable/inter";
+import "@fontsource-variable/pixelify-sans";
 import "@fontsource-variable/inter/wght-italic.css";
 import "@fontsource-variable/lexend";
 import "@fontsource/atkinson-hyperlegible/400.css";
