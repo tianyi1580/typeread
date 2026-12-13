@@ -268,4 +268,73 @@ describe("LilyPondScene clay jar & koi feeding", () => {
     expect(container.querySelectorAll(".pond-floating-crumb")).toHaveLength(0);
     expect(rafQueue).toHaveLength(0);
   });
+
+  it("positions koi using GPU translate3d transforms without mutating inline left/top", () => {
+    const { container } = render(<LilyPondScene />);
+    const stage = container.querySelector(".pond-stage") as HTMLDivElement;
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 960,
+      height: 640,
+      right: 960,
+      bottom: 640,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    act(() => {
+      stepFrames(3, 40);
+    });
+
+    const koiEls = Array.from(container.querySelectorAll<HTMLElement>(".pond-koi-agent"));
+    expect(koiEls).toHaveLength(5);
+    for (const el of koiEls) {
+      expect(el.style.left).toBe("");
+      expect(el.style.top).toBe("");
+      expect(el.style.transform).toMatch(/^translate3d\([\d.]+px, [\d.]+px, 0\) translate\(-50%, -50%\) rotate\([-\d.]+rad\)$/);
+    }
+  });
+
+  it("disables the clay-jar crumb mode and pauses the koi rAF loop when interactive is false (Reader mode)", () => {
+    const { container, getByRole, queryByRole, rerender } = render(<LilyPondScene interactive={true} />);
+
+    // Pick up a breadcrumb while interactive, and verify rAF loop is scheduled.
+    const jar = getByRole("button", { name: /breadcrumb/i });
+    fireEvent.click(jar, { clientX: 900, clientY: 600 });
+    expect(container.querySelector(".pond-cursor-crumb")).not.toBeNull();
+    expect(rafQueue.length).toBeGreaterThan(0);
+
+    // Entering Reader mode (`interactive={false}`) hides clay jar, clears held crumb, and pauses rAF.
+    rerender(<LilyPondScene interactive={false} />);
+    expect(queryByRole("button", { name: /breadcrumb/i })).toBeNull();
+    expect(container.querySelector(".pond-cursor-crumb")).toBeNull();
+
+    // Pointerdowns while non-interactive must not drop crumbs or prevent default.
+    const pointerDown = new MouseEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: 190,
+      clientY: 210,
+    });
+    act(() => {
+      document.body.dispatchEvent(pointerDown);
+    });
+    expect(pointerDown.defaultPrevented).toBe(false);
+    expect(container.querySelectorAll(".pond-floating-crumb")).toHaveLength(0);
+
+    // Draining any queued callback does not reschedule another rAF while non-interactive.
+    act(() => {
+      stepFrames(1, 40);
+    });
+    expect(rafQueue).toHaveLength(0);
+
+    // Returning to non-Reader mode restores the clay jar and resumes the koi rAF loop cleanly.
+    rerender(<LilyPondScene interactive={true} />);
+    expect(getByRole("button", { name: /breadcrumb/i })).toBeTruthy();
+    expect(container.querySelector(".pond-cursor-crumb")).toBeNull();
+    expect(rafQueue.length).toBeGreaterThan(0);
+  });
 });

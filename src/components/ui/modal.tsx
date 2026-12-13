@@ -22,9 +22,13 @@ interface ModalStackEntry {
   id: symbol;
   panel: HTMLElement | null;
   zIndex: number;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  previouslyFocused: HTMLElement | null;
 }
 
 const openModalStack: ModalStackEntry[] = [];
+const orphanedRestoreTargets: HTMLElement[] = [];
 
 function parseZIndex(zIndexClassName?: string): number {
   if (!zIndexClassName) {
@@ -43,6 +47,65 @@ function parseZIndex(zIndexClassName?: string): number {
 
 export function hasOpenModal(): boolean {
   return openModalStack.length > 0;
+}
+
+export function isTopModal(query: { ariaLabel?: string; ariaLabelledBy?: string }): boolean {
+  const top = openModalStack[openModalStack.length - 1];
+  if (!top) {
+    return false;
+  }
+  if (query.ariaLabel !== undefined && top.ariaLabel === query.ariaLabel) {
+    return true;
+  }
+  if (query.ariaLabelledBy !== undefined && top.ariaLabelledBy === query.ariaLabelledBy) {
+    return true;
+  }
+  return false;
+}
+
+function resolvePopoverZIndex(el: Element): number {
+  const attr = el.getAttribute("data-popover-z");
+  if (attr !== null && attr.trim() !== "") {
+    const parsed = Number(attr);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  if (el instanceof HTMLElement && el.className) {
+    const arbitraryMatch = el.className.match(/z-\[(\d+)\]/);
+    if (arbitraryMatch) {
+      return Number(arbitraryMatch[1]);
+    }
+    const utilityMatch = el.className.match(/\bz-(\d+)\b/);
+    if (utilityMatch) {
+      return Number(utilityMatch[1]);
+    }
+  }
+  return 100;
+}
+
+function hasHigherDismissiblePopover(panel: HTMLElement | null, modalZIndex: number): boolean {
+  const dismissibles = document.querySelectorAll('[data-dismiss-on-escape="true"]');
+  for (const el of dismissibles) {
+    if (panel?.contains(el)) {
+      return true;
+    }
+    if (!el.closest('[aria-modal="true"]') && resolvePopoverZIndex(el) >= modalZIndex) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isElementInTopModal(el: Element | null): boolean {
+  if (openModalStack.length === 0) {
+    return true;
+  }
+  const top = openModalStack[openModalStack.length - 1];
+  if (!top?.panel || !el) {
+    return false;
+  }
+  return top.panel === el || top.panel.contains(el);
 }
 
 export function isTopModalElement(el: HTMLElement | null): boolean {
@@ -82,14 +145,21 @@ export function Modal({
     }
 
     const modalId = Symbol("modal");
-    const stackEntry: ModalStackEntry = { id: modalId, panel: panelRef.current, zIndex };
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const stackEntry: ModalStackEntry = {
+      id: modalId,
+      panel: panelRef.current,
+      zIndex,
+      ariaLabel,
+      ariaLabelledBy,
+      previouslyFocused,
+    };
     const insertIndex = openModalStack.findIndex((entry) => entry.zIndex > zIndex);
     if (insertIndex === -1) {
       openModalStack.push(stackEntry);
     } else {
       openModalStack.splice(insertIndex, 0, stackEntry);
     }
-    const previouslyFocused = document.activeElement as HTMLElement | null;
 
     // Move initial focus inside panel if focus is not already inside it
     const focusTimer = window.setTimeout(() => {
@@ -97,7 +167,13 @@ export function Modal({
       if (openModalStack[openModalStack.length - 1]?.id !== modalId) return;
       const panel = panelRef.current;
       if (!panel) return;
-      if (panel.contains(document.activeElement)) return;
+      const activePopover = document.activeElement?.closest('[data-modal-popover="true"]');
+      if (
+        panel.contains(document.activeElement) ||
+        (activePopover && resolvePopoverZIndex(activePopover) >= zIndex)
+      ) {
+        return;
+      }
       const autoFocusEl = panel.querySelector<HTMLElement>("[autofocus], [data-autofocus]");
       const firstFocusable = autoFocusEl ?? panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
       if (firstFocusable) {
@@ -114,8 +190,9 @@ export function Modal({
       }
 
       if (event.key === "Escape") {
-        // Yield Escape to any open portaled popover/tooltip so it closes first instead of the modal.
-        if (document.querySelector('[data-dismiss-on-escape="true"]')) {
+        // Yield Escape to any open portaled popover/tooltip at or above this modal's z-index,
+        // or a dismissible control inside this modal's own panel.
+        if (hasHigherDismissiblePopover(panelRef.current, zIndex)) {
           return;
         }
         event.preventDefault();
@@ -127,7 +204,8 @@ export function Modal({
 
       if (event.key === "Tab") {
         const active = document.activeElement as HTMLElement | null;
-        if (active?.closest('[data-modal-popover="true"]')) {
+        const activePopover = active?.closest('[data-modal-popover="true"]');
+        if (activePopover && resolvePopoverZIndex(activePopover) >= zIndex) {
           return;
         }
         event.stopPropagation();
@@ -166,16 +244,35 @@ export function Modal({
       window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", handleKeyDown, true);
       const top = openModalStack[openModalStack.length - 1];
-      const shouldRestoreFocus =
-        openModalStack.length === 0 ||
-        Boolean(previouslyFocused && top?.panel?.contains(previouslyFocused));
-      if (shouldRestoreFocus && previouslyFocused && typeof previouslyFocused.focus === "function") {
+      if (openModalStack.length === 0) {
+        const candidates = [previouslyFocused, ...orphanedRestoreTargets.slice().reverse()];
+        orphanedRestoreTargets.length = 0;
+        const restoreTarget = candidates.find(
+          (el): el is HTMLElement =>
+            Boolean(el && el.isConnected && typeof el.focus === "function"),
+        );
+        restoreTarget?.focus();
+      } else if (
+        previouslyFocused &&
+        previouslyFocused.isConnected &&
+        top?.panel?.contains(previouslyFocused) &&
+        typeof previouslyFocused.focus === "function"
+      ) {
         previouslyFocused.focus();
-      } else if (top?.panel) {
-        top.panel.focus();
+      } else {
+        if (
+          previouslyFocused &&
+          previouslyFocused.isConnected &&
+          (!top?.panel || !top.panel.contains(previouslyFocused))
+        ) {
+          orphanedRestoreTargets.push(previouslyFocused);
+        }
+        if (top?.panel?.isConnected) {
+          top.panel.focus();
+        }
       }
     };
-  }, [isOpen, zIndex]);
+  }, [ariaLabel, ariaLabelledBy, isOpen, zIndex]);
 
   if (!isOpen) {
     return null;

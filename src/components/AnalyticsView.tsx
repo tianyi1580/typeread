@@ -759,7 +759,7 @@ export function AnalyticsView({
                                   ? "text-[var(--danger)]"
                                   : accuracy >= 97
                                     ? "text-[var(--success)]"
-                                    : "text-amber-400",
+                                    : "text-[var(--text)]",
                               )}
                             >
                               {formatKeyAccuracy(accuracy)}

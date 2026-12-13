@@ -215,11 +215,17 @@ function readAmbientMotionMode(): "full" | "subtle" | "off" {
   return "full";
 }
 
-export const LilyPondScene = memo(function LilyPondScene() {
+interface LilyPondSceneProps {
+  interactive?: boolean;
+}
+
+export const LilyPondScene = memo(function LilyPondScene({ interactive = true }: LilyPondSceneProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const jarRef = useRef<HTMLButtonElement>(null);
   const cursorCrumbRef = useRef<HTMLElement>(null);
   const koiElementRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const stageSizeRef = useRef<{ width: number; height: number }>({ width: POND_WIDTH, height: POND_HEIGHT });
+  const hasMeasuredStageRef = useRef(false);
   const koiAgentsRef = useRef<KoiAgent[] | null>(null);
   if (!koiAgentsRef.current) {
     koiAgentsRef.current = createInitialKoiAgents();
@@ -236,17 +242,39 @@ export const LilyPondScene = memo(function LilyPondScene() {
   const [splashes, setSplashes] = useState<EatSplash[]>([]);
   const [jarPopping, setJarPopping] = useState(false);
 
-  const syncKoiDom = useCallback((index: number, agent: KoiAgent) => {
-    const el = koiElementRefs.current[index];
-    if (!el) return;
-    el.style.left = `${(100 * agent.x) / POND_WIDTH}%`;
-    el.style.top = `${(100 * agent.y) / POND_HEIGHT}%`;
-    // Koi sprites face left (π), so adding π aligns snout with movement heading.
-    el.style.transform = `translate(-50%, -50%) rotate(${(agent.angle + Math.PI).toFixed(3)}rad)`;
-    if (el.dataset.state !== agent.mode) {
-      el.dataset.state = agent.mode;
+  const readStageSize = useCallback(() => {
+    if (hasMeasuredStageRef.current) {
+      return stageSizeRef.current;
     }
+    const stage = stageRef.current;
+    if (stage) {
+      const rect = stage.getBoundingClientRect();
+      const width = rect.width || stage.clientWidth;
+      const height = rect.height || stage.clientHeight;
+      if (width > 0 && height > 0) {
+        stageSizeRef.current = { width, height };
+        hasMeasuredStageRef.current = true;
+        return stageSizeRef.current;
+      }
+    }
+    return stageSizeRef.current;
   }, []);
+
+  const syncKoiDom = useCallback(
+    (index: number, agent: KoiAgent) => {
+      const el = koiElementRefs.current[index];
+      if (!el) return;
+      const stageSize = readStageSize();
+      const px = (agent.x / POND_WIDTH) * stageSize.width;
+      const py = (agent.y / POND_HEIGHT) * stageSize.height;
+      // Koi sprites face left (π), so adding π aligns snout with movement heading.
+      el.style.transform = `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0) translate(-50%, -50%) rotate(${(agent.angle + Math.PI).toFixed(3)}rad)`;
+      if (el.dataset.state !== agent.mode) {
+        el.dataset.state = agent.mode;
+      }
+    },
+    [readStageSize],
+  );
 
   const spawnSplash = useCallback((x: number, y: number) => {
     const id = nextIdRef.current++;
@@ -290,24 +318,61 @@ export const LilyPondScene = memo(function LilyPondScene() {
     ensureLoopRunningRef.current();
   }, [spawnSplash]);
 
-  // Apply initial koi coordinates synchronously before first paint to prevent a (0, 0) flash.
+  // Apply initial koi coordinates synchronously before first paint and track stage size changes.
   useLayoutEffect(() => {
-    koiAgentsRef.current?.forEach((agent, idx) => syncKoiDom(idx, agent));
+    const stage = stageRef.current;
+    const syncAllKoi = () => {
+      if (stage) {
+        const rect = stage.getBoundingClientRect();
+        const width = rect.width || stage.clientWidth;
+        const height = rect.height || stage.clientHeight;
+        if (width > 0 && height > 0) {
+          stageSizeRef.current = { width, height };
+          hasMeasuredStageRef.current = true;
+        }
+      }
+      koiAgentsRef.current?.forEach((agent, idx) => syncKoiDom(idx, agent));
+    };
+
+    syncAllKoi();
+
+    const observer =
+      typeof ResizeObserver === "function" && stage
+        ? new ResizeObserver(() => syncAllKoi())
+        : null;
+    if (observer && stage) {
+      observer.observe(stage);
+    }
+    window.addEventListener("resize", syncAllKoi);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", syncAllKoi);
+    };
   }, [syncKoiDom]);
 
+  useEffect(() => {
+    if (!interactive) {
+      setHoldingCrumb(false);
+    }
+  }, [interactive]);
+
   // Smooth rAF koi steering & breadcrumb-eating loop (updates DOM transforms directly, 0 React renders/frame).
-  // Automatically pauses when hidden or when effects are off with no active crumbs.
+  // Automatically pauses when non-interactive (Reader mode), hidden, or when effects are off with no active crumbs.
   useEffect(() => {
     let rafId = 0;
+    let cancelled = false;
     let lastTime = performance.now();
 
     const shouldRun = () =>
-      !document.hidden && (readAmbientMotionMode() !== "off" || crumbsRef.current.length > 0);
+      !cancelled &&
+      interactive &&
+      !document.hidden &&
+      (readAmbientMotionMode() !== "off" || crumbsRef.current.length > 0);
 
     const tick = (now: number) => {
       rafId = 0;
       const agents = koiAgentsRef.current;
-      if (!agents || !shouldRun()) return;
+      if (cancelled || !agents || !shouldRun()) return;
 
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
@@ -447,6 +512,7 @@ export const LilyPondScene = memo(function LilyPondScene() {
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
+      cancelled = true;
       ensureLoopRunningRef.current = () => {};
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
@@ -456,11 +522,11 @@ export const LilyPondScene = memo(function LilyPondScene() {
       motionQuery?.removeEventListener?.("change", ensureLoopRunning);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [spawnSplash, syncKoiDom]);
+  }, [interactive, spawnSplash, syncKoiDom]);
 
-  // While holding a breadcrumb, track the cursor and drop it into the pond on click.
+  // While holding a breadcrumb in interactive mode, track the cursor and drop it into the pond on click.
   useEffect(() => {
-    if (!holdingCrumb) return;
+    if (!interactive || !holdingCrumb) return;
 
     const updateCursorEl = (x: number, y: number) => {
       pointerPosRef.current = { x, y };
@@ -522,7 +588,7 @@ export const LilyPondScene = memo(function LilyPondScene() {
       window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("blur", onWindowBlur);
     };
-  }, [dropCrumbAtClientPoint, holdingCrumb]);
+  }, [dropCrumbAtClientPoint, holdingCrumb, interactive]);
 
   const handleJarClick = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -649,18 +715,20 @@ export const LilyPondScene = memo(function LilyPondScene() {
         </div>
       </div>
 
-      <button
-        ref={jarRef}
-        type="button"
-        onClick={handleJarClick}
-        aria-label={holdingCrumb ? "Put breadcrumb back in clay jar" : "Take a breadcrumb from the clay jar"}
-        aria-pressed={holdingCrumb}
-        data-holding={holdingCrumb ? "true" : "false"}
-        data-pop={jarPopping ? "true" : "false"}
-        className="pond-clay-jar"
-      />
+      {interactive && (
+        <button
+          ref={jarRef}
+          type="button"
+          onClick={handleJarClick}
+          aria-label={holdingCrumb ? "Put breadcrumb back in clay jar" : "Take a breadcrumb from the clay jar"}
+          aria-pressed={holdingCrumb}
+          data-holding={holdingCrumb ? "true" : "false"}
+          data-pop={jarPopping ? "true" : "false"}
+          className="pond-clay-jar"
+        />
+      )}
 
-      {holdingCrumb && (
+      {interactive && holdingCrumb && (
         <i
           ref={cursorCrumbRef}
           aria-hidden="true"

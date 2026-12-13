@@ -10,7 +10,7 @@ import { LilyPondScene } from "./components/LilyPondScene";
 import { EverfrostBackground } from "./components/EverfrostBackground";
 import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
-import { Modal, hasOpenModal } from "./components/ui/modal";
+import { Modal, hasOpenModal, isTopModal } from "./components/ui/modal";
 import { ToastViewport } from "./components/ui/toast";
 import {
   BookOpenIcon,
@@ -158,6 +158,9 @@ export default function App() {
   const [smartDrillNonce, setSmartDrillNonce] = useState(0);
   const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
   const [profileEditOpen, setProfileEditOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(
+    () => typeof document !== "undefined" && document.documentElement.dataset.tutorialOpen === "true",
+  );
   const mainScrollRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const loadBookRequestIdRef = useRef(0);
@@ -374,6 +377,21 @@ export default function App() {
     );
   }, [actualBooks, searchQuery]);
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const sync = () => {
+      setTutorialOpen(document.documentElement.dataset.tutorialOpen === "true");
+    };
+    sync();
+    if (typeof MutationObserver !== "function") return;
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-tutorial-open"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
   // Global keyboard shortcuts (⌘K, ⌘,, ⌘O, ⌘1–4, ⌘F / /)
   useEffect(() => {
     const handleGlobalKeyDown = (event: KeyboardEvent) => {
@@ -381,22 +399,22 @@ export default function App() {
       const target = event.target as HTMLElement | null;
       const inEditable =
         target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT" || target?.isContentEditable;
-      const tutorialOpen = document.documentElement.dataset.tutorialOpen === "true";
+      const isTutorialActive = tutorialOpen || document.documentElement.dataset.tutorialOpen === "true";
 
-      if (confirmation || tutorialOpen) {
+      if (confirmation || isTutorialActive) {
         return;
       }
 
       const modalOpen = hasOpenModal();
 
       if (mod && event.key.toLowerCase() === "k") {
-        const sessionSummaryOpen = Boolean(document.querySelector('[aria-labelledby="session-summary-title"]'));
-        const blockingModalOpen = Boolean(
-          document.querySelector(
-            '[role="alertdialog"], [aria-labelledby="rename-book-title"], [aria-labelledby="cover-manager-title"], [aria-labelledby="crop-cover-title"]',
-          ),
-        );
-        if (modalOpen && !commandOpen && !settingsOpen && (!sessionSummaryOpen || blockingModalOpen)) {
+        const allowCommandToggle =
+          !modalOpen ||
+          (commandOpen && isTopModal({ ariaLabel: "Command Palette" })) ||
+          (!commandOpen &&
+            (isTopModal({ ariaLabelledBy: "settings-title" }) ||
+              isTopModal({ ariaLabelledBy: "session-summary-title" })));
+        if (!allowCommandToggle) {
           return;
         }
         event.preventDefault();
@@ -405,7 +423,13 @@ export default function App() {
       }
 
       if (modalOpen) {
-        if (mod && event.key === "," && settingsOpen && !commandOpen) {
+        if (
+          mod &&
+          event.key === "," &&
+          settingsOpen &&
+          !commandOpen &&
+          isTopModal({ ariaLabelledBy: "settings-title" })
+        ) {
           event.preventDefault();
           setSettingsOpen(false);
         }
@@ -469,7 +493,7 @@ export default function App() {
 
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [activeTab, commandOpen, confirmation, desktopReady, setActiveTab, settingsOpen]);
+  }, [activeTab, commandOpen, confirmation, desktopReady, setActiveTab, settingsOpen, tutorialOpen]);
 
   async function refreshAll({ preferredBookId }: { preferredBookId?: number | null } = {}) {
     try {
@@ -1090,7 +1114,7 @@ export default function App() {
       {settings?.theme === "everfrost-silence" && <EverfrostBackground density={shellBackgroundDensity} />}
 
       {settings?.theme === "cat-cafe" && <CatCafeScene />}
-      {settings?.theme === "lily-pond" && <LilyPondScene />}
+      {settings?.theme === "lily-pond" && <LilyPondScene interactive={activeTab !== "reader"} />}
       <Titlebar />
 
       <div
@@ -1179,7 +1203,15 @@ export default function App() {
                 processBatch={handleProcessBatch}
                 onSettingsChange={handleSettingsChange}
                 onError={reportError}
-                disabled={settingsOpen || commandOpen || catalogOpen || Boolean(confirmation)}
+                disabled={
+                  settingsOpen ||
+                  commandOpen ||
+                  catalogOpen ||
+                  profileEditOpen ||
+                  Boolean(sharePayload) ||
+                  tutorialOpen ||
+                  Boolean(confirmation)
+                }
                 smartDrillNonce={smartDrillNonce}
               />
             )}
@@ -1213,7 +1245,15 @@ export default function App() {
                 onReadProgress={handleReadProgress}
                 onProcessBatch={handleProcessBatch}
                 onError={reportError}
-                disabled={settingsOpen || commandOpen || catalogOpen || Boolean(confirmation)}
+                disabled={
+                  settingsOpen ||
+                  commandOpen ||
+                  catalogOpen ||
+                  profileEditOpen ||
+                  Boolean(sharePayload) ||
+                  tutorialOpen ||
+                  Boolean(confirmation)
+                }
               />
             )}
           </Suspense>

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { clamp, cn } from "../../lib/utils";
+import { isElementInTopModal } from "./modal";
 
 /**
  * Properties for the ColorPicker component.
@@ -38,6 +39,14 @@ const PRESET_COLORS = [
 
 const POPOVER_WIDTH = 300;
 const VIEWPORT_PADDING = 12;
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute("disabled") && !el.closest('[aria-hidden="true"], [hidden], [inert]'),
+  );
+}
 
 function expandHexColor(hex: string): string {
   const trimmed = hex.trim().toUpperCase();
@@ -65,6 +74,7 @@ export function ColorPicker({
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const closingByOutsidePointerRef = useRef(false);
 
   const normalizedExternalValue = expandHexColor(value);
 
@@ -221,11 +231,44 @@ export function ColorPicker({
     }
   }, [disabled, isOpen]);
 
-  // Close on click outside or Escape
+  // Manage popover modal attributes imperatively so exiting <AnimatePresence> nodes never block Modal Escape/Tab.
+  useLayoutEffect(() => {
+    const popover = popoverRef.current;
+    if (!isOpen || disabled || !popover) {
+      popover?.removeAttribute("data-modal-popover");
+      popover?.removeAttribute("data-dismiss-on-escape");
+      return;
+    }
+    popover.setAttribute("data-modal-popover", "true");
+    popover.setAttribute("data-dismiss-on-escape", "true");
+    return () => {
+      popover.removeAttribute("data-modal-popover");
+      popover.removeAttribute("data-dismiss-on-escape");
+    };
+  }, [disabled, isOpen]);
+
+  // Focus management, Tab trap, outside-click dismissal, and Escape restoration
   useEffect(() => {
     if (!isOpen || disabled) {
       return;
     }
+    closingByOutsidePointerRef.current = false;
+
+    const popover = popoverRef.current;
+    if (popover && !popover.contains(document.activeElement) && isElementInTopModal(triggerRef.current)) {
+      const firstFocusable = getFocusableElements(popover)[0];
+      if (firstFocusable) {
+        firstFocusable.focus({ preventScroll: true });
+      } else {
+        popover.focus({ preventScroll: true });
+      }
+    }
+
+    const clearPopoverFlags = () => {
+      popoverRef.current?.removeAttribute("data-modal-popover");
+      popoverRef.current?.removeAttribute("data-dismiss-on-escape");
+    };
+
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node;
       if (
@@ -233,23 +276,64 @@ export function ColorPicker({
         !containerRef.current.contains(target) &&
         (!popoverRef.current || !popoverRef.current.contains(target))
       ) {
+        closingByOutsidePointerRef.current = true;
+        clearPopoverFlags();
         setIsOpen(false);
       }
     };
-    const handleEscape = (event: KeyboardEvent) => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isElementInTopModal(triggerRef.current)) {
+        return;
+      }
+
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
+        closingByOutsidePointerRef.current = false;
+        clearPopoverFlags();
         setIsOpen(false);
         triggerRef.current?.focus();
+        return;
+      }
+
+      if (event.key === "Tab") {
+        const currentPopover = popoverRef.current;
+        if (!currentPopover) return;
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        const focusable = getFocusableElements(currentPopover);
+        if (focusable.length === 0) {
+          event.preventDefault();
+          currentPopover.focus();
+          return;
+        }
+        const active = document.activeElement as HTMLElement | null;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey) {
+          if (active === first || !currentPopover.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !currentPopover.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
-    window.addEventListener("keydown", handleEscape, true);
+    window.addEventListener("keydown", handleKeyDown, true);
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
-      window.removeEventListener("keydown", handleEscape, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
+      clearPopoverFlags();
+      const focusInsidePopover = Boolean(popoverRef.current?.contains(document.activeElement));
+      if (!closingByOutsidePointerRef.current && focusInsidePopover && isElementInTopModal(triggerRef.current)) {
+        if (triggerRef.current?.isConnected && !triggerRef.current.disabled) {
+          triggerRef.current.focus();
+        }
+      }
     };
   }, [disabled, isOpen]);
 
@@ -336,13 +420,13 @@ export function ColorPicker({
                   left: `${popoverCoords.left}px`,
                   transformOrigin: popoverCoords.placement === "bottom" ? "top left" : "bottom left",
                 }}
-                data-modal-popover="true"
-                data-dismiss-on-escape="true"
                 className="fixed z-[100] w-[300px]"
               >
                 <div
                   ref={popoverRef}
-                  className="overflow-hidden rounded-[28px] border border-[var(--border)] bg-[var(--panel-popout)] p-5 shadow-2xl backdrop-blur-xl"
+                  tabIndex={-1}
+                  data-popover-z="100"
+                  className="overflow-hidden rounded-[28px] border border-[var(--border)] bg-[var(--panel-popout)] p-5 shadow-2xl backdrop-blur-xl outline-none"
                 >
                 <div className="space-y-5">
                   <SaturationValuePicker

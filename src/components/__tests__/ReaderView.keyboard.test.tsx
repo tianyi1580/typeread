@@ -666,3 +666,51 @@ describe("native text input and persisted progress", () => {
     }
   );
 });
+
+describe("spread pagination in type and versus modes", () => {
+  it("stays on the navigated spread on ArrowRight until the typing cursor advances", async () => {
+    const longChapter = Array.from({ length: 120 }, (_, index) => `word${index}`).join("\n");
+    renderReader({
+      chapters: [longChapter],
+      interactionMode: "type",
+      settings: { readerMode: "spread" },
+    });
+
+    expect(screen.getByText(/^Page 1 of /)).toBeTruthy();
+
+    key("ArrowRight");
+    await settle();
+
+    expect(screen.queryByText(/^Page 1 of /)).toBeNull();
+    expect(screen.getByText(/^Page 3 of /)).toBeTruthy();
+
+    key("ArrowLeft");
+    await settle();
+    expect(screen.getByText(/^Page 1 of /)).toBeTruthy();
+
+    key("ArrowRight");
+    await settle();
+    expect(screen.getByText(/^Page 3 of /)).toBeTruthy();
+
+    // Typing advances the cursor on page 1, syncing the spread back to the cursor.
+    key("w");
+    await settle();
+    expect(screen.getByText(/^Page 1 of /)).toBeTruthy();
+  });
+
+  it("stays on the navigated spread in versus mode as well", async () => {
+    const longChapter = Array.from({ length: 120 }, (_, index) => `word${index}`).join("\n");
+    renderReader({
+      chapters: [longChapter],
+      interactionMode: "versus",
+      settings: { readerMode: "spread" },
+    });
+
+    expect(screen.getByText(/^Page 1 of /)).toBeTruthy();
+
+    key("ArrowRight");
+    await settle();
+
+    expect(screen.getByText(/^Page 3 of /)).toBeTruthy();
+  });
+});

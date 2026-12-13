@@ -433,7 +433,15 @@ function drawSparkline(ctx: Ctx, r: Rect, samples: WpmSample[], p: Palette, mono
 
 function drawHeatmap(ctx: Ctx, r: Rect, layout: KeyboardLayoutDefinition, accuracies: KeyAccuracy[], p: Palette, mono: string) {
   const map = new Map<string, KeyAccuracy>();
-  for (const acc of accuracies) map.set(acc.key.toLowerCase(), acc);
+  for (const acc of accuracies) {
+    const k = acc.key.toLowerCase();
+    const prior = map.get(k);
+    map.set(k, {
+      key: k,
+      correct: (prior?.correct ?? 0) + acc.correct,
+      total: (prior?.total ?? 0) + acc.total,
+    });
+  }
   const rows = layout.rows.slice(0, 4).map((row) => Array.from(row));
   const gap = Math.max(3, Math.min(6, r.w / 120));
   const stagger = 0.3;
@@ -451,7 +459,7 @@ function drawHeatmap(ctx: Ctx, r: Rect, layout: KeyboardLayoutDefinition, accura
   rows.forEach((keys, ri) => {
     let x = startX + ri * stagger * keySize;
     for (const key of keys) {
-      const acc = map.get(key);
+      const acc = map.get(key.toLowerCase());
       const ratio = acc && acc.total > 0 ? acc.correct / acc.total : null;
       let fill = p.panelSoft;
       if (ratio !== null) {

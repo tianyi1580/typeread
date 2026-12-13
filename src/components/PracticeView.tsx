@@ -23,6 +23,8 @@ import {
   createMetricsAccumulator,
   createTypingSnapshot,
   finalizeMetrics,
+  isTypingCharacter,
+  normalizeTypingText,
   parseIgnoredCharacterSet,
   recordMetricsEvent,
   syncSnapshotIgnoredCharacters,
@@ -110,6 +112,9 @@ export function PracticeView({
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [isWindowBlurred, setIsWindowBlurred] = useState(false);
   const weakMenuRef = useRef<HTMLDivElement | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const typingInputRef = useRef<HTMLTextAreaElement>(null);
+  const ime = useRef({ active: false, committed: null as string | null });
 
   const difficulty: PracticeDifficulty = resolvePracticeDifficulty(settings.practiceWordBankType);
   const effectiveWeakKeysEnabled = weakKeysEnabled || settings.practiceWordBankType === "smart";
@@ -663,9 +668,105 @@ export function PracticeView({
   }, [botCursorIndex, flushSession, mode, practiceText.length, snapshot.words, status, tokens.length]);
 
   useEffect(() => {
+    if (disabled || summaryOpen || weakMenuOpen || status === "completed") {
+      return;
+    }
+    const active = document.activeElement as HTMLElement | null;
+    if (
+      active &&
+      active !== typingInputRef.current &&
+      (toolbarRef.current?.contains(active) ||
+        weakMenuRef.current?.contains(active) ||
+        Boolean(active.closest('[role="dialog"], [role="tooltip"]')))
+    ) {
+      return;
+    }
+    if (document.querySelector('[role="tooltip"], [role="dialog"]')) {
+      return;
+    }
+    typingInputRef.current?.focus({ preventScroll: true });
+  }, [disabled, status, summaryOpen, weakMenuOpen]);
+
+  useEffect(() => {
     if (disabled || summaryOpen || weakMenuOpen) {
       return;
     }
+
+    const applyKey = (key: string, isWordDeletion = false) => {
+      if (statusRef.current === "completed") {
+        return;
+      }
+      if (
+        statusRef.current === "idle" &&
+        (isWordDeletion || key === "Backspace" || key === "Enter" || key === " ")
+      ) {
+        return;
+      }
+      if (key !== "Tab") {
+        restartArmedAtRef.current = 0;
+      }
+
+      const now = Date.now();
+      let activeStart = sessionStartRef.current;
+
+      if (statusRef.current === "idle" || !activeStart) {
+        activeStart = now;
+        setStatus("active");
+        statusRef.current = "active";
+        setSessionStartAt(now);
+        sessionStartRef.current = now;
+        setClock(now);
+        setCompletedTimeRemaining(null);
+        pausedIntervalsRef.current = [];
+        pausedTotalMsRef.current = 0;
+        uncommittedPauseMsRef.current = 0;
+        pauseStartedAtRef.current = null;
+      }
+
+      const previousSnapshot = snapshotRef.current;
+      const nextSnapshot: TypingSnapshot = {
+        ...previousSnapshot,
+        words: [...previousSnapshot.words],
+      };
+      nextSnapshot.words[nextSnapshot.currentWordIndex] = {
+        ...nextSnapshot.words[nextSnapshot.currentWordIndex],
+      };
+
+      const result = applyTypingInput(nextSnapshot, tokens, { key, ctrlKey: isWordDeletion }, now, 0, {
+        tabToSkip: settings.tabToSkip,
+        ignoredCharacterSet,
+        layoutId: keyboardLayout.id,
+      });
+
+      setSnapshot(result.snapshot);
+      snapshotRef.current = result.snapshot;
+      const nextEvent = result.event;
+      if (nextEvent) {
+        eventsRef.current.push(nextEvent);
+        recordMetricsEvent(
+          metricsAccRef.current,
+          nextEvent,
+          activeStart,
+          10000,
+          uncommittedPauseMsRef.current,
+        );
+        uncommittedPauseMsRef.current = 0;
+        transport.pushEvent(nextEvent);
+      }
+      setMetrics(
+        computeLiveMetricsFromAccumulator(
+          metricsAccRef.current,
+          activeStart,
+          now,
+          result.snapshot,
+          tokens,
+          10000,
+          uncommittedPauseMsRef.current,
+        ),
+      );
+      setLastInputAt(now);
+      lastInputRef.current = now;
+    };
 
     const handleKeyUp = (event: KeyboardEvent) => {
       if (typeof event.getModifierState === "function") {
@@ -674,7 +775,7 @@ export function PracticeView({
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.key === "Process") {
+      if (event.defaultPrevented || event.isComposing || ime.current.active || event.key === "Process") {
         return;
       }
       if (typeof event.getModifierState === "function") {
@@ -684,7 +785,7 @@ export function PracticeView({
       const target = event.target as HTMLElement;
       if (
         target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
+        (target?.tagName === "TEXTAREA" && target !== typingInputRef.current) ||
         target?.tagName === "SELECT" ||
         target?.isContentEditable
       ) {
@@ -698,6 +799,10 @@ export function PracticeView({
       if (mod && event.key.toLowerCase() === "r") {
         event.preventDefault();
         restart();
+        return;
+      }
+
+      if (target?.closest?.('button, a, [role="button"]') && ["Enter", " ", "Tab"].includes(event.key)) {
         return;
       }
 
@@ -735,7 +840,7 @@ export function PracticeView({
       }
 
       const isPrintableAlt =
-        event.altKey && event.key.length === 1 && !event.metaKey && (isMac ? !event.ctrlKey : true);
+        event.altKey && isTypingCharacter(event.key) && !event.metaKey && (isMac ? !event.ctrlKey : true);
 
       if (
         (event.altKey && !isWordDeletion && !isPrintableAlt) ||
@@ -746,97 +851,87 @@ export function PracticeView({
         return;
       }
 
-      if (
-        statusRef.current === "idle" &&
-        (isWordDeletion || event.key === "Backspace" || event.key === "Enter" || event.key === " ")
-      ) {
-        return;
-      }
-
       const relevant =
         isWordDeletion ||
         event.key === "Backspace" ||
         (settings.tabToSkip && event.key === "Tab") ||
         event.key === "Enter" ||
         event.key === " " ||
-        (event.key.length === 1 && !event.key.match(/\s/) ? true : false);
+        (isTypingCharacter(event.key) && !event.key.match(/\s/) ? true : false);
 
       if (!relevant) {
         return;
       }
 
-      if (!event.repeat) playKeyboardSound(settings.keyboardSound, event.code || event.key);
+      const idleIgnored =
+        statusRef.current === "idle" &&
+        (isWordDeletion || event.key === "Backspace" || event.key === "Enter" || event.key === " ");
 
-      if (event.key !== "Tab") {
-        restartArmedAtRef.current = 0;
+      if (!idleIgnored && !event.repeat) {
+        playKeyboardSound(settings.keyboardSound, event.code || event.key);
       }
 
+      // The native editor resolves dead keys and IME candidates. Its input event
+      // carries the committed text, which can differ from the printable keydown.
+      if (target === typingInputRef.current && isTypingCharacter(event.key)) return;
       event.preventDefault();
-      const now = Date.now();
-      let activeStart = sessionStartRef.current;
-
-      if (statusRef.current === "idle" || !activeStart) {
-        activeStart = now;
-        setStatus("active");
-        statusRef.current = "active";
-        setSessionStartAt(now);
-        sessionStartRef.current = now;
-        setClock(now);
-        setCompletedTimeRemaining(null);
-        pausedIntervalsRef.current = [];
-        pausedTotalMsRef.current = 0;
-        uncommittedPauseMsRef.current = 0;
-        pauseStartedAtRef.current = null;
-      }
-
-      const previousSnapshot = snapshotRef.current;
-      const nextSnapshot: TypingSnapshot = {
-        ...previousSnapshot,
-        words: [...previousSnapshot.words],
-      };
-      nextSnapshot.words[nextSnapshot.currentWordIndex] = {
-        ...nextSnapshot.words[nextSnapshot.currentWordIndex],
-      };
-
-      const result = applyTypingInput(nextSnapshot, tokens, { key: event.key, ctrlKey: isWordDeletion }, now, 0, {
-        tabToSkip: settings.tabToSkip,
-        ignoredCharacterSet,
-        layoutId: keyboardLayout.id,
-      });
-
-      setSnapshot(result.snapshot);
-      snapshotRef.current = result.snapshot;
-      const nextEvent = result.event;
-      if (nextEvent) {
-        eventsRef.current.push(nextEvent);
-        recordMetricsEvent(
-          metricsAccRef.current,
-          nextEvent,
-          activeStart,
-          10000,
-          uncommittedPauseMsRef.current,
-        );
-        uncommittedPauseMsRef.current = 0;
-        transport.pushEvent(nextEvent);
-      }
-      setMetrics(
-        computeLiveMetricsFromAccumulator(
-          metricsAccRef.current,
-          activeStart,
-          now,
-          result.snapshot,
-          tokens,
-          10000,
-          uncommittedPauseMsRef.current,
-        ),
-      );
-      setLastInputAt(now);
-      lastInputRef.current = now;
+      applyKey(event.key, isWordDeletion);
     };
 
+    const input = typingInputRef.current;
+    const commitText = (text: string) => {
+      for (const character of normalizeTypingText(text)) {
+        if (statusRef.current === "completed" || snapshotRef.current.words[tokens.length - 1]?.completed) {
+          break;
+        }
+        if (isTypingCharacter(character)) {
+          applyKey(character === "\n" ? "Enter" : character);
+        }
+      }
+    };
+    const startComposition = () => {
+      ime.current.active = true;
+      ime.current.committed = null;
+    };
+    const endComposition = (event: CompositionEvent) => {
+      ime.current.active = false;
+      ime.current.committed = event.data;
+      commitText(event.data);
+      if (input) input.value = "";
+      window.setTimeout(() => {
+        if (ime.current.committed === event.data) ime.current.committed = null;
+      }, 0);
+    };
+    const inserted = (event: Event) => {
+      const change = event as InputEvent;
+      if (!input || ime.current.active || change.isComposing) return;
+      const value = change.data ?? input.value;
+      if (
+        value !== ime.current.committed &&
+        ["insertText", "insertReplacementText", "insertFromComposition", "insertCompositionText"].includes(change.inputType)
+      ) {
+        commitText(value);
+      }
+      ime.current.committed = null;
+      input.value = "";
+    };
+    const clearCommit = () => {
+      ime.current.committed = null;
+    };
+
+    input?.addEventListener("compositionstart", startComposition);
+    input?.addEventListener("compositionend", endComposition);
+    input?.addEventListener("input", inserted);
+    input?.addEventListener("keydown", clearCommit);
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
     return () => {
+      ime.current.active = false;
+      ime.current.committed = null;
+      input?.removeEventListener("compositionstart", startComposition);
+      input?.removeEventListener("compositionend", endComposition);
+      input?.removeEventListener("input", inserted);
+      input?.removeEventListener("keydown", clearCommit);
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
@@ -861,7 +956,7 @@ export function PracticeView({
       <div className="space-y-5">
         <Card className="p-5 sm:p-6">
           {/* Unified Minimal Practice Toolbar */}
-            <div className="relative !z-30 flex flex-wrap items-center justify-center gap-2">
+            <div ref={toolbarRef} className="relative !z-30 flex flex-wrap items-center justify-center gap-2">
               <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] px-2 py-1.5">
                 {/* Modifiers */}
                 <div className="flex items-center gap-0.5">
@@ -1228,7 +1323,7 @@ export function PracticeView({
             {/* Caps Lock Warning */}
             {capsLockOn && (
               <div className="mt-4 flex items-center justify-center">
-                <div className="typing-caps-lock inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/20 px-4 py-1 text-xs font-semibold text-amber-200">
+                <div className="typing-caps-lock inline-flex items-center gap-2 rounded-full border px-4 py-1 text-xs font-semibold">
                   <CapsLockIcon size={14} />
                   <span>Caps Lock is ON</span>
                 </div>
@@ -1237,6 +1332,19 @@ export function PracticeView({
 
             {/* Typing Canvas */}
             <div
+              onClick={(event) => {
+                const target = event.target as Element;
+                if (
+                  !disabled &&
+                  !summaryOpen &&
+                  !weakMenuOpen &&
+                  status !== "completed" &&
+                  !target.closest('button, input, textarea, select, a, [contenteditable], [role="button"], [role="dialog"], [role="tooltip"]') &&
+                  !document.querySelector('[role="tooltip"], [role="dialog"]')
+                ) {
+                  typingInputRef.current?.focus({ preventScroll: true });
+                }
+              }}
               className={cn(
                 "practice-typing-surface relative mt-5 h-[400px] rounded-[30px]",
                 settings.theme === "frosted-glass"
@@ -1249,6 +1357,20 @@ export function PracticeView({
                     : "border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_74%,transparent)]",
               )}
             >
+              <textarea
+                ref={typingInputRef}
+                aria-label="Typing input"
+                className="sr-only"
+                tabIndex={-1}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                onPaste={(event) => event.preventDefault()}
+                onBlur={() => {
+                  ime.current.active = false;
+                  ime.current.committed = null;
+                }}
+              />
               <div className="no-scrollbar absolute inset-0 overflow-hidden px-6 py-8 md:px-10 md:py-10">
                 <TypingLayer
                   tokens={tokens}

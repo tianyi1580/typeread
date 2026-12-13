@@ -231,7 +231,15 @@ export function useBufferedKeystrokeTransport({
   const onErrorRef = useRef(onError);
   const sessionKeyRef = useRef<string | null>(null);
   const pendingEventsRef = useRef<KeystrokeEvent[]>([]);
-  const failedPrefixRef = useRef<{ sessionKey: string; events: KeystrokeEvent[] } | null>(null);
+  const failedPrefixesRef = useRef<Map<string, KeystrokeEvent[]>>(new Map());
+  const failedFinalizationsRef = useRef<
+    Array<{
+      sessionKey: string;
+      events: KeystrokeEvent[];
+      context: SessionContext;
+      finalizeSession: TypingSessionInput;
+    }>
+  >([]);
   const flushQueueRef = useRef(Promise.resolve<ProcessKeystrokeBatchResult | undefined>(undefined));
 
   useEffect(() => {
@@ -249,9 +257,12 @@ export function useBufferedKeystrokeTransport({
   }, []);
 
   const resetTransport = useCallback(() => {
+    const currentKey = sessionKeyRef.current;
+    if (currentKey) {
+      failedPrefixesRef.current.delete(currentKey);
+    }
     sessionKeyRef.current = null;
     pendingEventsRef.current = [];
-    failedPrefixRef.current = null;
   }, []);
 
   // Keep these callbacks stable so Reader/Practice listeners do not rebind every render.
@@ -267,33 +278,90 @@ export function useBufferedKeystrokeTransport({
         return buildLocalSessionSummary(finalizeSession, capturedEvents);
       }
 
-      if (!sessionKeyRef.current && !finalizeSession) {
+      const currentKey = sessionKeyRef.current;
+      const hasPendingFinalizationRetry = failedFinalizationsRef.current.length > 0;
+      const hasMatchingFailedPrefix = Boolean(currentKey && failedPrefixesRef.current.has(currentKey));
+
+      if (!currentKey && !finalizeSession && !hasPendingFinalizationRetry) {
         return undefined;
       }
 
       const capturedEvents = pendingEventsRef.current;
-      if (capturedEvents.length === 0 && !finalizeSession) {
+      if (
+        capturedEvents.length === 0 &&
+        !finalizeSession &&
+        !hasPendingFinalizationRetry &&
+        !hasMatchingFailedPrefix
+      ) {
         return undefined;
       }
 
-      // Capture session identity, context, and buffered events synchronously at enqueue time
-      // so a synchronous resetTransport() or a newly started session never collides with this flush.
-      const capturedSessionKey = ensureSessionKey();
+      // Capture session identity, context, failed prefixes, and buffered events synchronously
+      // at enqueue time so an immediate resetTransport() or a newly started session never
+      // wipes or collides with this flush.
+      const pendingFinalizationsToRetry = failedFinalizationsRef.current.splice(0);
+      const shouldFlushCurrent = Boolean(
+        finalizeSession || capturedEvents.length > 0 || hasMatchingFailedPrefix,
+      );
+      const capturedSessionKey = shouldFlushCurrent ? ensureSessionKey() : null;
       const capturedContext = contextRef.current;
-      pendingEventsRef.current = [];
-      if (finalizeSession) {
-        sessionKeyRef.current = null;
+      const enqueueRetryEvents =
+        capturedSessionKey && failedPrefixesRef.current.has(capturedSessionKey)
+          ? (failedPrefixesRef.current.get(capturedSessionKey) ?? [])
+          : [];
+      if (capturedSessionKey && enqueueRetryEvents.length > 0) {
+        failedPrefixesRef.current.delete(capturedSessionKey);
+      }
+
+      if (shouldFlushCurrent) {
+        pendingEventsRef.current = [];
+        if (finalizeSession) {
+          sessionKeyRef.current = null;
+        }
       }
 
       const execute = async () => {
-        const retryEvents =
-          failedPrefixRef.current && failedPrefixRef.current.sessionKey === capturedSessionKey
-            ? failedPrefixRef.current.events
-            : [];
-        if (retryEvents.length > 0) {
-          failedPrefixRef.current = null;
+        const queuedFinalizationRetries = failedFinalizationsRef.current.splice(0);
+        const allFinalizationsToRetry = [...pendingFinalizationsToRetry, ...queuedFinalizationRetries];
+        let retriedResult: ProcessKeystrokeBatchResult | undefined;
+
+        for (let i = 0; i < allFinalizationsToRetry.length; i += 1) {
+          const item = allFinalizationsToRetry[i];
+          try {
+            retriedResult = await processBatchRef.current({
+              sessionKey: item.sessionKey,
+              context: item.context,
+              events: item.events,
+              finalizeSession: item.finalizeSession,
+            });
+          } catch (caught) {
+            const remaining = allFinalizationsToRetry.slice(i);
+            failedFinalizationsRef.current = [...remaining, ...failedFinalizationsRef.current].slice(-8);
+            const message =
+              typeof caught === "string"
+                ? caught
+                : caught instanceof Error
+                  ? caught.message
+                  : "Failed to sync keystroke analytics.";
+            onErrorRef.current?.(message);
+            retriedResult = undefined;
+            break;
+          }
         }
-        const combinedEvents = retryEvents.length > 0 ? [...retryEvents, ...capturedEvents] : capturedEvents;
+
+        if (!shouldFlushCurrent || !capturedSessionKey) {
+          return retriedResult;
+        }
+
+        const inQueueRetryEvents = failedPrefixesRef.current.get(capturedSessionKey) ?? [];
+        if (inQueueRetryEvents.length > 0) {
+          failedPrefixesRef.current.delete(capturedSessionKey);
+        }
+        const combinedEvents =
+          enqueueRetryEvents.length > 0 || inQueueRetryEvents.length > 0
+            ? [...enqueueRetryEvents, ...inQueueRetryEvents, ...capturedEvents]
+            : capturedEvents;
+
         try {
           return await processBatchRef.current({
             sessionKey: capturedSessionKey,
@@ -302,11 +370,25 @@ export function useBufferedKeystrokeTransport({
             finalizeSession,
           });
         } catch (caught) {
-          if (combinedEvents.length > 0 && !finalizeSession) {
-            failedPrefixRef.current = {
+          if (finalizeSession) {
+            failedFinalizationsRef.current.push({
               sessionKey: capturedSessionKey,
               events: combinedEvents,
-            };
+              context: capturedContext,
+              finalizeSession,
+            });
+            if (failedFinalizationsRef.current.length > 8) {
+              failedFinalizationsRef.current.shift();
+            }
+          } else if (combinedEvents.length > 0) {
+            const existing = failedPrefixesRef.current.get(capturedSessionKey) ?? [];
+            failedPrefixesRef.current.set(capturedSessionKey, [...existing, ...combinedEvents]);
+            if (failedPrefixesRef.current.size > 8) {
+              const oldestKey = failedPrefixesRef.current.keys().next().value;
+              if (oldestKey !== undefined) {
+                failedPrefixesRef.current.delete(oldestKey);
+              }
+            }
           }
           const message =
             typeof caught === "string"

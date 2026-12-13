@@ -21,13 +21,18 @@ import {
 function createMockCanvas() {
   const calls: string[] = [];
   const texts: string[] = [];
+  const fills: Array<{ text: string; fillStyle: string }> = [];
   const gradient = { addColorStop: () => undefined };
+  let lastFillStyle = "";
   const ctx: Record<string, unknown> = {
     measureText: (text: string) => ({ width: Array.from(text).length * 10 }),
     createLinearGradient: () => gradient,
     createRadialGradient: () => gradient,
     fillText: (text: string) => {
       texts.push(text);
+    },
+    fill: () => {
+      lastFillStyle = String(proxy.fillStyle ?? "");
     },
     letterSpacing: "0px",
   };
@@ -43,8 +48,12 @@ function createMockCanvas() {
       return true;
     },
   });
+  ctx.fillText = (text: string) => {
+    texts.push(text);
+    fills.push({ text, fillStyle: lastFillStyle });
+  };
   const canvas = { width: 0, height: 0, getContext: () => proxy } as unknown as HTMLCanvasElement;
-  return { canvas, calls, texts };
+  return { canvas, calls, texts, fills };
 }
 
 const measurer = { measureText: (t: string) => ({ width: Array.from(t).length * 10 }) as TextMetrics };
@@ -183,6 +192,48 @@ describe("renderShareCard", () => {
     });
     expect(noBio.texts.join(" ")).not.toContain("truth universally");
     expect(noBio.texts).toContain("quickbrownfox");
+  });
+
+  it("aggregates mixed-case keyAccuracies in the passport heatmap instead of overwriting", () => {
+    const basePassport = samplePayloads[4];
+    if (basePassport.kind !== "passport") throw new Error("Expected passport payload");
+
+    // "a" (100% over 10) + "A" (85% over 10) => aggregated 92.5% (mid-point between danger and success).
+    // "s" (92.5% aggregated directly: 185/200) must produce the exact same keycap fill as "a" + "A".
+    const mixed = createMockCanvas();
+    renderShareCard(
+      mixed.canvas,
+      {
+        ...basePassport,
+        heatmap: [
+          { key: "a", correct: 10, total: 10 },
+          { key: "A", correct: 8, total: 10 },
+          { key: "s", correct: 18, total: 20 },
+        ],
+      },
+      { theme: themeMap["frosted-glass"], options: defaultShareOptions },
+    );
+
+    const aFill = mixed.fills.find((f) => f.text === "a")?.fillStyle;
+    const sFill = mixed.fills.find((f) => f.text === "s")?.fillStyle;
+    expect(aFill).toBeTruthy();
+    expect(aFill).toBe(sFill);
+
+    // Confirm it did not overwrite with 100% ("a" alone) or 80% ("A" alone)
+    const pure100 = createMockCanvas();
+    renderShareCard(
+      pure100.canvas,
+      { ...basePassport, heatmap: [{ key: "a", correct: 10, total: 10 }] },
+      { theme: themeMap["frosted-glass"], options: defaultShareOptions },
+    );
+    const pure80 = createMockCanvas();
+    renderShareCard(
+      pure80.canvas,
+      { ...basePassport, heatmap: [{ key: "a", correct: 8, total: 10 }] },
+      { theme: themeMap["frosted-glass"], options: defaultShareOptions },
+    );
+    expect(aFill).not.toBe(pure100.fills.find((f) => f.text === "a")?.fillStyle);
+    expect(aFill).not.toBe(pure80.fills.find((f) => f.text === "a")?.fillStyle);
   });
 });
 

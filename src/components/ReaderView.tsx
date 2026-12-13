@@ -1307,9 +1307,9 @@ export function ReaderView({
   useEffect(() => {
     if (interactionMode !== "read") {
       const target = spreadForIndex(currentCursorIndex(snapshot, tokens));
-      if (target !== typingPageIndex) setTypingPageIndex(target);
+      setTypingPageIndex((current) => (current === target ? current : target));
     }
-  }, [interactionMode, snapshot, spreadForIndex, tokens, typingPageIndex]);
+  }, [interactionMode, snapshot, spreadForIndex, tokens]);
 
   const navigate = useCallback(
     async (action: () => void) => {
@@ -1777,7 +1777,7 @@ export function ReaderView({
         {/* Floating Caps Lock & Pause Indicators */}
         <div className="pointer-events-none absolute inset-x-0 top-[68px] z-30 flex flex-col items-center gap-2">
           {interactionMode !== "read" && capsLockOn && (
-            <div className="typing-caps-lock pointer-events-auto inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/20 px-4 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-xl animate-fade-in">
+            <div className="typing-caps-lock pointer-events-auto inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-xl animate-fade-in">
               <CapsLockIcon size={14} />
               <span>Caps Lock is ON</span>
             </div>

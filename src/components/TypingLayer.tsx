@@ -92,8 +92,7 @@ export function TypingLayer({
     const current = snapshot.currentWordIndex;
     return Math.max(0, current - Math.floor(WINDOW_SIZE / 2));
   });
-  const preShiftRelativeTop = useRef<number | null>(null);
-  const lastOffsetTop = useRef<number | null>(null);
+  const prevWindowStartRef = useRef(windowStart);
   const lastWordIndex = useRef<number>(-1);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
@@ -117,10 +116,6 @@ export function TypingLayer({
     if (current < windowStart + BUFFER || current > windowStart + WINDOW_SIZE - BUFFER) {
       const newStart = Math.max(0, current - Math.floor(WINDOW_SIZE / 2));
       if (Math.abs(newStart - windowStart) > 15) {
-        // Capture position before shift for anchoring
-        if (currentWordRef.current) {
-          preShiftRelativeTop.current = currentWordRef.current.getBoundingClientRect().top;
-        }
         setWindowStart(newStart);
       }
     }
@@ -235,6 +230,9 @@ export function TypingLayer({
       prevIdxRef.current = snapshot.currentWordIndex;
       isJumpingRef.current = isJumping;
 
+      const isWindowShift = windowStart !== prevWindowStartRef.current;
+      prevWindowStartRef.current = windowStart;
+
       // Compute Typewriter Layout Transform without triggering reflows
       if (!noScroll && !visibleRange && interactionMode !== "read" && parentHeightRef.current > 0) {
         const rawTargetY = (parentHeightRef.current / 2) - newTop - (newHeight / 2);
@@ -245,12 +243,12 @@ export function TypingLayer({
 
         // Only update DOM if the target actually changed to prevent compositor thrashing
         if (typewriterOffsetRef.current !== targetY) {
-          containerRef.current.style.transform = `translate3d(0, ${targetY}px, 0)`;
-          if (isManualJump) {
+          if (isManualJump || isWindowShift) {
             containerRef.current.style.transition = "none";
           } else {
             containerRef.current.style.transition = "transform 300ms cubic-bezier(0.25, 1, 0.5, 1)";
           }
+          containerRef.current.style.transform = `translate3d(0, ${targetY}px, 0)`;
           typewriterOffsetRef.current = targetY;
         }
         lastWordIndex.current = snapshot.currentWordIndex;

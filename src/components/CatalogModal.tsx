@@ -151,10 +151,15 @@ export function CatalogModal({
 
   const libraryMatch = selectedBook && findLibraryBookMatch(selectedBook, libraryBooks);
 
+  const handleClose = useCallback(() => {
+    setSelectedBook(null);
+    onClose();
+  }, [onClose]);
+
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
       ariaLabelledBy="free-classics-title"
       panelClassName="flex h-[min(860px,88vh)] w-full max-w-[1140px] flex-col overflow-hidden p-0"
     >
@@ -186,7 +191,7 @@ export function CatalogModal({
             )}
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               aria-label="Close catalog"
               className="inline-flex h-9 w-9 items-center justify-center rounded-full p-2 text-[var(--text-muted)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--text)]"
             >
@@ -428,7 +433,7 @@ export function CatalogModal({
             {formatCatalogWordCount(selectedBook.wordCount)} · {selectedBook.chapterCount} chapters · {formatCatalogSize(selectedBook.sizeBytes)}
           </p>
           {libraryMatch ? (
-            <Button className="mt-5 gap-2" onClick={() => { onClose(); onOpenBook(libraryMatch.id); }}>
+            <Button className="mt-5 gap-2" onClick={() => { setSelectedBook(null); onClose(); onOpenBook(libraryMatch.id); }}>
               <BookOpenIcon size={15} /> Open
             </Button>
           ) : (

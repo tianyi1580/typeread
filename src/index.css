@@ -607,7 +607,7 @@ textarea {
   box-shadow: var(--paper-edge);
 }
 
-[data-theme="e-paper"] .typing-caps-lock {
+.typing-caps-lock {
   color: var(--text);
   background-color: var(--panel-popout);
   border-color: var(--accent);
@@ -1080,9 +1080,11 @@ html[data-effects="off"] .satin-wisp {
 }
 .pond-koi-agent {
   position: absolute;
+  left: 0;
+  top: 0;
   aspect-ratio: 32 / 26;
   opacity: 0.92;
-  will-change: left, top, transform;
+  will-change: transform;
 }
 .pond-koi-agent > i {
   position: absolute;
