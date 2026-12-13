@@ -205,7 +205,7 @@ class CuratedSpec:
     source: str = CATALOG_SOURCE
 
 
-# 100 verified worldwide public-domain works (authors & translators died >= 70 years ago / pre-1928)
+# 100 classic works selected for a U.S. audience (authors & translators died >= 70 years ago / pre-1928)
 CURATED_BOOKS: List[CuratedSpec] = [
     # --- Novel (45) ---
     CuratedSpec("pride-and-prejudice", "jane-austen_pride-and-prejudice", "Novel", "Classics", 1813,

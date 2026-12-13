@@ -1,25 +1,36 @@
 <!doctype html>
-<html lang="en" class="dark scroll-smooth">
+<html lang="en" class="scroll-smooth">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TypeRead</title>
+    <title>TypeRead — Read real books by typing through them</title>
     <meta
       name="description"
-      content="Open your own books and type through them as you read, with live speed stats and calming themes for Mac and Windows."
+      content="A desktop app for reading real books by typing through them. Imports EPUB, PDF, Markdown, and text files on macOS and Windows."
     />
-    <meta property="og:title" content="TypeRead" />
+    <meta property="og:title" content="TypeRead — Read real books by typing through them" />
     <meta
       property="og:description"
-      content="Open your own books and type through them as you read. Free on Windows and Homebrew, $5 on the Mac App Store."
+      content="Drop in your own EPUBs and PDFs, or pick from 100 classics built into the app. Free & open-source for macOS and Windows."
     />
     <meta property="og:type" content="website" />
-    <meta name="theme-color" content="#09090b" />
+    <meta property="og:image" content="./og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="TypeRead open-book reading and typing spread" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="TypeRead — Read real books by typing through them" />
+    <meta
+      name="twitter:description"
+      content="Drop in your own EPUBs and PDFs, or pick from 100 classics built into the app. Free & open-source for macOS and Windows."
+    />
+    <meta name="twitter:image" content="./og-image.png" />
+    <meta name="theme-color" content="#e7dfd0" />
     <link rel="icon" type="image/svg+xml" href="./app-icon.svg" />
     <link rel="icon" type="image/png" href="./app-icon.png" />
     <link rel="apple-touch-icon" href="./app-icon.png" />
   </head>
-  <body class="bg-[#09090b] text-[#f4f4f5] antialiased selection:bg-[#8aadf4]/30 selection:text-white">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

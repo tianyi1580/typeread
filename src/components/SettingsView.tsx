@@ -569,14 +569,14 @@ export function SettingsView({
               )}
               <StorageCard
                 title="Export Backup"
-                description="Save a complete copy of your books, progress, and typing analytics."
+                description="Save library records, settings, progress, and typing analytics. Back up book files and covers separately."
                 actionLabel="Export Database"
                 disabled={!desktopReady}
                 onAction={onExportDatabase}
               />
               <StorageCard
                 title="Import Backup"
-                description="Restore your library and stats from a previously exported SQLite file."
+                description="Replace the current database with a TypeRead backup. Book files and covers must still exist at their original paths."
                 actionLabel="Import Database"
                 disabled={!desktopReady}
                 onAction={onImportDatabase}

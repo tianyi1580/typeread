@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && node website/scripts/build-notices.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 1420",
     "lint": "tsc --noEmit",
     "test": "vitest run",
@@ -22,9 +22,9 @@
     "@fontsource-variable/lexend": "^5.3.0",
     "@fontsource-variable/pixelify-sans": "^5.3.1",
     "@fontsource/atkinson-hyperlegible": "^5.3.0",
-    "@tauri-apps/api": "~2.12.5",
+    "@tauri-apps/api": "~2.13.0",
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
-    "@tauri-apps/plugin-opener": "^2.5.3",
+    "@tauri-apps/plugin-opener": "~2.7.0",
     "canvas-confetti": "^1.9.4",
     "clsx": "^2.1.1",
     "framer-motion": "^12.38.0",
@@ -47,6 +47,6 @@
     "tailwindcss": "^3.4.16",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
-    "vitest": "^3.2.7"
+    "vitest": "^5.1.2"
   }
 }

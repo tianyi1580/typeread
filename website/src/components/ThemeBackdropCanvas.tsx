@@ -34,12 +34,14 @@ export function ThemeBackdropCanvas({
     let rafId = 0;
     let width = 0;
     let height = 0;
+    let isVisible = true;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      width = Math.max(1, rect.width);
-      height = Math.max(1, rect.height);
+      width = rect.width;
+      height = rect.height;
+      if (width <= 0 || height <= 0) return;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -48,6 +50,19 @@ export function ThemeBackdropCanvas({
     resize();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     ro?.observe(canvas);
+
+    const io =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(
+            ([entry]) => {
+              isVisible = Boolean(entry?.isIntersecting);
+            },
+            { rootMargin: "120px" },
+          )
+        : null;
+    io?.observe(canvas);
+
+    const shouldSkipFrame = () => document.hidden || !isVisible || width <= 0 || height <= 0;
 
     const density = subtle ? 0.42 : 1;
 
@@ -83,6 +98,11 @@ export function ThemeBackdropCanvas({
 
       let last = performance.now();
       const renderRain = (now: number) => {
+        if (shouldSkipFrame()) {
+          last = now;
+          rafId = window.requestAnimationFrame(renderRain);
+          return;
+        }
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
         ctx.clearRect(0, 0, width, height);
@@ -134,6 +154,7 @@ export function ThemeBackdropCanvas({
       return () => {
         window.cancelAnimationFrame(rafId);
         ro?.disconnect();
+        io?.disconnect();
       };
     }
 
@@ -216,6 +237,11 @@ export function ThemeBackdropCanvas({
 
       let last = performance.now();
       const renderSnow = (now: number) => {
+        if (shouldSkipFrame()) {
+          last = now;
+          rafId = window.requestAnimationFrame(renderSnow);
+          return;
+        }
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
         ctx.clearRect(0, 0, width, height);
@@ -250,6 +276,7 @@ export function ThemeBackdropCanvas({
       return () => {
         window.cancelAnimationFrame(rafId);
         ro?.disconnect();
+        io?.disconnect();
       };
     }
 
@@ -276,6 +303,11 @@ export function ThemeBackdropCanvas({
 
       let last = performance.now();
       const renderNebula = (now: number) => {
+        if (shouldSkipFrame()) {
+          last = now;
+          rafId = window.requestAnimationFrame(renderNebula);
+          return;
+        }
         const dt = Math.min(0.05, (now - last) / 1000);
         const t = now / 1000;
         last = now;
@@ -315,6 +347,7 @@ export function ThemeBackdropCanvas({
       return () => {
         window.cancelAnimationFrame(rafId);
         ro?.disconnect();
+        io?.disconnect();
       };
     }
 
@@ -369,6 +402,11 @@ export function ThemeBackdropCanvas({
 
     let last = performance.now();
     const renderHearts = (now: number) => {
+      if (shouldSkipFrame()) {
+        last = now;
+        rafId = window.requestAnimationFrame(renderHearts);
+        return;
+      }
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       ctx.clearRect(0, 0, width, height);
@@ -401,6 +439,7 @@ export function ThemeBackdropCanvas({
     return () => {
       window.cancelAnimationFrame(rafId);
       ro?.disconnect();
+      io?.disconnect();
     };
   }, [mode, subtle, prefersReducedMotion]);
 

@@ -1,0 +1,6 @@
+# Only upload the website/ directory when deploying from the repo root
+*
+!website
+!website/**
+website/node_modules
+website/dist

@@ -1,6 +1,6 @@
 # TypeRead Free Classics Catalog
 
-This directory hosts TypeRead's curated collection of **100 verified worldwide public-domain EPUBs** (authors and translators deceased >= 70 years ago / pre-1928 works) across six literary forms:
+This directory hosts TypeRead's curated collection of **100 classic EPUBs selected for a U.S. audience** (authors and translators deceased >= 70 years ago / pre-1928 works) across six literary forms:
 
 - **Novel** (45)
 - **Short Stories** (13)

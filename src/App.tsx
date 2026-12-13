@@ -948,7 +948,7 @@ export default function App() {
   async function handleExportDatabase() {
     try {
       setBusyAction("Exporting database…");
-      await api.exportDatabase();
+      if (!(await api.exportDatabase())) return;
       pushToast({ variant: "success", title: "Database backup exported" });
     } catch (caught) {
       reportError(caught instanceof Error ? caught.message : "Failed to export the database.");
@@ -960,7 +960,7 @@ export default function App() {
   async function handleImportDatabase() {
     try {
       setBusyAction("Importing database…");
-      await api.importDatabase();
+      if (!(await api.importDatabase())) return;
       setCatalogOpen(false);
       downloadingCatalogRef.current.clear();
       setDownloadingCatalogIds({});
@@ -1453,7 +1453,7 @@ function WindowShell({
               type="button"
               onClick={onOpenCommandPalette}
               aria-label="Command Palette"
-              title="Command Palette (⌘K)"
+              title="Command Palette (Ctrl+K / ⌘K)"
               className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_78%,transparent)] px-3 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)]"
             >
               <CommandIcon size={13} />

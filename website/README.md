@@ -28,7 +28,7 @@ The page fetches the latest macOS (`.dmg`) and Windows (`.exe`/`.msi`) installer
 Distribution settings live in `src/config/releases.ts`:
 
 - `appStore.enabled` & `appStore.url`: Flip to `true` and add the Mac App Store URL once published to replace the "Coming soon" badge.
-- `macosNotarized`: Flip to `true` once macOS `.dmg` builds are Apple-notarized to hide the Terminal `xattr` note on direct `.dmg` downloads.
+- `macosNotarized`: Flip to `true` once macOS `.dmg` builds are Apple-notarized to hide the notarization notice on direct `.dmg` downloads.
 - `windowsSigned`: Flip to `true` if Windows code signing is added to hide the SmartScreen note.
 
 ## Deploying on Vercel

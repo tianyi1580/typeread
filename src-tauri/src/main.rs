@@ -425,30 +425,30 @@ async fn save_share_image(image_base64: String, default_name: String) -> Result<
 }
 
 #[tauri::command]
-async fn export_database(state: tauri::State<'_, AppState>) -> Result<(), String> {
+async fn export_database(state: tauri::State<'_, AppState>) -> Result<bool, String> {
     let Some(path) = rfd::FileDialog::new()
         .add_filter("SQLite", &["sqlite", "db"])
         .set_file_name("typeread-backup.sqlite")
         .save_file()
     else {
-        return Ok(());
+        return Ok(false);
     };
 
     let state_inner = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        state_inner.db.export_to(&path).map_err(to_message)
+        state_inner.db.export_to(&path).map(|()| true).map_err(to_message)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn import_database(state: tauri::State<'_, AppState>) -> Result<(), String> {
+async fn import_database(state: tauri::State<'_, AppState>) -> Result<bool, String> {
     let Some(path) = rfd::FileDialog::new()
         .add_filter("SQLite", &["sqlite", "db"])
         .pick_file()
     else {
-        return Ok(());
+        return Ok(false);
     };
 
     let state_inner = state.inner().clone();
@@ -472,7 +472,7 @@ async fn import_database(state: tauri::State<'_, AppState>) -> Result<(), String
         .await
         .map_err(|e| e.to_string())?;
 
-    Ok(())
+    Ok(true)
 }
 
 #[tauri::command]
@@ -863,7 +863,6 @@ async fn set_window_vibrancy(
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {

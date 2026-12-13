@@ -77,11 +77,6 @@ cask "typeread" do
 
   app "TypeRead.app"
 
-  # Bypasses the "damaged" warning by removing the quarantine flag after install
-  postflight do
-    system_command "xattr", args: ["-rd", "com.apple.quarantine", "#{appdir}/TypeRead.app"]
-  end
-
   zap trash: [
     "~/Library/Application Support/com.tianyima.typeread",
     "~/Library/Caches/com.tianyima.typeread",

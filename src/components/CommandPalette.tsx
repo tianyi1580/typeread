@@ -492,7 +492,7 @@ export function CommandPalette({
 
         <div className="flex items-center justify-between border-t border-[var(--border)] px-5 py-2.5 text-[11px] text-[var(--text-muted)]">
           <span>↑↓ to navigate · ↵ to select</span>
-          <span>⌘K anywhere</span>
+          <span>Ctrl+K / ⌘K</span>
         </div>
       </div>
     </Modal>

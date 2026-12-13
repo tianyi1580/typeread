@@ -1728,7 +1728,7 @@ export function ReaderView({
                   <button
                     type="button"
                     onClick={onOpenCommandPalette}
-                    title="Command Palette (⌘K)"
+                    title="Command Palette (Ctrl+K / ⌘K)"
                     className="hidden h-9 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)] sm:inline-flex"
                   >
                     <CommandIcon size={13} />

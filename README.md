@@ -7,14 +7,15 @@ Website & downloads: [typeread-iota.vercel.app](https://typeread-iota.vercel.app
 ## Features
 
 - **Local library & starter classics**: Starts with an interactive *Getting Started* guide and four bundled public-domain classics (*The Great Gatsby*, *The Adventures of Sherlock Holmes*, *The Time Machine*, and *Meditations*). Import `.epub`, `.md`, `.txt`, and `.pdf` files via the picker or drag-and-drop with automatic chapter detection, column-aware PDF layout extraction, custom titles, pinning, custom cropped covers, and local SQLite persistence.
-- **Free Classics Catalog**: Browse and download 100 curated worldwide public-domain EPUBs directly inside TypeRead with SHA-256 verification and filtering by literary form, genre, length, and search.
+- **Free Classics Catalog**: Browse and download 100 curated classic EPUBs directly inside TypeRead with SHA-256 verification and filtering by literary form, genre, length, and search.
 - **Forgiving typing engine**:
   - Loose typing with word anchors so mistakes highlight without blocking input.
   - Automatic punctuation normalization (maps curly quotes, en/em-dashes, ellipses, and non-breaking spaces to standard ASCII equivalents) plus customizable auto-skipped character presets and custom rules.
   - Spacebar realignment, word-level deletion (`Option`/`Ctrl + Backspace`), and optional `Tab` word skipping.
 - **Reading modes & layouts**: Switch between **Type**, **Read**, and **Versus** (race a configurable CPM pace bot) in either a **2-Page Spread** or **Infinite Scroll** layout, with independent cursor persistence for reading and typing.
-- **Themes & accessible typography**:
-  - 14 themes, including the matte *E‑Paper* theme, 4 live animated particle backgrounds (*Rainy Window*, *Winter Night*, *Nebula Drift*, *Satin Heart*), *Frosted Glass* window vibrancy, light and dark classics (*Sepia*, *Solarized Light*, *Catppuccin Macchiato*, *Gruvbox Dark*), and level-unlockable themes (*Dracula*, *Rosewood*, *Nord*, *Mocha Blush*).
+- **Themes, sound & accessible typography**:
+  - 15 themes, including the animated *Pixel Cat Café* theme, the matte *E‑Paper* theme, 4 live animated particle backgrounds (*Rainy Window*, *Winter Night*, *Nebula Drift*, *Satin Heart*), *Frosted Glass* window vibrancy, light and dark classics (*Sepia*, *Solarized Light*, *Catppuccin Macchiato*, *Gruvbox Dark*), and level-unlockable themes (*Dracula*, *Rosewood*, *Nord*, *Mocha Blush*).
+  - Bundled mechanical keyboard sound packs (*Topre Purple Hybrid PBT*, *MCHOSE K99*, *Wallhack K-001*) with optional custom keystroke audio imports.
   - Separate typing and reading font selectors include *Georgia* for a book-style serif, alongside *JetBrains Mono*, *Fira Code*, *Geist Mono*, *Atkinson Hyperlegible Mono*, *OpenDyslexic Mono*, *Inter*, *Atkinson Hyperlegible*, *Lexend*, and *OpenDyslexic*.
   - Configurable font size, line height, focus mode, smooth caret, custom success/error colors, and effects intensity (`full`, `subtle`, `off`, plus OS reduced-motion support).
 - **Practice, analytics & sharing**:
@@ -100,7 +101,7 @@ Release links fetch dynamically from GitHub Releases. Mac App Store and code-sig
 
 ## Local Development
 
-Requires [Rust (1.75+)](https://www.rust-lang.org/), [Node.js (v18+)](https://nodejs.org/), and `npm`.
+Requires [current stable Rust](https://www.rust-lang.org/), [Node.js (22.12+ on the 22.x line)](https://nodejs.org/), and `npm`.
 
 ```bash
 git clone https://github.com/tianyi1580/typeread.git
@@ -138,7 +139,7 @@ See [`tests/books/README.md`](tests/books/README.md) for the Typing Lab manual a
 
 ## Versioning
 
-To release a new version:
+Complete the [U.S. launch checklist](RELEASE.md) before tagging a public release. Once the candidate has passed those checks:
 
 ```bash
 npm version <patch|minor|major>

@@ -14,8 +14,26 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
     "core:event:default",
-    "opener:default",
-    "fs:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://standardebooks.org/"
+        },
+        {
+          "url": "https://www.gutenberg.org/"
+        },
+        {
+          "url": "https://openlibrary.org/"
+        },
+        {
+          "url": "https://calibre-ebook.com/"
+        },
+        {
+          "url": "https://cloudconvert.com/"
+        }
+      ]
+    },
     "clipboard-manager:allow-write-image",
     "clipboard-manager:allow-write-text"
   ]

@@ -20,3 +20,5 @@ __pycache__/
 !tests/books/import/Typing Lab Blank.pdf
 /scratch/
 typeread.rb
+.vercel
+.env*

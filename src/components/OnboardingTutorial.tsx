@@ -280,8 +280,8 @@ export function OnboardingTutorial() {
       body: "Import DRM-free EPUB, Markdown, TXT, or PDF files anytime, or drag and drop them anywhere into the window.",
     },
     3: {
-      title: "Practice, Analytics & ⌘K",
-      body: "Switch between Practice tests, key-by-key Heatmaps, and Achievements from the header, or press ⌘K anywhere to jump between views.",
+      title: "Explore TypeRead",
+      body: "Switch between Practice tests, key-by-key Heatmaps, and Achievements from the header, or press Ctrl+K (⌘K on Mac) to jump between views.",
     },
   }[step];
 

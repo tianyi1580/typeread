@@ -72,6 +72,21 @@ jobs:
             console.log(`Verified consistent version ${pkgVersion}`);
           '
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check download site and catalog
+        run: |
+          npm --prefix website ci
+          npm --prefix website audit --audit-level=high
+          npm --prefix website run build
+          python3 scripts/build_catalog.py --verify-only
+
+      - name: Check Rust advisories
+        run: |
+          cargo install --locked cargo-audit --version 0.23.0
+          cargo audit --file src-tauri/Cargo.lock
+
       - name: Create or reuse draft GitHub release
         id: create_release
         uses: actions/github-script@v7
@@ -116,7 +131,7 @@ jobs:
       - name: setup node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: install Rust stable
@@ -127,12 +142,43 @@ jobs:
       - name: install frontend dependencies
         run: npm ci
 
+      - name: Verify release candidate
+        run: |
+          npm audit --audit-level=high
+          npm test
+          npm run build
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.platform == 'macos-latest' && '--target universal-apple-darwin' || '--target x86_64-pc-windows-msvc' }}
+
+      # The action uploads to a draft. Both platform checks must pass before publication.
+      - name: Verify macOS distribution signature and notarization
+        if: matrix.platform == 'macos-latest'
+        run: |
+          app="src-tauri/target/universal-apple-darwin/release/bundle/macos/TypeRead.app"
+          codesign --verify --deep --strict "$app"
+          spctl --assess --type execute --verbose "$app"
+          xcrun stapler validate "$app"
+
+      - name: Verify Windows installer signatures
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $bundle = "src-tauri/target/x86_64-pc-windows-msvc/release/bundle"
+          foreach ($pattern in @("nsis/*-setup.exe", "msi/*.msi")) {
+            $files = @(Get-Item "$bundle/$pattern" -ErrorAction Stop)
+            if (!$files.Count) { throw "Missing installer matching $pattern" }
+            foreach ($file in $files) {
+              if ((Get-AuthenticodeSignature $file.FullName).Status -ne 'Valid') {
+                throw "Invalid Authenticode signature on $($file.Name)"
+              }
+            }
+          }
 
       - name: Generate Homebrew Cask Snippet (macOS only)
         if: matrix.platform == 'macos-latest'
@@ -165,11 +211,6 @@ jobs:
             homepage "https://github.com/tianyi1580/typeread"
 
             app "TypeRead.app"
-
-            # Bypasses the "damaged" warning by removing the quarantine flag after install
-            postflight do
-              system_command "xattr", args: ["-rd", "com.apple.quarantine", "#{appdir}/TypeRead.app"]
-            end
 
             zap trash: [
               "~/Library/Application Support/com.tianyima.typeread",

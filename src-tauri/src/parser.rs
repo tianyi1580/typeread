@@ -1847,7 +1847,7 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
-    use zip::write::FileOptions;
+    use zip::write::SimpleFileOptions;
 
     use super::{chapters_from_text, chunk_text, markdown_to_text, normalize_text, parse_file, fix_separated_words};
 
@@ -2080,7 +2080,7 @@ mod tests {
 
         let file = fs::File::create(&epub_path).expect("create epub");
         let mut zip = zip::ZipWriter::new(file);
-        let options: FileOptions<'_, ()> = FileOptions::default();
+        let options = SimpleFileOptions::default();
 
         zip.start_file("META-INF/container.xml", options)
             .expect("container entry");
@@ -2146,7 +2146,7 @@ mod tests {
 
         let file = fs::File::create(&epub_path).expect("create epub");
         let mut zip = zip::ZipWriter::new(file);
-        let options: FileOptions<'_, ()> = FileOptions::default();
+        let options = SimpleFileOptions::default();
 
         zip.start_file("META-INF/container.xml", options)
             .expect("container entry");
@@ -2388,7 +2388,7 @@ mod tests {
         let epub_path = base.join("01_my_book.epub");
         let file = fs::File::create(&epub_path).expect("create epub");
         let mut zip = zip::ZipWriter::new(file);
-        let options: FileOptions<'_, ()> = FileOptions::default();
+        let options = SimpleFileOptions::default();
 
         zip.start_file("META-INF/container.xml", options)
             .expect("container");
@@ -2493,7 +2493,7 @@ mod tests {
         let long_title = "A".repeat(300);
         let file = fs::File::create(&epub_path).expect("create epub");
         let mut zip = zip::ZipWriter::new(file);
-        let options: FileOptions<'_, ()> = FileOptions::default();
+        let options = SimpleFileOptions::default();
 
         zip.start_file("META-INF/container.xml", options).expect("container");
         zip.write_all(
@@ -2575,7 +2575,7 @@ mod tests {
         let zip_path = base.join("bomb.epub");
         let file = fs::File::create(&zip_path).expect("create zip");
         let mut zip = zip::ZipWriter::new(file);
-        let options: FileOptions<'_, ()> = FileOptions::default()
+        let options = SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
             .large_file(true);
         zip.start_file("OEBPS/huge.xhtml", options).expect("start huge");

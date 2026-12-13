@@ -1,6 +1,6 @@
 /// Bundled public-domain starter books included with every TypeRead download.
 ///
-/// All four texts are in the public domain worldwide:
+/// Source texts and translations for the U.S. edition:
 /// - *The Great Gatsby* — F. Scott Fitzgerald (1925, d. 1940)
 /// - *The Adventures of Sherlock Holmes* — Arthur Conan Doyle (1892, d. 1930)
 /// - *The Time Machine* — H. G. Wells (1895, d. 1946)
