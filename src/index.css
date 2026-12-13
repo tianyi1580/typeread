@@ -1078,30 +1078,26 @@ html[data-effects="off"] .satin-wisp {
   background-size: 400% 100%;
   background-repeat: no-repeat;
 }
-.pond-koi-route {
+.pond-koi-agent {
   position: absolute;
   aspect-ratio: 32 / 26;
-  --walking: 0;
-  --facing: 1;
   opacity: 0.92;
+  will-change: left, top, transform;
 }
-.pond-koi {
-  position: absolute;
-  inset: 0;
-  transform: scaleX(var(--facing));
-}
-.pond-koi > i {
+.pond-koi-agent > i {
   position: absolute;
   inset: 0;
   background-image: var(--route-art);
   background-size: 400% 200%;
   background-repeat: no-repeat;
 }
-.pond-koi-swim { opacity: var(--walking); }
+.pond-koi-swim { opacity: 1; }
 .pond-koi-hover {
-  opacity: calc(1 - var(--walking));
+  opacity: 0;
   background-position-y: bottom;
 }
+.pond-koi-agent[data-state="hover"] .pond-koi-swim { opacity: 0; }
+.pond-koi-agent[data-state="hover"] .pond-koi-hover { opacity: 1; }
 .pond-stage {
   /* Match background-size: cover, including its centered crop on tall screens. */
   position: absolute;
@@ -1110,6 +1106,88 @@ html[data-effects="off"] .satin-wisp {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
+}
+.pond-floating-crumb {
+  position: absolute;
+  width: 2.1%;
+  aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%);
+  background: url("/lily-pond/breadcrumb.png") center / contain no-repeat;
+  image-rendering: pixelated;
+  animation: pond-crumb-bob 1.8s ease-in-out infinite;
+}
+.pond-floating-crumb::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 68%;
+  width: 220%;
+  height: 110%;
+  border: 1px solid rgba(173, 232, 250, 0.55);
+  border-radius: 50% !important;
+  transform: translate(-50%, -50%) scale(0.5);
+  animation: pond-crumb-ring 1.8s ease-out infinite;
+}
+.pond-eat-splash {
+  position: absolute;
+  width: 4.5%;
+  aspect-ratio: 2 / 1;
+  border: 1px solid rgba(210, 245, 255, 0.85);
+  border-radius: 50% !important;
+  transform: translate(-50%, -50%) scale(0.3);
+  pointer-events: none;
+  animation: pond-splash-burst 0.9s ease-out forwards;
+}
+.pond-eat-splash::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 2px;
+  background: #e8fbff;
+  box-shadow: -7px -5px #d4f5ff, 8px -4px #ffefad, 1px -8px #d4f5ff, -5px 4px #a8e4fa, 6px 3px #a8e4fa;
+  transform: translate(-50%, -50%);
+  animation: pond-splash-dots 0.65s ease-out forwards;
+}
+.pond-clay-jar {
+  position: fixed;
+  right: 14px;
+  bottom: 10px;
+  z-index: 20;
+  width: 42px;
+  height: 46px;
+  padding: 0;
+  border: none;
+  background: transparent url("/lily-pond/clay-jar.png") left center / 200% 100% no-repeat;
+  image-rendering: pixelated;
+  box-shadow: none !important;
+  cursor: pointer;
+  opacity: 0.88;
+  transition: transform 140ms steps(2, end), opacity 160ms ease;
+}
+.pond-clay-jar:hover,
+.pond-clay-jar:focus-visible,
+.pond-clay-jar[data-holding="true"] {
+  background-position-x: 100%;
+  opacity: 1;
+  transform: translateY(-2px);
+}
+.pond-clay-jar[data-pop="true"] {
+  transform: translateY(-3px) scale(1.06);
+}
+.pond-cursor-crumb {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 150;
+  width: 22px;
+  height: 22px;
+  margin: -6px 0 0 8px;
+  pointer-events: none;
+  background: url("/lily-pond/breadcrumb.png") center / contain no-repeat;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 2px 2px rgba(8, 26, 40, 0.55));
 }
 .pond-catch-vignette {
   position: absolute;
@@ -1205,17 +1283,14 @@ html[data-effects="off"] .satin-wisp {
   [data-effects="full"] .pond-frog-peek, [data-effects="subtle"] .pond-frog-peek {
     animation: pond-frog-peek var(--frog-cycle) step-end var(--frog-phase) infinite;
   }
-  [data-effects="full"] .pond-koi-route, [data-effects="subtle"] .pond-koi-route {
-    --lap: var(--route-time);
-    animation: cafe-round-trip var(--lap) linear var(--route-phase) infinite,
-      cafe-itinerary var(--lap) step-end var(--route-phase) infinite;
+  :is([data-effects="full"], [data-effects="subtle"]) .pond-koi-agent[data-state="swim"] .pond-koi-swim {
+    animation: cafe-stride 1.25s step-end var(--route-phase) infinite;
   }
-  [data-effects="subtle"] .pond-koi-route { --lap: calc(var(--route-time) * 1.5); }
-  :is([data-effects="full"], [data-effects="subtle"]) .pond-koi-swim {
-    animation: cafe-stride 1.35s step-end var(--route-phase) infinite;
+  .pond-koi-agent[data-state="eager"] .pond-koi-swim {
+    animation: cafe-stride 0.6s step-end var(--route-phase) infinite;
   }
-  :is([data-effects="full"], [data-effects="subtle"]) .pond-koi-hover {
-    animation: cafe-stop 4.4s step-end var(--route-phase) infinite;
+  :is([data-effects="full"], [data-effects="subtle"]) .pond-koi-agent[data-state="hover"] .pond-koi-hover {
+    animation: cafe-stop 2.8s step-end var(--route-phase) infinite;
   }
   [data-effects="full"] .pond-book-cover, [data-effects="subtle"] .pond-book-cover {
     animation: pond-embroidered-blink 16s step-end infinite;
@@ -1342,4 +1417,20 @@ html[data-effects="off"] .satin-wisp {
   31.6% { background-position-x: 71.428571%; }  /* Retract tongue */
   33% { background-position-x: 85.714286%; }    /* Happy chew / sheepish blink */
   38% { background-position-x: 100%; }          /* Settle peacefully */
+}
+@keyframes pond-crumb-bob {
+  0%, 100% { transform: translate(-50%, -50%); }
+  50% { transform: translate(-50%, calc(-50% - 2px)); }
+}
+@keyframes pond-crumb-ring {
+  0% { opacity: 0.65; transform: translate(-50%, -50%) scale(0.45); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.6); }
+}
+@keyframes pond-splash-burst {
+  0% { opacity: 0.85; transform: translate(-50%, -50%) scale(0.35); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.9); }
+}
+@keyframes pond-splash-dots {
+  0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.5); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.45); }
 }

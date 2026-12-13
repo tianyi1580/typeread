@@ -1,4 +1,4 @@
-import { memo, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
 type FrogVariant =
   | "leaf-frog"
@@ -15,6 +15,40 @@ type FrogVariant =
 type FrogBehavior = "idle" | "curious" | "hop" | "peek";
 type KoiStyle = "kohaku" | "sanke" | "gold" | "orange" | "asagi";
 type CatchKind = "dragonfly" | "fly-left" | "fly-right";
+
+interface PondCrumb {
+  id: number;
+  x: number; // 0..480 pond stage coords
+  y: number; // 0..320 pond stage coords
+}
+
+interface EatSplash {
+  id: number;
+  x: number;
+  y: number;
+}
+
+interface KoiConfig {
+  style: KoiStyle;
+  homeX: number;
+  homeY: number;
+  radiusX: number;
+  radiusY: number;
+  size: number;
+  cruiseSpeed: number;
+  initialAngle: number;
+}
+
+interface KoiAgent {
+  x: number;
+  y: number;
+  angle: number;
+  speed: number;
+  targetX: number;
+  targetY: number;
+  pauseTimer: number;
+  mode: "swim" | "hover" | "eager";
+}
 
 // Coordinates are the left edge and paw/water line in source-art pixels (480 × 320).
 type FrogPerch = readonly [
@@ -51,21 +85,13 @@ const catchVignettes: ReadonlyArray<{
   { kind: "fly-left", x: 52, y: 254, duration: 52, phase: 36 },
 ];
 
-// Five colorful koi swimming peacefully along clear open-water channels.
-const koiRoutes: ReadonlyArray<{
-  style: KoiStyle;
-  x: number;
-  y: number;
-  size: number;
-  distance: number;
-  duration: number;
-  phase: number;
-}> = [
-  { style: "kohaku", x: 24, y: 94, size: 29, distance: 84, duration: 50, phase: 6 },
-  { style: "asagi", x: 332, y: 100, size: 27, distance: 92, duration: 56, phase: 19 },
-  { style: "gold", x: 22, y: 230, size: 28, distance: 74, duration: 54, phase: 31 },
-  { style: "sanke", x: 158, y: 256, size: 31, distance: 112, duration: 68, phase: 44 },
-  { style: "orange", x: 344, y: 242, size: 28, distance: 84, duration: 60, phase: 13 },
+// Five colorful koi patrolling clear open-water zones; they eagerly steer toward dropped crumbs.
+const koiConfigs: readonly KoiConfig[] = [
+  { style: "kohaku", homeX: 74, homeY: 94, radiusX: 52, radiusY: 16, size: 29, cruiseSpeed: 13, initialAngle: 0.1 },
+  { style: "asagi", homeX: 386, homeY: 100, radiusX: 56, radiusY: 16, size: 27, cruiseSpeed: 12, initialAngle: Math.PI - 0.15 },
+  { style: "gold", homeX: 66, homeY: 230, radiusX: 46, radiusY: 22, size: 28, cruiseSpeed: 11.5, initialAngle: -0.2 },
+  { style: "sanke", homeX: 224, homeY: 256, radiusX: 74, radiusY: 22, size: 31, cruiseSpeed: 12.5, initialAngle: Math.PI + 0.1 },
+  { style: "orange", homeX: 394, homeY: 242, radiusX: 50, radiusY: 20, size: 28, cruiseSpeed: 13.5, initialAngle: Math.PI - 0.2 },
 ];
 
 // Subtle water-surface ripple rings in calm open blue water.
@@ -83,93 +109,427 @@ const fireflies = [
   { left: "90%", top: "12%", duration: "10.5s", delay: "-8.7s" },
 ] as const;
 
+const POND_WIDTH = 480;
+const POND_HEIGHT = 320;
+const WATER_MIN_X = 16;
+const WATER_MAX_X = 464;
+const WATER_MIN_Y = 74;
+const WATER_MAX_Y = 306;
+const MAX_ACTIVE_CRUMBS = 6;
+const INTERACTIVE_SELECTOR =
+  'button, a, input, textarea, select, [role="dialog"], [role="menu"], [role="menuitem"], [role="option"], [role="button"], [contenteditable="true"]';
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function wrapAngleDiff(target: number, current: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+function pickHomeWaypoint(cfg: KoiConfig): { x: number; y: number } {
+  const theta = Math.random() * Math.PI * 2;
+  const scale = 0.45 + Math.random() * 0.55;
+  return {
+    x: clamp(cfg.homeX + Math.cos(theta) * cfg.radiusX * scale, WATER_MIN_X + 6, WATER_MAX_X - 6),
+    y: clamp(cfg.homeY + Math.sin(theta) * cfg.radiusY * scale, WATER_MIN_Y + 4, WATER_MAX_Y - 6),
+  };
+}
+
+function createInitialKoiAgents(): KoiAgent[] {
+  return koiConfigs.map((cfg, idx) => {
+    const wp = pickHomeWaypoint(cfg);
+    return {
+      x: cfg.homeX + (idx % 2 === 0 ? -12 : 12),
+      y: cfg.homeY,
+      angle: cfg.initialAngle,
+      speed: cfg.cruiseSpeed,
+      targetX: wp.x,
+      targetY: wp.y,
+      pauseTimer: idx === 1 ? 1.4 : 0,
+      mode: idx === 1 ? "hover" : "swim",
+    };
+  });
+}
+
+function readAmbientMotionMode(): "full" | "subtle" | "off" {
+  if (typeof window === "undefined") return "off";
+  if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    return "off";
+  }
+  const attr = document.documentElement.getAttribute("data-effects");
+  if (attr === "off" || attr === "subtle") return attr;
+  return "full";
+}
+
 export const LilyPondScene = memo(function LilyPondScene() {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const jarRef = useRef<HTMLButtonElement>(null);
+  const cursorCrumbRef = useRef<HTMLElement>(null);
+  const koiElementRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const koiAgentsRef = useRef<KoiAgent[]>(createInitialKoiAgents());
+  const crumbsRef = useRef<PondCrumb[]>([]);
+  const nextIdRef = useRef(1);
+  const pointerPosRef = useRef<{ x: number; y: number }>({ x: -100, y: -100 });
+
+  const [holdingCrumb, setHoldingCrumb] = useState(false);
+  const [crumbs, setCrumbs] = useState<PondCrumb[]>([]);
+  const [splashes, setSplashes] = useState<EatSplash[]>([]);
+  const [jarPopping, setJarPopping] = useState(false);
+
+  const syncKoiDom = useCallback((index: number, agent: KoiAgent) => {
+    const el = koiElementRefs.current[index];
+    if (!el) return;
+    el.style.left = `${(100 * agent.x) / POND_WIDTH}%`;
+    el.style.top = `${(100 * agent.y) / POND_HEIGHT}%`;
+    // Koi sprites face left (π), so adding π aligns snout with movement heading.
+    el.style.transform = `translate(-50%, -50%) rotate(${(agent.angle + Math.PI).toFixed(3)}rad)`;
+    if (el.dataset.state !== agent.mode) {
+      el.dataset.state = agent.mode;
+    }
+  }, []);
+
+  const spawnSplash = useCallback((x: number, y: number) => {
+    const id = nextIdRef.current++;
+    setSplashes((prev) => [...prev, { id, x, y }]);
+    window.setTimeout(() => {
+      setSplashes((prev) => prev.filter((item) => item.id !== id));
+    }, 950);
+  }, []);
+
+  const dropCrumbAtClientPoint = useCallback((clientX: number, clientY: number) => {
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const pondX = clamp(((clientX - rect.left) / rect.width) * POND_WIDTH, WATER_MIN_X, WATER_MAX_X);
+    const pondY = clamp(((clientY - rect.top) / rect.height) * POND_HEIGHT, WATER_MIN_Y, WATER_MAX_Y);
+
+    const crumb: PondCrumb = { id: nextIdRef.current++, x: pondX, y: pondY };
+    const nextCrumbs = [...crumbsRef.current.slice(-(MAX_ACTIVE_CRUMBS - 1)), crumb];
+    crumbsRef.current = nextCrumbs;
+    setCrumbs(nextCrumbs);
+    spawnSplash(pondX, pondY);
+  }, [spawnSplash]);
+
+  // Smooth rAF koi steering & breadcrumb-eating loop (updates DOM transforms directly, 0 React renders/frame).
+  useEffect(() => {
+    koiAgentsRef.current.forEach((agent, idx) => syncKoiDom(idx, agent));
+
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const motionMode = readAmbientMotionMode();
+      const activeCrumbs = crumbsRef.current;
+      const hasCrumbs = activeCrumbs.length > 0;
+
+      // Stay completely still when ambient effects are off and no crumbs are waiting to be eaten.
+      if (motionMode !== "off" || hasCrumbs) {
+        const speedScale = motionMode === "subtle" ? 0.68 : 1;
+        const eatenIds = new Set<number>();
+
+        for (let i = 0; i < koiAgentsRef.current.length; i++) {
+          const agent = koiAgentsRef.current[i];
+          const cfg = koiConfigs[i];
+
+          // Find nearest uneaten breadcrumb in the pond.
+          let targetCrumb: PondCrumb | null = null;
+          let nearestDist = Infinity;
+          for (let c = 0; c < activeCrumbs.length; c++) {
+            const crumb = activeCrumbs[c];
+            if (eatenIds.has(crumb.id)) continue;
+            const d = Math.hypot(crumb.x - agent.x, crumb.y - agent.y);
+            if (d < nearestDist) {
+              nearestDist = d;
+              targetCrumb = crumb;
+            }
+          }
+
+          if (targetCrumb) {
+            // Wake immediately and swim gracefully toward the breadcrumb!
+            agent.pauseTimer = 0;
+            const desiredAngle = Math.atan2(targetCrumb.y - agent.y, targetCrumb.x - agent.x);
+            const diff = wrapAngleDiff(desiredAngle, agent.angle);
+            const maxTurn = 4.2 * dt;
+            agent.angle += clamp(diff, -maxTurn, maxTurn);
+
+            const targetSpeed = nearestDist < 28 ? 26 : 40 + (i % 3) * 4;
+            agent.speed += (targetSpeed - agent.speed) * Math.min(1, dt * 4.5);
+
+            // Snout sits slightly ahead of the koi center (~8 pond px).
+            const snoutX = agent.x + Math.cos(agent.angle) * 8;
+            const snoutY = agent.y + Math.sin(agent.angle) * 8;
+            const snoutDist = Math.hypot(targetCrumb.x - snoutX, targetCrumb.y - snoutY);
+
+            if (snoutDist < 8.5 || nearestDist < 10) {
+              eatenIds.add(targetCrumb.id);
+              agent.pauseTimer = 1.9;
+              agent.speed = 3;
+              agent.mode = "hover";
+              const nextWp = pickHomeWaypoint(cfg);
+              agent.targetX = nextWp.x;
+              agent.targetY = nextWp.y;
+              spawnSplash(targetCrumb.x, targetCrumb.y);
+            } else {
+              agent.x = clamp(agent.x + Math.cos(agent.angle) * agent.speed * dt, WATER_MIN_X, WATER_MAX_X);
+              agent.y = clamp(agent.y + Math.sin(agent.angle) * agent.speed * dt, WATER_MIN_Y, WATER_MAX_Y);
+              agent.mode = "eager";
+            }
+          } else if (motionMode !== "off") {
+            // Calm meandering home-zone cruising with occasional gentle hover pauses.
+            if (agent.pauseTimer > 0) {
+              agent.pauseTimer -= dt;
+              agent.speed += (1.2 - agent.speed) * Math.min(1, dt * 3);
+              agent.x = clamp(agent.x + Math.cos(agent.angle) * agent.speed * dt * 0.4, WATER_MIN_X, WATER_MAX_X);
+              agent.y = clamp(agent.y + Math.sin(agent.angle) * agent.speed * dt * 0.4, WATER_MIN_Y, WATER_MAX_Y);
+              agent.mode = "hover";
+            } else {
+              const dx = agent.targetX - agent.x;
+              const dy = agent.targetY - agent.y;
+              const dist = Math.hypot(dx, dy);
+
+              if (dist < 10) {
+                const nextWp = pickHomeWaypoint(cfg);
+                agent.targetX = nextWp.x;
+                agent.targetY = nextWp.y;
+                if (Math.random() < 0.42) {
+                  agent.pauseTimer = 2.2 + Math.random() * 2.4;
+                }
+              } else {
+                const desiredAngle = Math.atan2(dy, dx);
+                const diff = wrapAngleDiff(desiredAngle, agent.angle);
+                const maxTurn = 1.35 * speedScale * dt;
+                agent.angle += clamp(diff, -maxTurn, maxTurn);
+                const cruise = cfg.cruiseSpeed * speedScale;
+                agent.speed += (cruise - agent.speed) * Math.min(1, dt * 2.5);
+                agent.x = clamp(agent.x + Math.cos(agent.angle) * agent.speed * dt, WATER_MIN_X, WATER_MAX_X);
+                agent.y = clamp(agent.y + Math.sin(agent.angle) * agent.speed * dt, WATER_MIN_Y, WATER_MAX_Y);
+                agent.mode = "swim";
+              }
+            }
+          }
+
+          syncKoiDom(i, agent);
+        }
+
+        if (eatenIds.size > 0) {
+          const remaining = activeCrumbs.filter((crumb) => !eatenIds.has(crumb.id));
+          crumbsRef.current = remaining;
+          setCrumbs(remaining);
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [spawnSplash, syncKoiDom]);
+
+  // While holding a breadcrumb, track the cursor and drop it into the pond on click.
+  useEffect(() => {
+    if (!holdingCrumb) return;
+
+    const updateCursorEl = (x: number, y: number) => {
+      pointerPosRef.current = { x, y };
+      if (cursorCrumbRef.current) {
+        cursorCrumbRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      }
+    };
+    updateCursorEl(pointerPosRef.current.x, pointerPosRef.current.y);
+
+    const onPointerMove = (event: PointerEvent) => {
+      updateCursorEl(event.clientX, event.clientY);
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button === 2) {
+        setHoldingCrumb(false);
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (jarRef.current && target && jarRef.current.contains(target)) {
+        return; // Let the clay jar click handler toggle holding state.
+      }
+      if (target?.closest(INTERACTIVE_SELECTOR)) {
+        // Clicking an app button, link, input, or modal puts the crumb away cleanly.
+        setHoldingCrumb(false);
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      dropCrumbAtClientPoint(event.clientX, event.clientY);
+      setHoldingCrumb(false);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setHoldingCrumb(false);
+      }
+    };
+
+    const onContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      setHoldingCrumb(false);
+    };
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerdown", onPointerDown, { capture: true });
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerdown", onPointerDown, { capture: true });
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("contextmenu", onContextMenu);
+    };
+  }, [dropCrumbAtClientPoint, holdingCrumb]);
+
+  const handleJarClick = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    pointerPosRef.current = { x: event.clientX, y: event.clientY };
+    setHoldingCrumb((prev) => !prev);
+    setJarPopping(true);
+    window.setTimeout(() => setJarPopping(false), 260);
+  }, []);
+
   return (
-    <div aria-hidden="true" className="lily-pond-scene">
-      <div className="pond-stage">
-        {ripples.map((r, index) => (
-          <i
-            key={index}
-            className="pond-ripple"
-            style={
-              {
-                left: r.left,
-                top: r.top,
-                "--ripple-time": r.duration,
-                "--ripple-delay": r.delay,
-              } as CSSProperties
-            }
-          />
-        ))}
-        {koiRoutes.map(({ style, x, y, size, distance, duration, phase }) => (
-          <div
-            key={style}
-            className="pond-koi-route"
-            style={
-              {
-                left: `${(100 * x) / 480}%`,
-                bottom: `${(100 * (320 - y)) / 320}%`,
-                width: `${(100 * size) / 480}%`,
-                "--route-end": `${(100 * distance) / size}%`,
-                "--route-stop": `${(50 * distance) / size}%`,
-                "--route-time": `${duration}s`,
-                "--route-phase": `-${phase}s`,
-                "--route-art": `url("/lily-pond/koi-${style}-route.png")`,
-              } as CSSProperties
-            }
-          >
-            <i className="pond-koi">
+    <>
+      <div aria-hidden="true" className="lily-pond-scene">
+        <div ref={stageRef} className="pond-stage">
+          {ripples.map((r, index) => (
+            <i
+              key={index}
+              className="pond-ripple"
+              style={
+                {
+                  left: r.left,
+                  top: r.top,
+                  "--ripple-time": r.duration,
+                  "--ripple-delay": r.delay,
+                } as CSSProperties
+              }
+            />
+          ))}
+          {koiConfigs.map((cfg, index) => (
+            <div
+              key={cfg.style}
+              ref={(el) => {
+                koiElementRefs.current[index] = el;
+              }}
+              className="pond-koi-agent"
+              data-state="swim"
+              style={
+                {
+                  width: `${(100 * cfg.size) / POND_WIDTH}%`,
+                  "--route-art": `url("/lily-pond/koi-${cfg.style}-route.png")`,
+                  "--route-phase": `-${(index * 0.37).toFixed(2)}s`,
+                } as CSSProperties
+              }
+            >
               <i className="pond-koi-swim" />
               <i className="pond-koi-hover" />
-            </i>
-          </div>
-        ))}
-        {pondFrogs.map(([variant, x, paws, size, behavior, cycle], index) => (
-          <i
-            key={`${variant}-${index}`}
-            className={`pond-frog pond-frog-${behavior}`}
-            style={
-              {
-                left: `${(100 * x) / 480}%`,
-                bottom: `${(100 * (320 - paws)) / 320}%`,
-                width: `${(100 * size) / 480}%`,
-                backgroundImage: `url("/lily-pond/${variant}.png")`,
-                "--frog-cycle": `${cycle}s`,
-                "--frog-phase": `-${(index * 2.37).toFixed(2)}s`,
-              } as CSSProperties
-            }
-          />
-        ))}
-        {catchVignettes.map(({ kind, x, y, duration, phase }) => (
-          <div
-            key={kind}
-            className="pond-catch-vignette"
-            style={
-              {
-                left: `${(100 * x) / 480}%`,
-                top: `${(100 * y) / 320}%`,
-                backgroundImage: `url("/lily-pond/frog-catch-${kind}.png")`,
-                "--catch-time": `${duration}s`,
-                "--catch-phase": `-${phase}s`,
-              } as CSSProperties
-            }
-          />
-        ))}
-        {fireflies.map((ff, index) => (
-          <i
-            key={index}
-            className="pond-firefly"
-            style={
-              {
-                left: ff.left,
-                top: ff.top,
-                "--ff-time": ff.duration,
-                "--ff-delay": ff.delay,
-              } as CSSProperties
-            }
-          />
-        ))}
+            </div>
+          ))}
+          {crumbs.map((crumb) => (
+            <i
+              key={crumb.id}
+              className="pond-floating-crumb"
+              style={{
+                left: `${(100 * crumb.x) / POND_WIDTH}%`,
+                top: `${(100 * crumb.y) / POND_HEIGHT}%`,
+              }}
+            />
+          ))}
+          {splashes.map((splash) => (
+            <i
+              key={splash.id}
+              className="pond-eat-splash"
+              style={{
+                left: `${(100 * splash.x) / POND_WIDTH}%`,
+                top: `${(100 * splash.y) / POND_HEIGHT}%`,
+              }}
+            />
+          ))}
+          {pondFrogs.map(([variant, x, paws, size, behavior, cycle], index) => (
+            <i
+              key={`${variant}-${index}`}
+              className={`pond-frog pond-frog-${behavior}`}
+              style={
+                {
+                  left: `${(100 * x) / POND_WIDTH}%`,
+                  bottom: `${(100 * (POND_HEIGHT - paws)) / POND_HEIGHT}%`,
+                  width: `${(100 * size) / POND_WIDTH}%`,
+                  backgroundImage: `url("/lily-pond/${variant}.png")`,
+                  "--frog-cycle": `${cycle}s`,
+                  "--frog-phase": `-${(index * 2.37).toFixed(2)}s`,
+                } as CSSProperties
+              }
+            />
+          ))}
+          {catchVignettes.map(({ kind, x, y, duration, phase }) => (
+            <div
+              key={kind}
+              className="pond-catch-vignette"
+              style={
+                {
+                  left: `${(100 * x) / POND_WIDTH}%`,
+                  top: `${(100 * y) / POND_HEIGHT}%`,
+                  backgroundImage: `url("/lily-pond/frog-catch-${kind}.png")`,
+                  "--catch-time": `${duration}s`,
+                  "--catch-phase": `-${phase}s`,
+                } as CSSProperties
+              }
+            />
+          ))}
+          {fireflies.map((ff, index) => (
+            <i
+              key={index}
+              className="pond-firefly"
+              style={
+                {
+                  left: ff.left,
+                  top: ff.top,
+                  "--ff-time": ff.duration,
+                  "--ff-delay": ff.delay,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </div>
       </div>
-    </div>
+
+      <button
+        ref={jarRef}
+        type="button"
+        onClick={handleJarClick}
+        aria-label={holdingCrumb ? "Put breadcrumb back in clay jar" : "Take a breadcrumb from the clay jar"}
+        aria-pressed={holdingCrumb}
+        data-holding={holdingCrumb ? "true" : "false"}
+        data-pop={jarPopping ? "true" : "false"}
+        className="pond-clay-jar"
+      />
+
+      {holdingCrumb && (
+        <i
+          ref={cursorCrumbRef}
+          aria-hidden="true"
+          className="pond-cursor-crumb"
+          style={{
+            transform: `translate3d(${pointerPosRef.current.x}px, ${pointerPosRef.current.y}px, 0)`,
+          }}
+        />
+      )}
+    </>
   );
 });
