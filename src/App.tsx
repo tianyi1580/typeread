@@ -6,6 +6,7 @@ import { NebulaBackground } from "./components/NebulaBackground";
 import { RainyWindowBackground } from "./components/RainyWindowBackground";
 import { SatinHeartBackground } from "./components/SatinHeartBackground";
 import { CatCafeScene } from "./components/CatCafeScene";
+import { LilyPondScene } from "./components/LilyPondScene";
 import { EverfrostBackground } from "./components/EverfrostBackground";
 import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
@@ -1061,6 +1062,7 @@ export default function App() {
       style={{
         backgroundImage:
           settings?.theme === "cat-cafe" ? 'url("/cat-cafe/wall.png")' :
+          settings?.theme === "lily-pond" ? 'url("/lily-pond/wall.png")' :
           settings?.theme === "e-paper" ||
           settings?.theme === "nebula-drift" ||
           settings?.theme === "rainy-window" ||
@@ -1088,6 +1090,7 @@ export default function App() {
       {settings?.theme === "everfrost-silence" && <EverfrostBackground density={shellBackgroundDensity} />}
 
       {settings?.theme === "cat-cafe" && <CatCafeScene />}
+      {settings?.theme === "lily-pond" && <LilyPondScene />}
       <Titlebar />
 
       <div
@@ -1095,6 +1098,7 @@ export default function App() {
         className={cn(
           "relative z-10 flex-1 min-h-0",
           settings?.theme === "cat-cafe" && "cafe-workspace",
+          settings?.theme === "lily-pond" && "pond-workspace",
           activeTab === "reader"
             ? "flex flex-col overflow-hidden"
             : cn(

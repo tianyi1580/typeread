@@ -58,6 +58,7 @@ export const THEME_NAMES = [
   "satin-heart",
   "everfrost-silence",
   "cat-cafe",
+  "lily-pond",
 ] as const;
 export type ThemeName = (typeof THEME_NAMES)[number];
 

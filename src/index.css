@@ -867,60 +867,81 @@ html[data-effects="off"] .satin-wisp {
   animation: none !important;
 }
 
-/* Theme scope includes body portals (dialogs, tooltips and transient notices).
+/* Pixel-art theme family (Pixel Cat Café, Pixel Lily Pond, …).
+   Theme scope includes body portals (dialogs, tooltips and transient notices).
    Keep the original boxes and overflow so menus, focus rings and reader
    pagination still use the same geometry. */
-[data-theme="cat-cafe"] {
-  --cafe-display: "Pixelify Sans Variable", var(--font-ui);
-  --cafe-bevel: inset 1px 1px #e0b48d33, inset -1px -1px #261c1ca6;
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) {
+  --pixel-display: "Pixelify Sans Variable", var(--font-ui);
+  --pixel-unit: 2px;
+  --pixel-rail-width: calc(48 * var(--pixel-unit));
 }
-[data-theme="cat-cafe"] :is([class*="rounded"], button, input, textarea, select) {
+[data-theme="cat-cafe"] {
+  --cafe-display: var(--pixel-display);
+  --cafe-unit: var(--pixel-unit);
+  --cafe-case-width: var(--pixel-rail-width);
+  --pixel-bevel: inset 1px 1px #e0b48d33, inset -1px -1px #261c1ca6;
+  --pixel-frame: url("/cat-cafe/frame.png");
+  --pixel-shadow: 2px 3px #291f20;
+  --pixel-btn-shadow: 0 2px #2b2020;
+  --pixel-focus: #ffe1a6;
+  --pixel-scroll-thumb: #967861;
+}
+[data-theme="lily-pond"] {
+  --pixel-bevel: inset 1px 1px #9ce0f72e, inset -1px -1px #0a1f30b8;
+  --pixel-frame: url("/lily-pond/frame.png");
+  --pixel-shadow: 2px 3px #0a1e2e;
+  --pixel-btn-shadow: 0 2px #0b2133;
+  --pixel-focus: #c8f59d;
+  --pixel-scroll-thumb: #4b89a8;
+}
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) :is([class*="rounded"], button, input, textarea, select) {
   border-radius: 0;
 }
-[data-theme="cat-cafe"] [class*="backdrop-blur"] {
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) [class*="backdrop-blur"] {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-[data-theme="cat-cafe"] :is(.liquid-glass, .liquid-glass-soft, .liquid-glass-popout,
-    .library-record, .reader-chrome, .cafe-reader-page, .practice-typing-surface, [role="dialog"]) {
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) :is(.liquid-glass, .liquid-glass-soft, .liquid-glass-popout,
+    .library-record, .reader-chrome, .cafe-reader-page, .pond-reader-page, .practice-typing-surface, [role="dialog"]) {
   border: 1px solid var(--border);
   /* The base glass surfaces declare their border shorthand as important. */
-  border-image: url("/cat-cafe/frame.png") 4 / 5px / 0 stretch !important;
-  box-shadow: 2px 3px #291f20;
+  border-image: var(--pixel-frame) 4 / 5px / 0 stretch !important;
+  box-shadow: var(--pixel-shadow);
   background-image: none;
 }
-[data-theme="cat-cafe"] :is(.cafe-reader-page, .practice-typing-surface) {
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) :is(.cafe-reader-page, .pond-reader-page, .practice-typing-surface) {
   background-color: var(--panel);
 }
-[data-theme="cat-cafe"] :is(.reader-chrome, .liquid-glass-popout) {
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) :is(.reader-chrome, .liquid-glass-popout) {
   background-color: var(--panel-popout);
 }
-[data-theme="cat-cafe"] :is(.workspace-pages, [role="dialog"]) :is(h1, h2, h3),
-[data-theme="cat-cafe"] :is(.workspace-navigation nav button, .action-button, .tauri-drag > div > span) {
-  font-family: var(--cafe-display);
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) :is(.workspace-pages, [role="dialog"]) :is(h1, h2, h3),
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) :is(.workspace-navigation nav button, .action-button, .tauri-drag > div > span) {
+  font-family: var(--pixel-display);
   letter-spacing: 0;
 }
-[data-theme="cat-cafe"] .workspace-navigation nav button {
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) .workspace-navigation nav button {
   font-size: 0.9375rem;
 }
-[data-theme="cat-cafe"] :is(button[class*="bg-"], select, input:not([type="range"])[class*="border"],
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) :is(button[class*="bg-"], select, input:not([type="range"])[class*="border"],
     .workspace-navigation label, .workspace-navigation nav) {
-  box-shadow: var(--cafe-bevel);
+  box-shadow: var(--pixel-bevel);
 }
-[data-theme="cat-cafe"] :is(.action-button, .workspace-navigation [aria-current="page"]) {
-  box-shadow: var(--cafe-bevel), 0 2px #2b2020;
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) :is(.action-button, .workspace-navigation [aria-current="page"]) {
+  box-shadow: var(--pixel-bevel), var(--pixel-btn-shadow);
 }
-[data-theme="cat-cafe"] :is(button, a, input, textarea, select, [tabindex]):focus-visible {
-  outline: 2px solid #ffe1a6;
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) :is(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--pixel-focus);
   outline-offset: -2px;
 }
-[data-theme="cat-cafe"] svg[aria-hidden="true"][stroke="currentColor"] {
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) svg[aria-hidden="true"][stroke="currentColor"] {
   shape-rendering: crispEdges;
   stroke-linejoin: miter;
 }
-[data-theme="cat-cafe"] ::-webkit-scrollbar-thumb {
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) ::-webkit-scrollbar-thumb {
   border-radius: 0;
-  background: #967861;
+  background: var(--pixel-scroll-thumb);
   border: 2px solid var(--panel);
 }
 [data-theme="cat-cafe"] .workspace-navigation,
@@ -929,6 +950,21 @@ html[data-effects="off"] .satin-wisp {
   background-image: repeating-linear-gradient(90deg, #ad725c 0 12px, #dabb90 12px 24px);
   background-repeat: repeat-x;
   background-size: 24px 5px;
+}
+[data-theme="lily-pond"] .workspace-navigation,
+[data-theme="lily-pond"] .tauri-drag {
+  /* A delicate clear-water, lily-pad & lotus-bud pixel trim clear of control hit areas. */
+  background-image: repeating-linear-gradient(
+    90deg,
+    #25648a 0 10px,
+    #4ea35d 10px 18px,
+    #9ce07b 18px 22px,
+    #1c5275 22px 30px,
+    #f09eb3 30px 34px,
+    #1c5275 34px 40px
+  );
+  background-repeat: repeat-x;
+  background-size: 40px 4px;
 }
 .cafe-book-cover {
   height: 100%;
@@ -941,14 +977,23 @@ html[data-effects="off"] .satin-wisp {
 }
 .cafe-book-cover span {
   color: #f0d5a4;
-  font: 600 30cqw/1 var(--cafe-display);
+  font: 600 30cqw/1 var(--pixel-display);
 }
-/* Use one width for the painted cases and their reserved margins. At phone
+.pond-book-cover {
+  height: 100%;
+  width: 100%;
+  text-align: center;
+  padding: 20% 0 0 10%;
+  background: #1d4a66 url("/lily-pond/bookcloth.png") center / 100% 100%;
+  image-rendering: pixelated;
+  container-type: inline-size;
+}
+.pond-book-cover span {
+  color: #edf8fc;
+  font: 600 30cqw/1 var(--pixel-display);
+}
+/* Use one width for the painted side rails and their reserved margins. At phone
    widths the artwork peeks out behind the existing content gutters. */
-[data-theme="cat-cafe"] {
-  --cafe-unit: 2px;
-  --cafe-case-width: calc(48 * var(--cafe-unit));
-}
 .cat-cafe-scene {
   position: fixed;
   inset: 0;
@@ -967,7 +1012,7 @@ html[data-effects="off"] .satin-wisp {
 .cafe-case {
   position: absolute;
   inset-block: 0;
-  width: var(--cafe-case-width);
+  width: var(--pixel-rail-width);
   overflow: hidden;
 }
 .cafe-case-left { left: 0; --case-art: url("/cat-cafe/shelves-left.png"); }
@@ -1027,24 +1072,110 @@ html[data-effects="off"] .satin-wisp {
   aspect-ratio: 40 / 25;
   background: url("/cat-cafe/orange-cat-coffee.png") left / 800% 100% no-repeat;
 }
-.cafe-workspace {
-  margin-inline: var(--cafe-case-width);
+.lily-pond-scene {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: #1b527c url("/lily-pond/pond.png") center / cover no-repeat;
+  image-rendering: pixelated;
 }
-/* Dim the room behind freestanding labels, keeping both shelves in full color. */
+.lily-pond-scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("/lily-pond/pond-shimmer.png") center / cover no-repeat;
+  opacity: .36;
+}
+.pond-frog {
+  position: absolute;
+  aspect-ratio: 32 / 26;
+  background-size: 400% 100%;
+  background-repeat: no-repeat;
+}
+.pond-koi-route {
+  position: absolute;
+  aspect-ratio: 32 / 26;
+  --walking: 0;
+  --facing: 1;
+  opacity: 0.92;
+}
+.pond-koi {
+  position: absolute;
+  inset: 0;
+  transform: scaleX(var(--facing));
+}
+.pond-koi > i {
+  position: absolute;
+  inset: 0;
+  background-image: var(--route-art);
+  background-size: 400% 200%;
+  background-repeat: no-repeat;
+}
+.pond-koi-swim { opacity: var(--walking); }
+.pond-koi-hover {
+  opacity: calc(1 - var(--walking));
+  background-position-y: bottom;
+}
+.pond-stage {
+  /* Match background-size: cover, including its centered crop on tall screens. */
+  position: absolute;
+  width: max(100%, 150vh);
+  aspect-ratio: 480 / 320;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.pond-catch-vignette {
+  position: absolute;
+  width: 8.333333%;
+  aspect-ratio: 40 / 25;
+  background-position: left center;
+  background-size: 800% 100%;
+  background-repeat: no-repeat;
+}
+.pond-ripple {
+  position: absolute;
+  width: 3.5%;
+  aspect-ratio: 2 / 1;
+  border: 1px solid rgba(173, 232, 250, 0.55);
+  border-radius: 50% !important;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.35);
+}
+.pond-firefly {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  background: #ffed9e;
+  box-shadow: 0 0 6px 2px rgba(250, 224, 130, 0.48);
+  opacity: 0;
+}
+.cafe-workspace {
+  margin-inline: var(--pixel-rail-width);
+}
+/* Dim the center scene behind freestanding labels. */
 [data-theme="cat-cafe"] .workspace-pages.cafe-workspace {
   background-color: rgb(40 30 30 / 68%);
 }
+[data-theme="lily-pond"] .workspace-pages.pond-workspace {
+  background-color: rgb(14 42 64 / 46%);
+}
 @media (min-width: 1600px) {
-  [data-theme="cat-cafe"] { --cafe-unit: 3px; }
+  :is([data-theme="cat-cafe"], [data-theme="lily-pond"]) { --pixel-unit: 3px; }
 }
 @media (max-width: 959px), (max-height: 480px) {
-  [data-theme="cat-cafe"] { --cafe-unit: 1px; }
+  :is([data-theme="cat-cafe"], [data-theme="lily-pond"]) { --pixel-unit: 1px; }
 }
 @media (max-width: 760px) {
   .cafe-workspace { margin-inline: 0; }
   [data-theme="cat-cafe"] .workspace-pages.cafe-workspace {
     padding-inline: clamp(10px, 3vw, 22px);
     background-color: rgb(40 30 30 / 54%);
+  }
+  [data-theme="lily-pond"] .workspace-pages.pond-workspace {
+    padding-inline: clamp(10px, 3vw, 22px);
+    background-color: rgb(14 42 64 / 40%);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -1075,6 +1206,46 @@ html[data-effects="off"] .satin-wisp {
   }
   [data-effects="subtle"] .cafe-windowsill-cup { animation-duration: 60s; }
   [data-effects="full"] .cat-cafe-scene::before { animation: cafe-cup-steam 12s steps(3, end) infinite; }
+
+  /* Pixel Lily Pond varied calm ambient animations */
+  [data-effects="full"] .pond-frog-idle, [data-effects="subtle"] .pond-frog-idle {
+    animation: pond-frog-idle var(--frog-cycle) step-end var(--frog-phase) infinite;
+  }
+  [data-effects="full"] .pond-frog-curious, [data-effects="subtle"] .pond-frog-curious {
+    animation: pond-frog-curious var(--frog-cycle) step-end var(--frog-phase) infinite;
+  }
+  [data-effects="full"] .pond-frog-hop, [data-effects="subtle"] .pond-frog-hop {
+    animation: pond-frog-hop var(--frog-cycle) step-end var(--frog-phase) infinite;
+  }
+  [data-effects="full"] .pond-frog-peek, [data-effects="subtle"] .pond-frog-peek {
+    animation: pond-frog-peek var(--frog-cycle) step-end var(--frog-phase) infinite;
+  }
+  [data-effects="full"] .pond-koi-route, [data-effects="subtle"] .pond-koi-route {
+    --lap: var(--route-time);
+    animation: cafe-round-trip var(--lap) linear var(--route-phase) infinite,
+      cafe-itinerary var(--lap) step-end var(--route-phase) infinite;
+  }
+  [data-effects="subtle"] .pond-koi-route { --lap: calc(var(--route-time) * 1.5); }
+  :is([data-effects="full"], [data-effects="subtle"]) .pond-koi-swim {
+    animation: cafe-stride 1.35s step-end var(--route-phase) infinite;
+  }
+  :is([data-effects="full"], [data-effects="subtle"]) .pond-koi-hover {
+    animation: cafe-stop 4.4s step-end var(--route-phase) infinite;
+  }
+  [data-effects="full"] .pond-book-cover, [data-effects="subtle"] .pond-book-cover {
+    animation: pond-embroidered-blink 16s step-end infinite;
+  }
+  [data-effects="full"] .pond-catch-vignette, [data-effects="subtle"] .pond-catch-vignette {
+    animation: pond-catch-bug var(--catch-time) step-end var(--catch-phase) infinite;
+  }
+  [data-effects="subtle"] .pond-catch-vignette { animation-duration: calc(var(--catch-time) * 1.45); }
+  [data-effects="full"] .lily-pond-scene::before { animation: pond-water-shimmer 11s steps(3, end) infinite; }
+  [data-effects="full"] .pond-ripple {
+    animation: pond-ripple-ring var(--ripple-time) ease-out var(--ripple-delay) infinite;
+  }
+  [data-effects="full"] .pond-firefly {
+    animation: pond-firefly-glow var(--ff-time) ease-in-out var(--ff-delay) infinite;
+  }
 }
 @keyframes cafe-idle {
   0%, 82%, 100% { background-position-x: 0%; }
@@ -1130,4 +1301,60 @@ html[data-effects="off"] .satin-wisp {
   32% { background-position-x: 71.428571%; } /* Lands on its side. */
   32.6% { background-position-x: 85.714286%; } /* Withdraw paw. */
   34% { background-position-x: 100%; } /* Hold until the upright reset at 78%. */
+}
+
+@keyframes pond-frog-idle {
+  0%, 84%, 100% { background-position-x: 0%; }
+  46%, 64% { background-position-x: 33.3333%; } /* Calm blink */
+  54% { background-position-x: 66.6667%; }      /* Gentle throat-sac puff */
+  74% { background-position-x: 100%; }          /* Happy smile settle */
+}
+@keyframes pond-frog-curious {
+  0%, 86%, 100% { background-position-x: 0%; }
+  26% { background-position-x: 33.3333%; }      /* Glance left */
+  46% { background-position-x: 0%; }
+  62% { background-position-x: 66.6667%; }      /* Glance right */
+  78% { background-position-x: 100%; }          /* Happy blink */
+}
+@keyframes pond-frog-hop {
+  0%, 78%, 100% { background-position-x: 0%; }
+  68% { background-position-x: 33.3333%; }      /* Little crouch */
+  70.5% { background-position-x: 66.6667%; }    /* Cute hop in place */
+  73.5% { background-position-x: 100%; }        /* Happy landing */
+}
+@keyframes pond-frog-peek {
+  0%, 82%, 100% { background-position-x: 0%; }
+  36% { background-position-x: 33.3333%; }      /* Blink in water */
+  44% { background-position-x: 66.6667%; }      /* Dip slightly under ripples */
+  68% { background-position-x: 100%; }          /* Pop back up happily */
+}
+@keyframes pond-embroidered-blink {
+  0%, 78%, 100% { background-image: url("/lily-pond/bookcloth.png"); }
+  74% { background-image: url("/lily-pond/bookcloth-blink.png"); }
+}
+@keyframes pond-water-shimmer {
+  0%, 100% { opacity: .20; transform: translateX(0); }
+  35% { opacity: .48; transform: translateX(1px); }
+  70% { opacity: .28; transform: translateX(-1px); }
+}
+@keyframes pond-ripple-ring {
+  0%, 72%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(0.35); }
+  78% { opacity: 0.34; transform: translate(-50%, -50%) scale(0.65); }
+  96% { opacity: 0; transform: translate(-50%, -50%) scale(1.75); }
+}
+@keyframes pond-firefly-glow {
+  0%, 100% { opacity: 0; transform: translate(0, 0); }
+  25% { opacity: .55; transform: translate(3px, -4px); }
+  50% { opacity: .15; transform: translate(6px, -2px); }
+  75% { opacity: .65; transform: translate(2px, -6px); }
+}
+@keyframes pond-catch-bug {
+  0%, 16%, 76%, 100% { background-position-x: 0%; }
+  12% { background-position-x: 14.285714%; }    /* Bug dips closer */
+  27% { background-position-x: 28.571429%; }    /* Eyes lock on */
+  29.5% { background-position-x: 42.857143%; }  /* Mouth readies */
+  30.4% { background-position-x: 57.142857%; }  /* Quick pink tongue flick! */
+  31.6% { background-position-x: 71.428571%; }  /* Retract tongue */
+  33% { background-position-x: 85.714286%; }    /* Happy chew / sheepish blink */
+  38% { background-position-x: 100%; }          /* Settle peacefully */
 }

@@ -163,7 +163,7 @@ export function ThemesShowcase({ activeTheme, onSelectTheme }: ThemesShowcasePro
           </div>
         </div>
 
-        {/* All 15 Themes — Mobile/Tablet Grid */}
+        {/* All 16 Themes — Mobile/Tablet Grid */}
         <div className="mt-8 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:hidden">
           {TYPEREAD_THEMES.map((theme) => (
             <ThemeSwatch
@@ -175,7 +175,7 @@ export function ThemesShowcase({ activeTheme, onSelectTheme }: ThemesShowcasePro
           ))}
         </div>
 
-        {/* All 15 Themes — Desktop Parallax Rows (8 + 7) */}
+        {/* All 16 Themes — Desktop Parallax Rows (8 + 8) */}
         <div className="mt-10 hidden space-y-3 lg:block">
           <motion.div style={{ x: row1X }} className="grid grid-cols-8 gap-2.5">
             {TYPEREAD_THEMES.slice(0, 8).map((theme) => (
@@ -188,7 +188,7 @@ export function ThemesShowcase({ activeTheme, onSelectTheme }: ThemesShowcasePro
             ))}
           </motion.div>
 
-          <motion.div style={{ x: row2X }} className="mx-auto grid max-w-[90%] grid-cols-7 gap-2.5">
+          <motion.div style={{ x: row2X }} className="grid grid-cols-8 gap-2.5">
             {TYPEREAD_THEMES.slice(8).map((theme) => (
               <ThemeSwatch
                 key={theme.id}

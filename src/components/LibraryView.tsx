@@ -868,6 +868,8 @@ function BookArtwork({
 
   const fallbackArtwork = themeName === "cat-cafe" ? (
     <div aria-hidden="true" className="cafe-book-cover"><span>{monogramChar}</span></div>
+  ) : themeName === "lily-pond" ? (
+    <div aria-hidden="true" className="pond-book-cover"><span>{monogramChar}</span></div>
   ) : themeName === "e-paper" ? (
     <div aria-hidden="true" className={cn("paper-book-cover", compact && "paper-book-cover-small")}>
       <span>{monogramChar}</span>

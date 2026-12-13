@@ -14,6 +14,7 @@ export type AsciiPlateName =
   | "mood-nebula"
   | "mood-satin"
   | "mood-cat-cafe"
+  | "mood-lily-pond"
   | "mood-study";
 
 const ASCII_FRAMES: Record<AsciiPlateName, string[]> = {
@@ -214,6 +215,25 @@ const ASCII_FRAMES: Record<AsciiPlateName, string[]> = {
     ].join("\n"),
   ],
 
+  "mood-lily-pond": [
+    [
+      "     *        .o.             ",
+      "            ( o_o )     ~     ",
+      "     ~     .(  _  ).          ",
+      "         .'  ^   ^  '.   *    ",
+      "     ~~~(_____._______)~~~    ",
+      "       ~   ~     ~   ~        ",
+    ].join("\n"),
+    [
+      "       *      .o.             ",
+      "            ( -_- )    ~      ",
+      "      ~    .(  o  ).          ",
+      "         .'  ^   ^  '.    *   ",
+      "     ~~~(_____._______)~~~    ",
+      "         ~   ~     ~   ~      ",
+    ].join("\n"),
+  ],
+
   "mood-study": [
     [
       "          .---.               ",
@@ -238,6 +258,8 @@ export function moodToPlate(mood: AsciiThemeMood): AsciiPlateName {
       return "mood-satin";
     case "cat-cafe":
       return "mood-cat-cafe";
+    case "lily-pond":
+      return "mood-lily-pond";
     case "study":
       return "mood-study";
     default:

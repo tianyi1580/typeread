@@ -7,6 +7,7 @@ export type AsciiThemeMood =
   | "nebula"
   | "satin"
   | "cat-cafe"
+  | "lily-pond"
   | "study";
 
 export interface ShowcaseTheme {
@@ -29,7 +30,7 @@ export interface ShowcaseTheme {
 }
 
 /**
- * All 15 authentic TypeRead themes synced with src/theme.ts,
+ * All 16 authentic TypeRead themes synced with src/theme.ts,
  * ordered with E-Paper first as the signature Living Book opening atmosphere.
  */
 export const TYPEREAD_THEMES: ShowcaseTheme[] = [
@@ -116,6 +117,22 @@ export const TYPEREAD_THEMES: ShowcaseTheme[] = [
     accentForeground: "#342420",
     success: "#b8cf99",
     danger: "#ffa4a0",
+  },
+  {
+    id: "lily-pond",
+    name: "Pixel Lily Pond",
+    tagline: "Clear pond, koi & frogs",
+    asciiMood: "lily-pond",
+    background: "#14364f",
+    panel: "#193b52",
+    panelSoft: "#204863",
+    border: "#4a829e",
+    text: "#eef8fc",
+    textMuted: "#a2c9dc",
+    accent: "#9ee079",
+    accentForeground: "#0e2618",
+    success: "#86e6a8",
+    danger: "#f797a6",
   },
   {
     id: "frosted-glass",

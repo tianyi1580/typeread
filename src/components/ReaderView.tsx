@@ -115,6 +115,7 @@ const READER_CHROME_BUTTON_CLASS =
 
 function readerPageSurface(theme: ThemeName) {
   if (theme === "cat-cafe") return "cafe-reader-page";
+  if (theme === "lily-pond") return "pond-reader-page";
   if (theme === "e-paper") return "reader-paper-page";
   if (theme === "frosted-glass") return "frosted-reading-surface";
   if (theme === "rainy-window" || theme === "satin-heart" || theme === "everfrost-silence") {
