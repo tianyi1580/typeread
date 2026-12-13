@@ -769,11 +769,13 @@ fn detect_chapter_sections(source: &str) -> Vec<(String, String)> {
     while i < blocks.len() {
         let block = &blocks[i];
 
-        if let Some(mut heading_title) = detect_chapter_heading_title(block) {
+        if let Some((mut heading_title, trailing_body)) = split_chapter_heading_block(block) {
             // Check if the next block is a chapter subtitle/name (e.g., line 1: "CHAPTER 01", next block: "A Guardian Rises")
-            if i + 1 < blocks.len()
+            if trailing_body.is_none()
+                && i + 1 < blocks.len()
                 && !heading_title.contains(':')
                 && !heading_title.contains(" • ")
+                && !heading_title.contains(" · ")
                 && !heading_title.contains(" - ")
             {
                 let next_block = &blocks[i + 1];
@@ -803,6 +805,9 @@ fn detect_chapter_sections(source: &str) -> Vec<(String, String)> {
 
             current_title = Some(heading_title.clone());
             current_blocks.push(heading_title);
+            if let Some(body) = trailing_body {
+                current_blocks.push(body);
+            }
             i += 1;
             continue;
         }
@@ -1126,6 +1131,47 @@ fn matches_chapter_heading_line(first_line: &str) -> bool {
     false
 }
 
+fn split_chapter_heading_block(block: &str) -> Option<(String, Option<String>)> {
+    let trimmed = block.trim();
+    if trimmed.is_empty() || trimmed.len() > 200 {
+        return None;
+    }
+
+    let lines: Vec<&str> = trimmed.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() || lines.len() > 3 {
+        return None;
+    }
+
+    // Strip markdown heading hashes if present
+    let first_line = lines[0].strip_prefix('#').unwrap_or(lines[0]).trim_start_matches('#').trim();
+    if !matches_chapter_heading_line(first_line) {
+        return None;
+    }
+
+    if lines.len() == 1 {
+        return Some((first_line.to_string(), None));
+    }
+    if lines.len() == 2 && lines[1].len() <= 80 && !ends_with_sentence_punctuation(lines[1]) {
+        return Some((format!("{} · {}", first_line, lines[1]), None));
+    }
+    if lines.len() == 3
+        && lines[1].len() <= 80
+        && !ends_with_sentence_punctuation(lines[1])
+        && lines[2].len() <= 80
+        && !ends_with_sentence_punctuation(lines[2])
+    {
+        return Some((format!("{} · {} {}", first_line, lines[1], lines[2]), None));
+    }
+    if lines.len() == 3 && lines[1].len() <= 80 && !ends_with_sentence_punctuation(lines[1]) {
+        return Some((
+            format!("{} · {}", first_line, lines[1]),
+            Some(lines[2].to_string()),
+        ));
+    }
+
+    Some((first_line.to_string(), Some(lines[1..].join("\n"))))
+}
+
 fn detect_chapter_heading_title(block: &str) -> Option<String> {
     let trimmed = block.trim();
     if trimmed.is_empty() || trimmed.len() > 200 {
@@ -1371,21 +1417,14 @@ fn walk_html_element(
 }
 
 fn html_to_text(source: &str) -> (Option<String>, String) {
-    static SANITIZE_REGEXES: OnceLock<Vec<Regex>> = OnceLock::new();
-    let regexes = SANITIZE_REGEXES.get_or_init(|| {
-        ["script", "style", "svg", "nav", "footer", "header"]
-            .iter()
-            .map(|tag| {
-                Regex::new(&format!(r"(?is)<{tag}[^>]*>.*?</{tag}>"))
-                    .expect("valid block sanitizing regex")
-            })
-            .collect()
+    static SELF_CLOSING_SKIP_REGEX: OnceLock<Regex> = OnceLock::new();
+    let self_closing_pattern = SELF_CLOSING_SKIP_REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?is)<(?:script|style|svg|nav|footer|header|noscript|template)(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?/>"#,
+        )
+        .expect("valid self-closing tag sanitizing regex")
     });
-
-    let mut sanitized = source.to_string();
-    for pattern in regexes {
-        sanitized = pattern.replace_all(&sanitized, "").into_owned();
-    }
+    let sanitized = self_closing_pattern.replace_all(source, "");
 
     static IMG_REGEX: OnceLock<Regex> = OnceLock::new();
     let img_pattern = IMG_REGEX
@@ -1396,6 +1435,28 @@ fn html_to_text(source: &str) -> (Option<String>, String) {
     let body_selector = Selector::parse("body").expect("valid body selector");
 
     let title = document.select(&title_selector).find_map(|node| {
+        let has_skipped_ancestor = node.ancestors().any(|ancestor| {
+            ancestor
+                .value()
+                .as_element()
+                .map(|el| {
+                    matches!(
+                        el.name(),
+                        "script"
+                            | "style"
+                            | "svg"
+                            | "nav"
+                            | "footer"
+                            | "header"
+                            | "noscript"
+                            | "template"
+                    )
+                })
+                .unwrap_or(false)
+        });
+        if has_skipped_ancestor {
+            return None;
+        }
         let value = collect_inline_text(node, false, 0);
         let normalized = normalize_text(&value);
         if normalized.is_empty() {
@@ -1978,7 +2039,7 @@ mod tests {
                 continue;
             }
             match fs::read_to_string(&golden_path) {
-                Ok(existing) if existing == rendered => {}
+                Ok(existing) if existing.replace("\r\n", "\n") == rendered => {}
                 _ => mismatches.push(fixture),
             }
         }
@@ -2702,5 +2763,76 @@ mod tests {
         assert!(chunks[0].text.contains("\n\n"));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn detect_chapter_sections_preserves_trailing_prose_lines_without_subtitle_merge() {
+        use super::{detect_chapter_sections, split_chapter_heading_block};
+
+        assert_eq!(
+            split_chapter_heading_block(
+                "Chapter 1\nIt was a bright cold day in April, and the clocks were striking thirteen."
+            ),
+            Some((
+                "Chapter 1".to_string(),
+                Some("It was a bright cold day in April, and the clocks were striking thirteen.".to_string())
+            ))
+        );
+        assert_eq!(
+            split_chapter_heading_block("Chapter 1\nThe Beginning\nIt started at dawn."),
+            Some((
+                "Chapter 1 · The Beginning".to_string(),
+                Some("It started at dawn.".to_string())
+            ))
+        );
+        assert_eq!(
+            split_chapter_heading_block("Chapter 1\nIt was dawn.\nThe sun rose"),
+            Some((
+                "Chapter 1".to_string(),
+                Some("It was dawn.\nThe sun rose".to_string())
+            ))
+        );
+
+        let two_line_source = "Chapter 1\nIt was a bright cold day in April, and the clocks were striking thirteen.\n\nShort follow-up\n\nChapter 2\nAnother opening sentence.";
+        let two_line_sections = detect_chapter_sections(two_line_source);
+        assert_eq!(two_line_sections.len(), 2);
+        assert_eq!(two_line_sections[0].0, "Chapter 1");
+        assert!(two_line_sections[0]
+            .1
+            .contains("It was a bright cold day in April, and the clocks were striking thirteen."));
+        assert!(two_line_sections[0].1.contains("Short follow-up"));
+        assert_eq!(two_line_sections[1].0, "Chapter 2");
+        assert!(two_line_sections[1].1.contains("Another opening sentence."));
+
+        let three_line_source = "Chapter 1\nThe Beginning\nIt started at dawn.\n\nShort follow-up";
+        let three_line_sections = detect_chapter_sections(three_line_source);
+        assert_eq!(three_line_sections.len(), 1);
+        assert_eq!(three_line_sections[0].0, "Chapter 1 · The Beginning");
+        assert!(three_line_sections[0].1.contains("It started at dawn."));
+        assert!(three_line_sections[0].1.contains("Short follow-up"));
+
+        let two_line_subtitle_source = "Chapter 1\nPart One\n\nShort follow-up";
+        let two_line_subtitle_sections = detect_chapter_sections(two_line_subtitle_source);
+        assert_eq!(two_line_subtitle_sections.len(), 1);
+        assert_eq!(two_line_subtitle_sections[0].0, "Chapter 1 · Part One");
+        assert!(two_line_subtitle_sections[0].1.contains("Short follow-up"));
+    }
+
+    #[test]
+    fn html_to_text_preserves_prose_after_self_closing_skipped_tags() {
+        use super::html_to_text;
+
+        let svg_html = r#"<html><head><title>Story</title></head><body><svg class="divider" /><p>Opening prose.</p><svg class="colophon"><title>Ignore SVG Title</title><rect /></svg></body></html>"#;
+        let (svg_title, svg_text) = html_to_text(svg_html);
+        assert_eq!(svg_title.as_deref(), Some("Story"));
+        assert!(svg_text.contains("Opening prose."));
+        assert!(!svg_text.contains("Ignore SVG Title"));
+
+        let script_html = r#"<html><body><script src="x.js" /><p>More prose.</p><script>bad()</script><nav /><footer>Footer note</footer><p>Final line.</p></body></html>"#;
+        let (_script_title, script_text) = html_to_text(script_html);
+        assert!(script_text.contains("More prose."));
+        assert!(script_text.contains("Final line."));
+        assert!(!script_text.contains("bad()"));
+        assert!(!script_text.contains("Footer note"));
     }
 }

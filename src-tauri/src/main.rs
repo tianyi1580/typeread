@@ -25,16 +25,35 @@ use models::{
 use parser::parse_file;
 use tauri::{Emitter, Manager};
 
+type ParsedCacheMap = HashMap<PathBuf, models::ParsedImport>;
+type LiveSessionsMap = HashMap<String, (Instant, LiveSessionAnalytics)>;
+
 /// Global application state shared across Tauri commands.
 #[derive(Clone)]
 struct AppState {
     db: Database,
     covers_dir: std::path::PathBuf,
     app_data_dir: std::path::PathBuf,
-    live_sessions: Arc<Mutex<HashMap<String, (Instant, LiveSessionAnalytics)>>>,
-    parsed_cache: Arc<Mutex<HashMap<std::path::PathBuf, models::ParsedImport>>>,
+    live_sessions: Arc<Mutex<LiveSessionsMap>>,
+    parsed_cache: Arc<Mutex<ParsedCacheMap>>,
     catalog_cache: Arc<Mutex<Option<(String, Instant, models::CatalogManifest)>>>,
     in_flight_downloads: Arc<Mutex<HashSet<String>>>,
+}
+
+fn lock_parsed_cache(
+    cache: &Mutex<ParsedCacheMap>,
+) -> Result<std::sync::MutexGuard<'_, ParsedCacheMap>, String> {
+    cache
+        .lock()
+        .map_err(|_| "failed to lock parsed book cache".to_string())
+}
+
+fn lock_live_sessions(
+    sessions: &Mutex<LiveSessionsMap>,
+) -> Result<std::sync::MutexGuard<'_, LiveSessionsMap>, String> {
+    sessions
+        .lock()
+        .map_err(|_| "failed to lock live analytics sessions".to_string())
 }
 
 
@@ -90,7 +109,7 @@ pub(crate) async fn load_book_inner(
 
     // Check cache first
     {
-        let cache = state.parsed_cache.lock().unwrap();
+        let cache = lock_parsed_cache(&state.parsed_cache)?;
         if let Some(parsed) = cache.get(&path) {
             return Ok(models::ParsedBook {
                 record,
@@ -119,7 +138,7 @@ pub(crate) async fn load_book_inner(
 
     // Cache the result
     {
-        let mut cache = state.parsed_cache.lock().unwrap();
+        let mut cache = lock_parsed_cache(&state.parsed_cache)?;
         cache.insert(path, parsed.clone());
     }
 
@@ -266,7 +285,7 @@ async fn delete_book(book_id: i64, state: tauri::State<'_, AppState>) -> Result<
 
     if let Some(record) = book {
         let path = PathBuf::from(&record.path);
-        let mut cache = state_inner.parsed_cache.lock().unwrap();
+        let mut cache = lock_parsed_cache(&state_inner.parsed_cache)?;
         cache.remove(&path);
     }
 
@@ -460,11 +479,11 @@ async fn import_database(state: tauri::State<'_, AppState>) -> Result<bool, Stri
     .map_err(|e| e.to_string())??;
 
     {
-        let mut cache = state_inner.parsed_cache.lock().unwrap();
+        let mut cache = lock_parsed_cache(&state_inner.parsed_cache)?;
         cache.clear();
     }
     {
-        let mut live = state_inner.live_sessions.lock().unwrap();
+        let mut live = lock_live_sessions(&state_inner.live_sessions)?;
         live.clear();
     }
 
@@ -486,7 +505,7 @@ async fn clear_session_history(state: tauri::State<'_, AppState>) -> Result<(), 
     .map_err(|e| e.to_string())??;
 
     {
-        let mut live = state_inner.live_sessions.lock().unwrap();
+        let mut live = lock_live_sessions(&state_inner.live_sessions)?;
         live.clear();
     }
 
@@ -504,11 +523,11 @@ async fn delete_library(state: tauri::State<'_, AppState>) -> Result<(), String>
     .map_err(|e| e.to_string())??;
 
     {
-        let mut cache = state_inner.parsed_cache.lock().unwrap();
+        let mut cache = lock_parsed_cache(&state_inner.parsed_cache)?;
         cache.clear();
     }
     {
-        let mut live = state_inner.live_sessions.lock().unwrap();
+        let mut live = lock_live_sessions(&state_inner.live_sessions)?;
         live.clear();
     }
 
@@ -689,7 +708,8 @@ pub(crate) async fn import_book_files(
 
             // Populate cache during import to speed up initial open
             {
-                let mut cache = state_clone.parsed_cache.lock().unwrap();
+                let mut cache = lock_parsed_cache(&state_clone.parsed_cache)
+                    .map_err(anyhow::Error::msg)?;
                 cache.insert(final_path.clone(), parsed.clone());
             }
 
@@ -737,9 +757,7 @@ fn process_keystroke_batch_inner(
     payload: ProcessKeystrokeBatchInput,
 ) -> Result<ProcessKeystrokeBatchResult, String> {
     let now = Instant::now();
-    let mut sessions = live_sessions
-        .lock()
-        .map_err(|_| "failed to lock live analytics sessions".to_string())?;
+    let mut sessions = lock_live_sessions(live_sessions)?;
 
     sessions.retain(|key, (last_seen, _)| {
         key == &payload.session_key || now.duration_since(*last_seen) < LIVE_SESSION_TTL
@@ -760,9 +778,7 @@ fn process_keystroke_batch_inner(
         let saved = match db.finalize_session(&finalize_session, &payload.context, &finalized) {
             Ok(saved) => saved,
             Err(error) => {
-                let mut sessions = live_sessions
-                    .lock()
-                    .map_err(|_| "failed to lock live analytics sessions".to_string())?;
+                let mut sessions = lock_live_sessions(live_sessions)?;
                 sessions.insert(payload.session_key, (Instant::now(), live));
                 return Err(to_message(error));
             }
@@ -1447,6 +1463,60 @@ mod tests {
                 .map_err(|e| anyhow::anyhow!(e))?;
         assert_eq!(extra_imported.len(), 1);
         assert_eq!(state.db.list_books()?.len(), 13);
+
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn poisoned_mutexes_return_errors_without_panicking() -> Result<()> {
+        let db_path = test_db_path("poisoned-mutex")?;
+        let base = db_path.parent().unwrap().to_path_buf();
+        let covers_dir = base.join("covers");
+        fs::create_dir_all(&covers_dir)?;
+        let db = Database::new(&db_path)?;
+        let book = db.upsert_book("Poison Test", None, "/tmp/poison.txt", "txt", None, 10)?;
+
+        let state = AppState {
+            db,
+            covers_dir,
+            app_data_dir: base.clone(),
+            live_sessions: Arc::new(Mutex::new(HashMap::new())),
+            parsed_cache: Arc::new(Mutex::new(HashMap::new())),
+            catalog_cache: Arc::new(Mutex::new(None)),
+            in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
+        };
+
+        let cache_arc = Arc::clone(&state.parsed_cache);
+        let _ = std::thread::spawn(move || {
+            let _guard = cache_arc.lock().unwrap();
+            panic!("intentional cache poison");
+        })
+        .join();
+
+        let live_arc = Arc::clone(&state.live_sessions);
+        let _ = std::thread::spawn(move || {
+            let _guard = live_arc.lock().unwrap();
+            panic!("intentional live_sessions poison");
+        })
+        .join();
+
+        let cache_err = lock_parsed_cache(&state.parsed_cache)
+            .expect_err("poisoned parsed_cache must return Err");
+        assert!(cache_err.contains("failed to lock parsed book cache"));
+
+        let load_err = tauri::async_runtime::block_on(load_book_inner(book.id, &state))
+            .expect_err("load_book_inner must return Err on poisoned cache");
+        assert!(load_err.contains("failed to lock parsed book cache"));
+
+        let Err(live_err) = lock_live_sessions(&state.live_sessions) else {
+            panic!("poisoned live_sessions must return Err");
+        };
+        assert!(live_err.contains("failed to lock live analytics sessions"));
+
+        let batch_err = process_keystroke_batch_inner(&state.live_sessions, &state.db, test_payload())
+            .expect_err("process_keystroke_batch_inner must return Err on poisoned live_sessions");
+        assert!(batch_err.contains("failed to lock live analytics sessions"));
 
         let _ = fs::remove_dir_all(&base);
         Ok(())
