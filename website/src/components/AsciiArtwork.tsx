@@ -349,16 +349,24 @@ export function AsciiArtwork({
   const visibleText = isRevealing ? activeText.slice(0, revealedCount) : activeText;
 
   return (
-    <div ref={containerRef} className={`select-none ${className}`}>
-      <pre
-        aria-hidden="true"
-        className="overflow-x-auto no-scrollbar font-mono leading-[1.25] tracking-[0.02em] text-ink/80"
-      >
-        {visibleText}
-        {isRevealing && (
-          <span className="inline-block h-[1em] w-[0.55ch] align-middle bg-accent" />
-        )}
-      </pre>
+    <div ref={containerRef} className={`max-w-full select-none ${className}`}>
+      <div className="relative max-w-full">
+        <pre
+          aria-hidden="true"
+          className="invisible overflow-x-auto no-scrollbar font-mono leading-[1.25] tracking-[0.02em] text-ink/80"
+        >
+          {frames[0]}
+        </pre>
+        <pre
+          aria-hidden="true"
+          className="absolute inset-0 overflow-x-auto no-scrollbar font-mono leading-[1.25] tracking-[0.02em] text-ink/80"
+        >
+          {visibleText}
+          {isRevealing && (
+            <span className="inline-block h-[1em] w-[0.55ch] align-middle bg-accent" />
+          )}
+        </pre>
+      </div>
       {caption && (
         <div className="mt-2 font-mono text-[10px] uppercase tracking-[0.18em] text-ink-muted">
           {caption}

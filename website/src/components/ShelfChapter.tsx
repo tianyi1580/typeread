@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
-import { motion, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
-import { ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
 import { AsciiArtwork } from "./AsciiArtwork";
 
 interface ClassicVolume {
@@ -340,24 +340,46 @@ const IMPORT_FORMATS = [
 
 export function ShelfChapter() {
   const sectionRef = useRef<HTMLElement | null>(null);
+  const shelfScrollRef = useRef<HTMLDivElement | null>(null);
   const prefersReducedMotion = useReducedMotion() ?? false;
   // Default inspector to The Great Gatsby
   const [selected, setSelected] = useState<ClassicVolume>(
     CLASSIC_VOLUMES.find((b) => b.id === "gatsby") ?? CLASSIC_VOLUMES[0],
   );
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(true);
 
-  const { scrollYProgress } = useScroll({
-    target: sectionRef,
-    offset: ["start end", "end start"],
-  });
+  const updateScrollButtons = useCallback(() => {
+    const el = shelfScrollRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 2);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+  }, []);
 
-  // Centered parallax sweep so all 28 spines continuously fill edge-to-edge without gaps
-  const rawShelfX = useTransform(
-    scrollYProgress,
-    [0, 1],
-    prefersReducedMotion ? [0, 0] : [90, -140],
-  );
-  const shelfX = useSpring(rawShelfX, { stiffness: 105, damping: 24 });
+  useEffect(() => {
+    updateScrollButtons();
+    const el = shelfScrollRef.current;
+    window.addEventListener("resize", updateScrollButtons);
+    let ro: ResizeObserver | undefined;
+    if (el && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(updateScrollButtons);
+      ro.observe(el);
+    }
+    return () => {
+      window.removeEventListener("resize", updateScrollButtons);
+      ro?.disconnect();
+    };
+  }, [updateScrollButtons]);
+
+  const scrollShelf = (direction: -1 | 1) => {
+    const el = shelfScrollRef.current;
+    if (!el) return;
+    const step = Math.max(240, Math.round(el.clientWidth * 0.65));
+    el.scrollBy({
+      left: direction * step,
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+    });
+  };
 
   return (
     <section
@@ -411,13 +433,52 @@ export function ShelfChapter() {
         </div>
       </div>
 
-      {/* Full-Bleed Edge-to-Edge Parallax 3D Book Spine Shelf */}
-      <div className="mt-12 w-full overflow-hidden pt-8">
-        <div className="flex w-full justify-center">
-          <motion.div
-            style={{ x: shelfX }}
-            className="flex min-w-max items-end gap-2.5 px-4"
-          >
+      {/* Horizontally Scrollable 3D Book Spine Shelf */}
+      <div className="mt-10 w-full">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 sm:px-8">
+          <span className="font-mono text-xs text-ink-muted">
+            28 featured spines · scroll or use arrows to browse
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Scroll shelf left"
+              onClick={() => scrollShelf(-1)}
+              disabled={!canScrollLeft}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rule bg-leaf text-ink transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Scroll shelf right"
+              onClick={() => scrollShelf(1)}
+              disabled={!canScrollRight}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rule bg-leaf text-ink transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div
+          ref={shelfScrollRef}
+          onScroll={updateScrollButtons}
+          role="region"
+          aria-label="Classic books shelf"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              scrollShelf(-1);
+            } else if (e.key === "ArrowRight") {
+              e.preventDefault();
+              scrollShelf(1);
+            }
+          }}
+          className="no-scrollbar mt-2 w-full overflow-x-auto pt-8 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <div className="mx-auto flex w-max items-end gap-2.5 px-5 sm:px-8">
             {CLASSIC_VOLUMES.map((book, idx) => {
               const isSelected = book.id === selected.id;
               return (
@@ -428,7 +489,7 @@ export function ShelfChapter() {
                   onMouseEnter={() => setSelected(book)}
                   onFocus={() => setSelected(book)}
                   onClick={() => setSelected(book)}
-                  className="book-spine-card relative flex shrink-0 flex-col items-center justify-between rounded-t-md border border-black/20 px-2 py-4 text-center focus:outline-none"
+                  className="book-spine-card relative flex shrink-0 flex-col items-center justify-between rounded-t-md border border-black/20 px-2 py-4 text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   style={{
                     width: book.width,
                     height: book.height,
@@ -463,7 +524,7 @@ export function ShelfChapter() {
                 </button>
               );
             })}
-          </motion.div>
+          </div>
         </div>
 
         {/* Full-Bleed Edge-to-Edge Physical Shelf Ledge */}

@@ -172,8 +172,14 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
   const handleCharacter = useCallback(
     (key: string) => {
       if (key === "Tab") {
-        const nextSpace = passage.text.indexOf(" ", typed.length + 1);
-        const nextTyped = nextSpace === -1 ? passage.text : passage.text.slice(0, nextSpace + 1);
+        if (typed.length >= passage.text.length) return;
+        let cursor = typed.length;
+        while (cursor < passage.text.length && passage.text[cursor] === " ") {
+          cursor += 1;
+        }
+        const nextSpace = passage.text.indexOf(" ", cursor);
+        const targetEnd = nextSpace === -1 ? passage.text.length : nextSpace + 1;
+        const nextTyped = typed + passage.text.slice(typed.length, targetEnd);
         setTyped(nextTyped);
         if (nextTyped.length >= passage.text.length && !completedAt) {
           setCompletedAt(Date.now());
@@ -201,7 +207,7 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
         playKeyThock();
       }
     },
-    [passage.text, typed.length, startTime, completedAt, playKeyThock],
+    [passage.text, typed, startTime, completedAt, playKeyThock],
   );
 
   // Versus ghost caret steady pacing (~68 WPM)
