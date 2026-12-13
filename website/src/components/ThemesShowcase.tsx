@@ -71,7 +71,7 @@ export function ThemesShowcase({ activeTheme, onSelectTheme }: ThemesShowcasePro
     <section
       id="themes"
       ref={sectionRef}
-      className="relative overflow-hidden border-t border-rule py-20 sm:py-28"
+      className="relative overflow-hidden border-t border-rule py-24 sm:py-32"
     >
       <div className="mx-auto max-w-6xl px-5 sm:px-8">
         <div className="grid grid-cols-1 items-end gap-8 lg:grid-cols-12">

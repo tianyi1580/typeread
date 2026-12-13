@@ -72,12 +72,12 @@ export default function App() {
           <main>
             <Hero platform={platform} onOpenInstall={handleOpenInstall} />
             <EngineChapter />
+            <CraftChapter />
             <ShelfChapter />
             <ThemesShowcase
               activeTheme={activeTheme}
               onSelectTheme={setActiveTheme}
             />
-            <CraftChapter />
             <DownloadSection
               release={release}
               onTriggerWindowsDownload={handleTriggerWindowsDownload}

@@ -55,11 +55,11 @@ const BIGRAMS = [
 
 export function CraftChapter() {
   const sectionRef = useRef<HTMLElement | null>(null);
-  const inView = useInView(sectionRef, { once: true, amount: 0.22 });
+  const inView = useInView(sectionRef, { once: true, amount: 0.14 });
   const prefersReducedMotion = useReducedMotion() ?? false;
 
   const [layout, setLayout] = useState<LayoutId>("qwerty");
-  const [hoveredKey, setHoveredKey] = useState("E");
+  const [hoveredKey, setHoveredKey] = useState("Q");
 
   // 3D pointer-tracking spring physics for Typing Passport
   const mouseX = useMotionValue(0);
@@ -79,11 +79,25 @@ export function CraftChapter() {
     tier: "fast",
   };
 
+  const tierLabel =
+    activeMetric.tier === "weak"
+      ? "Slow key"
+      : activeMetric.tier === "mid"
+        ? "Moderate"
+        : "Fast key";
+
+  const tierColor =
+    activeMetric.tier === "weak"
+      ? "var(--tr-danger)"
+      : activeMetric.tier === "mid"
+        ? "#d97706"
+        : "var(--tr-success)";
+
   return (
     <section
       id="craft"
       ref={sectionRef}
-      className="relative border-t border-rule py-20 sm:py-28"
+      className="relative border-t border-rule py-24 sm:py-32"
     >
       <div className="mx-auto max-w-6xl px-5 sm:px-8">
         <div className="flex flex-wrap items-end justify-between gap-6">
@@ -137,17 +151,29 @@ export function CraftChapter() {
                 <Keyboard className="h-3.5 w-3.5 text-ink" />
                 <span>Hover a key to inspect</span>
               </span>
-              <span className="font-semibold tabular-nums text-ink">
-                &quot;{hoveredKey}&quot; · {activeMetric.acc}% · {activeMetric.ms}ms
+              <span className="inline-flex items-center gap-2 font-semibold tabular-nums text-ink">
+                <span>
+                  &quot;{hoveredKey}&quot; · {activeMetric.acc}% · {activeMetric.ms}ms
+                </span>
+                <span
+                  className="rounded-full px-2 py-0.5 text-[10px] font-medium"
+                  style={{
+                    backgroundColor: `color-mix(in srgb, ${tierColor} 16%, transparent)`,
+                    color: tierColor,
+                  }}
+                >
+                  {tierLabel}
+                </span>
               </span>
             </div>
 
-            <div className="space-y-2 overflow-x-auto no-scrollbar py-1">
+            <div className="space-y-1.5 py-1 sm:space-y-2">
               {KEYBOARD_LAYOUTS[layout].map((row, rowIdx) => (
                 <div
                   key={rowIdx}
-                  className="flex justify-center gap-1.5"
-                  style={{ paddingLeft: rowIdx === 1 ? 14 : rowIdx === 2 ? 32 : 0 }}
+                  className={`flex justify-center gap-1 sm:gap-1.5 ${
+                    rowIdx === 1 ? "pl-2 sm:pl-3.5" : rowIdx === 2 ? "pl-4 sm:pl-8" : ""
+                  }`}
                 >
                   {row.split("").map((ch, colIdx) => {
                     const m = KEY_METRICS[ch] ?? { acc: 97.9, ms: 104, tier: "fast" as const };
@@ -169,6 +195,7 @@ export function CraftChapter() {
                             ? "color-mix(in srgb, #d97706 55%, var(--tr-border))"
                             : "color-mix(in srgb, var(--tr-danger) 65%, var(--tr-border))";
 
+                    const isSelectedKey = ch === hoveredKey;
                     const delay = (rowIdx * 10 + colIdx) * 0.02;
 
                     return (
@@ -186,10 +213,13 @@ export function CraftChapter() {
                         onMouseEnter={() => setHoveredKey(ch)}
                         onFocus={() => setHoveredKey(ch)}
                         onClick={() => setHoveredKey(ch)}
-                        className="tactile-key flex h-10 w-9 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-semibold text-ink sm:h-11 sm:w-11"
+                        className="tactile-key flex h-8 w-[26px] shrink-0 items-center justify-center rounded-md border font-mono text-[10px] font-semibold text-ink sm:h-11 sm:w-11 sm:rounded-lg sm:text-xs"
                         style={{
                           backgroundColor: keyBg,
-                          borderColor: keyBorder,
+                          borderColor: isSelectedKey ? "var(--tr-accent)" : keyBorder,
+                          boxShadow: isSelectedKey
+                            ? "0 0 0 1.5px var(--tr-accent), 0 3px 0 var(--tr-border)"
+                            : undefined,
                         }}
                       >
                         {ch}
@@ -201,34 +231,60 @@ export function CraftChapter() {
             </div>
 
             {/* Bigram Transition Bars */}
-            <div className="mt-7 grid grid-cols-2 gap-2.5 border-t border-rule pt-5 sm:grid-cols-4">
-              {BIGRAMS.map((bg) => (
-                <div
-                  key={bg.pair}
-                  className="rounded-xl border border-rule bg-desk/50 px-3 py-2.5 font-mono text-[11px]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-ink">{bg.pair}</span>
-                    <span className="tabular-nums text-ink-muted">{bg.ms}ms</span>
-                  </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-rule/50">
-                    <motion.div
-                      initial={{ width: 0 }}
-                      animate={{ width: inView ? `${bg.pct}%` : "0%" }}
-                      transition={{ duration: 0.7, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
-                      className="h-full rounded-full"
-                      style={{
-                        backgroundColor:
-                          bg.tone === "weak"
-                            ? "var(--tr-danger)"
-                            : bg.tone === "mid"
-                              ? "#d97706"
-                              : "var(--tr-success)",
-                      }}
+            <div className="mt-7 border-t border-rule pt-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-ink-muted">
+                <span>Bigram speed</span>
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: "var(--tr-success)" }}
                     />
-                  </div>
+                    Fast
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: "#d97706" }} />
+                    Mid
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: "var(--tr-danger)" }}
+                    />
+                    Slow
+                  </span>
                 </div>
-              ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {BIGRAMS.map((bg) => (
+                  <div
+                    key={bg.pair}
+                    className="rounded-xl border border-rule bg-desk/50 px-3 py-2.5 font-mono text-[11px]"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-ink">{bg.pair}</span>
+                      <span className="tabular-nums text-ink-muted">{bg.ms}ms</span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-rule/50">
+                      <motion.div
+                        initial={{ width: 0 }}
+                        animate={{ width: inView ? `${bg.pct}%` : "0%" }}
+                        transition={{ duration: 0.7, delay: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                        className="h-full rounded-full"
+                        style={{
+                          backgroundColor:
+                            bg.tone === "weak"
+                              ? "var(--tr-danger)"
+                              : bg.tone === "mid"
+                                ? "#d97706"
+                                : "var(--tr-success)",
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 

@@ -9,9 +9,9 @@ interface NavbarProps {
 
 const NAV_LINKS = [
   { href: "#engine", label: "Engine" },
+  { href: "#craft", label: "Analytics" },
   { href: "#shelf", label: "Library" },
   { href: "#themes", label: "Themes" },
-  { href: "#craft", label: "Analytics" },
   { href: "#download", label: "Download" },
 ];
 
