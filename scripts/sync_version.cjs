@@ -6,6 +6,7 @@ const pkgPath = path.join(__dirname, '../package.json');
 const cargoPath = path.join(__dirname, '../src-tauri/Cargo.toml');
 const cargoLockPath = path.join(__dirname, '../src-tauri/Cargo.lock');
 const tauriConfigPath = path.join(__dirname, '../src-tauri/tauri.conf.json');
+const websiteReleasesPath = path.join(__dirname, '../website/src/config/releases.ts');
 const tauriDir = path.join(__dirname, '../src-tauri');
 
 // 1. Read the newly bumped version from package.json
@@ -66,4 +67,13 @@ if (!lockMatch || lockMatch[1] !== version) {
     process.exit(1);
 }
 
-console.log(`\nSynced version ${version} to Cargo and Tauri configs.`);
+// 6. Sync fallbackVersion in website/src/config/releases.ts if present
+if (fs.existsSync(websiteReleasesPath)) {
+    const releasesContent = fs.readFileSync(websiteReleasesPath, 'utf8');
+    const fallbackRegex = /(fallbackVersion:\s*")[^"]*(")/;
+    if (fallbackRegex.test(releasesContent)) {
+        fs.writeFileSync(websiteReleasesPath, releasesContent.replace(fallbackRegex, `$1${version}$2`));
+    }
+}
+
+console.log(`\nSynced version ${version} to Cargo, Tauri, and website configs.`);

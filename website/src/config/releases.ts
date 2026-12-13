@@ -3,7 +3,7 @@ export const RELEASE_CONFIG = {
   repoUrl: "https://github.com/tianyi1580/typeread",
   releasesUrl: "https://github.com/tianyi1580/typeread/releases/latest",
   apiLatestUrl: "https://api.github.com/repos/tianyi1580/typeread/releases/latest",
-  fallbackVersion: "0.1.16",
+  fallbackVersion: "0.1.17",
   homebrewTap: "tianyi1580/tap",
   homebrewCask: "typeread",
   homebrewSingleCommand: "brew install --cask tianyi1580/tap/typeread",
