@@ -1,10 +1,9 @@
-import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { hasOpenModal } from "./ui/modal";
 
 type FrogVariant =
   | "leaf-frog"
   | "moss-toad"
-  | "lotus-frog"
-  | "amber-frog"
   | "rain-frog"
   | "sleepy-frog"
   | "hat-frog"
@@ -117,7 +116,7 @@ const WATER_MIN_Y = 74;
 const WATER_MAX_Y = 306;
 const MAX_ACTIVE_CRUMBS = 6;
 const INTERACTIVE_SELECTOR =
-  'button, a, input, textarea, select, [role="dialog"], [role="menu"], [role="menuitem"], [role="option"], [role="button"], [contenteditable="true"]';
+  'button, a, input, textarea, select, label, [role="dialog"], [role="alertdialog"], [role="menu"], [role="menuitem"], [role="option"], [role="button"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="slider"], [contenteditable="true"], [data-tauri-drag-region]';
 
 // Elliptical footprints (cx, cy, rx, ry) matching pond-pads.png so dropped crumbs
 // float in open water beside pads and koi don't pause invisibly beneath leaves.
@@ -221,10 +220,16 @@ export const LilyPondScene = memo(function LilyPondScene() {
   const jarRef = useRef<HTMLButtonElement>(null);
   const cursorCrumbRef = useRef<HTMLElement>(null);
   const koiElementRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const koiAgentsRef = useRef<KoiAgent[]>(createInitialKoiAgents());
+  const koiAgentsRef = useRef<KoiAgent[] | null>(null);
+  if (!koiAgentsRef.current) {
+    koiAgentsRef.current = createInitialKoiAgents();
+  }
   const crumbsRef = useRef<PondCrumb[]>([]);
   const nextIdRef = useRef(1);
   const pointerPosRef = useRef<{ x: number; y: number }>({ x: -100, y: -100 });
+  const splashTimersRef = useRef<Set<number>>(new Set());
+  const jarPopTimerRef = useRef<number | null>(null);
+  const ensureLoopRunningRef = useRef<() => void>(() => {});
 
   const [holdingCrumb, setHoldingCrumb] = useState(false);
   const [crumbs, setCrumbs] = useState<PondCrumb[]>([]);
@@ -246,9 +251,24 @@ export const LilyPondScene = memo(function LilyPondScene() {
   const spawnSplash = useCallback((x: number, y: number) => {
     const id = nextIdRef.current++;
     setSplashes((prev) => [...prev, { id, x, y }]);
-    window.setTimeout(() => {
+    const timerId = window.setTimeout(() => {
+      splashTimersRef.current.delete(timerId);
       setSplashes((prev) => prev.filter((item) => item.id !== id));
     }, 950);
+    splashTimersRef.current.add(timerId);
+  }, []);
+
+  // Clean up all pending splash and jar-pop timers on unmount.
+  useEffect(() => {
+    const splashTimers = splashTimersRef.current;
+    return () => {
+      splashTimers.forEach((timerId) => window.clearTimeout(timerId));
+      splashTimers.clear();
+      if (jarPopTimerRef.current !== null) {
+        window.clearTimeout(jarPopTimerRef.current);
+        jarPopTimerRef.current = null;
+      }
+    };
   }, []);
 
   const dropCrumbAtClientPoint = useCallback((clientX: number, clientY: number) => {
@@ -267,124 +287,175 @@ export const LilyPondScene = memo(function LilyPondScene() {
     crumbsRef.current = nextCrumbs;
     setCrumbs(nextCrumbs);
     spawnSplash(pondX, pondY);
+    ensureLoopRunningRef.current();
   }, [spawnSplash]);
 
-  // Smooth rAF koi steering & breadcrumb-eating loop (updates DOM transforms directly, 0 React renders/frame).
-  useEffect(() => {
-    koiAgentsRef.current.forEach((agent, idx) => syncKoiDom(idx, agent));
+  // Apply initial koi coordinates synchronously before first paint to prevent a (0, 0) flash.
+  useLayoutEffect(() => {
+    koiAgentsRef.current?.forEach((agent, idx) => syncKoiDom(idx, agent));
+  }, [syncKoiDom]);
 
+  // Smooth rAF koi steering & breadcrumb-eating loop (updates DOM transforms directly, 0 React renders/frame).
+  // Automatically pauses when hidden or when effects are off with no active crumbs.
+  useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
 
+    const shouldRun = () =>
+      !document.hidden && (readAmbientMotionMode() !== "off" || crumbsRef.current.length > 0);
+
     const tick = (now: number) => {
+      rafId = 0;
+      const agents = koiAgentsRef.current;
+      if (!agents || !shouldRun()) return;
+
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
       const motionMode = readAmbientMotionMode();
       const activeCrumbs = crumbsRef.current;
-      const hasCrumbs = activeCrumbs.length > 0;
+      const speedScale = motionMode === "subtle" ? 0.68 : 1;
+      const eatenIds = new Set<number>();
 
-      // Stay completely still when ambient effects are off and no crumbs are waiting to be eaten.
-      if (motionMode !== "off" || hasCrumbs) {
-        const speedScale = motionMode === "subtle" ? 0.68 : 1;
-        const eatenIds = new Set<number>();
+      for (let i = 0; i < agents.length; i++) {
+        const agent = agents[i];
+        const cfg = koiConfigs[i];
 
-        for (let i = 0; i < koiAgentsRef.current.length; i++) {
-          const agent = koiAgentsRef.current[i];
-          const cfg = koiConfigs[i];
-
-          // Find nearest uneaten breadcrumb in the pond.
-          let targetCrumb: PondCrumb | null = null;
-          let nearestDist = Infinity;
-          for (let c = 0; c < activeCrumbs.length; c++) {
-            const crumb = activeCrumbs[c];
-            if (eatenIds.has(crumb.id)) continue;
-            const d = Math.hypot(crumb.x - agent.x, crumb.y - agent.y);
-            if (d < nearestDist) {
-              nearestDist = d;
-              targetCrumb = crumb;
-            }
+        // Find nearest uneaten breadcrumb in the pond.
+        let targetCrumb: PondCrumb | null = null;
+        let nearestDist = Infinity;
+        for (let c = 0; c < activeCrumbs.length; c++) {
+          const crumb = activeCrumbs[c];
+          if (eatenIds.has(crumb.id)) continue;
+          const d = Math.hypot(crumb.x - agent.x, crumb.y - agent.y);
+          if (d < nearestDist) {
+            nearestDist = d;
+            targetCrumb = crumb;
           }
+        }
 
-          if (targetCrumb) {
-            // Wake immediately and swim gracefully toward the breadcrumb!
-            agent.pauseTimer = 0;
-            const desiredAngle = Math.atan2(targetCrumb.y - agent.y, targetCrumb.x - agent.x);
-            const diff = wrapAngleDiff(desiredAngle, agent.angle);
-            const maxTurn = 4.2 * dt;
-            agent.angle += clamp(diff, -maxTurn, maxTurn);
+        if (targetCrumb) {
+          // Wake immediately and swim gracefully toward the breadcrumb!
+          agent.pauseTimer = 0;
+          const desiredAngle = Math.atan2(targetCrumb.y - agent.y, targetCrumb.x - agent.x);
+          const diff = wrapAngleDiff(desiredAngle, agent.angle);
+          const maxTurn = 4.2 * dt;
+          agent.angle += clamp(diff, -maxTurn, maxTurn);
 
-            const targetSpeed = nearestDist < 28 ? 26 : 40 + (i % 3) * 4;
-            agent.speed += (targetSpeed - agent.speed) * Math.min(1, dt * 4.5);
+          const targetSpeed = nearestDist < 28 ? 26 : 40 + (i % 3) * 4;
+          agent.speed += (targetSpeed - agent.speed) * Math.min(1, dt * 4.5);
 
-            // Snout sits slightly ahead of the koi center (~8 pond px).
-            const snoutX = agent.x + Math.cos(agent.angle) * 8;
-            const snoutY = agent.y + Math.sin(agent.angle) * 8;
-            const snoutDist = Math.hypot(targetCrumb.x - snoutX, targetCrumb.y - snoutY);
+          // Snout sits slightly ahead of the koi center (~8 pond px).
+          const snoutX = agent.x + Math.cos(agent.angle) * 8;
+          const snoutY = agent.y + Math.sin(agent.angle) * 8;
+          const snoutDist = Math.hypot(targetCrumb.x - snoutX, targetCrumb.y - snoutY);
 
-            if (snoutDist < 8.5 || nearestDist < 10) {
-              eatenIds.add(targetCrumb.id);
-              agent.pauseTimer = 1.9;
-              agent.speed = 3;
-              agent.mode = "hover";
+          if (snoutDist < 8.5 || nearestDist < 10) {
+            eatenIds.add(targetCrumb.id);
+            agent.pauseTimer = 1.9;
+            agent.speed = 3;
+            agent.mode = "hover";
+            const nextWp = pickHomeWaypoint(cfg);
+            agent.targetX = nextWp.x;
+            agent.targetY = nextWp.y;
+            spawnSplash(targetCrumb.x, targetCrumb.y);
+          } else {
+            agent.x = clamp(agent.x + Math.cos(agent.angle) * agent.speed * dt, WATER_MIN_X, WATER_MAX_X);
+            agent.y = clamp(agent.y + Math.sin(agent.angle) * agent.speed * dt, WATER_MIN_Y, WATER_MAX_Y);
+            agent.mode = "eager";
+          }
+        } else if (motionMode !== "off") {
+          // Calm meandering home-zone cruising with occasional gentle hover pauses.
+          if (agent.pauseTimer > 0) {
+            agent.pauseTimer -= dt;
+            agent.speed += (1.2 - agent.speed) * Math.min(1, dt * 3);
+            agent.x = clamp(agent.x + Math.cos(agent.angle) * agent.speed * dt * 0.4, WATER_MIN_X, WATER_MAX_X);
+            agent.y = clamp(agent.y + Math.sin(agent.angle) * agent.speed * dt * 0.4, WATER_MIN_Y, WATER_MAX_Y);
+            agent.mode = "hover";
+          } else {
+            const dx = agent.targetX - agent.x;
+            const dy = agent.targetY - agent.y;
+            const dist = Math.hypot(dx, dy);
+
+            if (dist < 10) {
               const nextWp = pickHomeWaypoint(cfg);
               agent.targetX = nextWp.x;
               agent.targetY = nextWp.y;
-              spawnSplash(targetCrumb.x, targetCrumb.y);
+              if (Math.random() < 0.42) {
+                agent.pauseTimer = 2.2 + Math.random() * 2.4;
+              }
             } else {
+              const desiredAngle = Math.atan2(dy, dx);
+              const diff = wrapAngleDiff(desiredAngle, agent.angle);
+              const maxTurn = 1.35 * speedScale * dt;
+              agent.angle += clamp(diff, -maxTurn, maxTurn);
+              const cruise = cfg.cruiseSpeed * speedScale;
+              agent.speed += (cruise - agent.speed) * Math.min(1, dt * 2.5);
               agent.x = clamp(agent.x + Math.cos(agent.angle) * agent.speed * dt, WATER_MIN_X, WATER_MAX_X);
               agent.y = clamp(agent.y + Math.sin(agent.angle) * agent.speed * dt, WATER_MIN_Y, WATER_MAX_Y);
-              agent.mode = "eager";
-            }
-          } else if (motionMode !== "off") {
-            // Calm meandering home-zone cruising with occasional gentle hover pauses.
-            if (agent.pauseTimer > 0) {
-              agent.pauseTimer -= dt;
-              agent.speed += (1.2 - agent.speed) * Math.min(1, dt * 3);
-              agent.x = clamp(agent.x + Math.cos(agent.angle) * agent.speed * dt * 0.4, WATER_MIN_X, WATER_MAX_X);
-              agent.y = clamp(agent.y + Math.sin(agent.angle) * agent.speed * dt * 0.4, WATER_MIN_Y, WATER_MAX_Y);
-              agent.mode = "hover";
-            } else {
-              const dx = agent.targetX - agent.x;
-              const dy = agent.targetY - agent.y;
-              const dist = Math.hypot(dx, dy);
-
-              if (dist < 10) {
-                const nextWp = pickHomeWaypoint(cfg);
-                agent.targetX = nextWp.x;
-                agent.targetY = nextWp.y;
-                if (Math.random() < 0.42) {
-                  agent.pauseTimer = 2.2 + Math.random() * 2.4;
-                }
-              } else {
-                const desiredAngle = Math.atan2(dy, dx);
-                const diff = wrapAngleDiff(desiredAngle, agent.angle);
-                const maxTurn = 1.35 * speedScale * dt;
-                agent.angle += clamp(diff, -maxTurn, maxTurn);
-                const cruise = cfg.cruiseSpeed * speedScale;
-                agent.speed += (cruise - agent.speed) * Math.min(1, dt * 2.5);
-                agent.x = clamp(agent.x + Math.cos(agent.angle) * agent.speed * dt, WATER_MIN_X, WATER_MAX_X);
-                agent.y = clamp(agent.y + Math.sin(agent.angle) * agent.speed * dt, WATER_MIN_Y, WATER_MAX_Y);
-                agent.mode = "swim";
-              }
+              agent.mode = "swim";
             }
           }
-
-          syncKoiDom(i, agent);
         }
 
-        if (eatenIds.size > 0) {
-          const remaining = activeCrumbs.filter((crumb) => !eatenIds.has(crumb.id));
-          crumbsRef.current = remaining;
-          setCrumbs(remaining);
-        }
+        syncKoiDom(i, agent);
       }
 
+      if (eatenIds.size > 0) {
+        const remaining = activeCrumbs.filter((crumb) => !eatenIds.has(crumb.id));
+        crumbsRef.current = remaining;
+        setCrumbs(remaining);
+      }
+
+      if (shouldRun()) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const ensureLoopRunning = () => {
+      if (rafId !== 0 || !shouldRun()) return;
+      lastTime = performance.now();
       rafId = window.requestAnimationFrame(tick);
     };
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    ensureLoopRunningRef.current = ensureLoopRunning;
+    ensureLoopRunning();
+
+    const onVisibilityChange = () => {
+      if (document.hidden && rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      } else {
+        ensureLoopRunning();
+      }
+    };
+
+    const effectsObserver =
+      typeof MutationObserver === "function"
+        ? new MutationObserver(() => ensureLoopRunning())
+        : null;
+    effectsObserver?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-effects"],
+    });
+
+    const motionQuery =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    motionQuery?.addEventListener?.("change", ensureLoopRunning);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      ensureLoopRunningRef.current = () => {};
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      effectsObserver?.disconnect();
+      motionQuery?.removeEventListener?.("change", ensureLoopRunning);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [spawnSplash, syncKoiDom]);
 
   // While holding a breadcrumb, track the cursor and drop it into the pond on click.
@@ -404,7 +475,7 @@ export const LilyPondScene = memo(function LilyPondScene() {
     };
 
     const onPointerDown = (event: PointerEvent) => {
-      if (event.button === 2) {
+      if (event.button !== 0) {
         setHoldingCrumb(false);
         return;
       }
@@ -412,8 +483,8 @@ export const LilyPondScene = memo(function LilyPondScene() {
       if (jarRef.current && target && jarRef.current.contains(target)) {
         return; // Let the clay jar click handler toggle holding state.
       }
-      if (target?.closest(INTERACTIVE_SELECTOR)) {
-        // Clicking an app button, link, input, or modal puts the crumb away cleanly.
+      if (hasOpenModal() || target?.closest(INTERACTIVE_SELECTOR)) {
+        // Clicking an app control, titlebar, or anything while a modal is open puts the crumb away cleanly.
         setHoldingCrumb(false);
         return;
       }
@@ -435,24 +506,41 @@ export const LilyPondScene = memo(function LilyPondScene() {
       setHoldingCrumb(false);
     };
 
+    const onWindowBlur = () => {
+      setHoldingCrumb(false);
+    };
+
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerdown", onPointerDown, { capture: true });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("blur", onWindowBlur);
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerdown", onPointerDown, { capture: true });
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("contextmenu", onContextMenu);
+      window.removeEventListener("blur", onWindowBlur);
     };
   }, [dropCrumbAtClientPoint, holdingCrumb]);
 
   const handleJarClick = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
-    pointerPosRef.current = { x: event.clientX, y: event.clientY };
+    if (event.clientX === 0 && event.clientY === 0 && jarRef.current) {
+      const rect = jarRef.current.getBoundingClientRect();
+      pointerPosRef.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    } else {
+      pointerPosRef.current = { x: event.clientX, y: event.clientY };
+    }
     setHoldingCrumb((prev) => !prev);
     setJarPopping(true);
-    window.setTimeout(() => setJarPopping(false), 260);
+    if (jarPopTimerRef.current !== null) {
+      window.clearTimeout(jarPopTimerRef.current);
+    }
+    jarPopTimerRef.current = window.setTimeout(() => {
+      jarPopTimerRef.current = null;
+      setJarPopping(false);
+    }, 260);
   }, []);
 
   return (
@@ -480,7 +568,6 @@ export const LilyPondScene = memo(function LilyPondScene() {
                 koiElementRefs.current[index] = el;
               }}
               className="pond-koi-agent"
-              data-state="swim"
               style={
                 {
                   width: `${(100 * cfg.size) / POND_WIDTH}%`,

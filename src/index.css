@@ -1120,7 +1120,6 @@ html[data-effects="off"] .satin-wisp {
   transform: translate(-50%, -50%);
   background: url("/lily-pond/breadcrumb.png") center / contain no-repeat;
   image-rendering: pixelated;
-  animation: pond-crumb-bob 1.8s ease-in-out infinite;
 }
 .pond-floating-crumb::after {
   content: "";
@@ -1132,7 +1131,7 @@ html[data-effects="off"] .satin-wisp {
   border: 1px solid rgba(173, 232, 250, 0.55);
   border-radius: 50% !important;
   transform: translate(-50%, -50%) scale(0.5);
-  animation: pond-crumb-ring 1.8s ease-out infinite;
+  opacity: 0;
 }
 .pond-eat-splash {
   position: absolute;
@@ -1141,8 +1140,8 @@ html[data-effects="off"] .satin-wisp {
   border: 1px solid rgba(210, 245, 255, 0.85);
   border-radius: 50% !important;
   transform: translate(-50%, -50%) scale(0.3);
+  opacity: 0;
   pointer-events: none;
-  animation: pond-splash-burst 0.9s ease-out forwards;
 }
 .pond-eat-splash::after {
   content: "";
@@ -1154,7 +1153,7 @@ html[data-effects="off"] .satin-wisp {
   background: #e8fbff;
   box-shadow: -7px -5px #d4f5ff, 8px -4px #ffefad, 1px -8px #d4f5ff, -5px 4px #a8e4fa, 6px 3px #a8e4fa;
   transform: translate(-50%, -50%);
-  animation: pond-splash-dots 0.65s ease-out forwards;
+  opacity: 0;
 }
 .pond-clay-jar {
   position: fixed;
@@ -1311,6 +1310,18 @@ html[data-effects="off"] .satin-wisp {
   }
   [data-effects="full"] .pond-firefly {
     animation: pond-firefly-glow var(--ff-time) ease-in-out var(--ff-delay) infinite;
+  }
+  .pond-floating-crumb {
+    animation: pond-crumb-bob 1.8s ease-in-out infinite;
+  }
+  .pond-floating-crumb::after {
+    animation: pond-crumb-ring 1.8s ease-out infinite;
+  }
+  .pond-eat-splash {
+    animation: pond-splash-burst 0.9s ease-out forwards;
+  }
+  .pond-eat-splash::after {
+    animation: pond-splash-dots 0.65s ease-out forwards;
   }
 }
 @keyframes cafe-idle {

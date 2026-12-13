@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LilyPondScene } from "../LilyPondScene";
+import { Modal } from "../ui/modal";
 
 describe("LilyPondScene clay jar & koi feeding", () => {
   let rafQueue: FrameRequestCallback[] = [];
@@ -147,5 +148,124 @@ describe("LilyPondScene clay jar & koi feeding", () => {
     });
     expect(container.querySelector(".pond-cursor-crumb")).toBeNull();
     expect(container.querySelectorAll(".pond-floating-crumb")).toHaveLength(0);
+  });
+
+  it("cancels holding cleanly on non-primary click, titlebar drag, window blur, or open modal backdrop", () => {
+    const onCloseModal = vi.fn();
+    const { container, getByRole, rerender } = render(
+      <>
+        <LilyPondScene />
+        <header data-tauri-drag-region>Titlebar</header>
+        <Modal isOpen={false} onClose={onCloseModal} ariaLabel="Test Dialog">
+          <div>Modal Body</div>
+        </Modal>
+      </>,
+    );
+
+    const jar = getByRole("button", { name: /breadcrumb/i });
+    const titlebar = container.querySelector("[data-tauri-drag-region]") as HTMLElement;
+
+    // Middle-click cancels instead of dropping a crumb.
+    fireEvent.click(jar, { clientX: 900, clientY: 600 });
+    act(() => {
+      document.body.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 1, clientX: 200, clientY: 200 }),
+      );
+    });
+    expect(container.querySelector(".pond-cursor-crumb")).toBeNull();
+    expect(container.querySelectorAll(".pond-floating-crumb")).toHaveLength(0);
+
+    // Clicking a desktop titlebar drag region cancels instead of dropping a crumb.
+    fireEvent.click(jar, { clientX: 900, clientY: 600 });
+    act(() => {
+      titlebar.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, clientX: 200, clientY: 12 }),
+      );
+    });
+    expect(container.querySelector(".pond-cursor-crumb")).toBeNull();
+    expect(container.querySelectorAll(".pond-floating-crumb")).toHaveLength(0);
+
+    // Window blur puts the crumb away cleanly.
+    fireEvent.click(jar, { clientX: 900, clientY: 600 });
+    fireEvent.blur(window);
+    expect(container.querySelector(".pond-cursor-crumb")).toBeNull();
+
+    // When a modal is open, clicking the modal backdrop cancels holding without blocking modal dismissal or dropping a crumb.
+    fireEvent.click(jar, { clientX: 900, clientY: 600 });
+    rerender(
+      <>
+        <LilyPondScene />
+        <header data-tauri-drag-region>Titlebar</header>
+        <Modal isOpen={true} onClose={onCloseModal} ariaLabel="Test Dialog">
+          <div>Modal Body</div>
+        </Modal>
+      </>,
+    );
+    const pointerDown = new MouseEvent("pointerdown", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: 20,
+      clientY: 20,
+    });
+    act(() => {
+      document.body.dispatchEvent(pointerDown);
+    });
+    expect(pointerDown.defaultPrevented).toBe(false);
+    expect(container.querySelector(".pond-cursor-crumb")).toBeNull();
+    expect(container.querySelectorAll(".pond-floating-crumb")).toHaveLength(0);
+  });
+
+  it("positions the cursor crumb at the jar center when activated via keyboard and pauses idle rAF when effects are off", () => {
+    document.documentElement.setAttribute("data-effects", "off");
+    const { container, getByRole } = render(<LilyPondScene />);
+    const stage = container.querySelector(".pond-stage") as HTMLDivElement;
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 960,
+      height: 640,
+      right: 960,
+      bottom: 640,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // When effects are off and no crumbs exist, no idle animation frame is scheduled.
+    expect(rafQueue).toHaveLength(0);
+
+    const jar = getByRole("button", { name: /breadcrumb/i });
+    vi.spyOn(jar, "getBoundingClientRect").mockReturnValue({
+      left: 900,
+      top: 580,
+      width: 42,
+      height: 46,
+      right: 942,
+      bottom: 626,
+      x: 900,
+      y: 580,
+      toJSON: () => ({}),
+    });
+
+    // Keyboard activation reports clientX=0, clientY=0; crumb should anchor to jar center (921, 603).
+    fireEvent.click(jar, { clientX: 0, clientY: 0 });
+    const cursorCrumb = container.querySelector(".pond-cursor-crumb") as HTMLElement;
+    expect(cursorCrumb).not.toBeNull();
+    expect(cursorCrumb.style.transform).toBe("translate3d(921px, 603px, 0)");
+
+    // Dropping a crumb wakes the rAF loop even with effects="off", lets a koi eat it, then pauses again.
+    act(() => {
+      document.body.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, clientX: 190, clientY: 210 }),
+      );
+    });
+    expect(rafQueue.length).toBeGreaterThan(0);
+
+    act(() => {
+      stepFrames(60, 40);
+    });
+    expect(container.querySelectorAll(".pond-floating-crumb")).toHaveLength(0);
+    expect(rafQueue).toHaveLength(0);
   });
 });
