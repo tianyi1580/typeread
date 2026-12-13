@@ -76,6 +76,49 @@ describe("LilyPondScene clay jar & koi feeding", () => {
     expect(hoveringKoi.length).toBeGreaterThanOrEqual(1);
   });
 
+  it("layers floating lily pads above swimming koi and below perched frogs, and nudges crumbs off lily pads", () => {
+    const { container, getByRole } = render(<LilyPondScene />);
+    const stage = container.querySelector(".pond-stage") as HTMLDivElement;
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 480,
+      height: 320,
+      right: 480,
+      bottom: 320,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const children = Array.from(stage.children);
+    const lastKoiIdx = children.reduce(
+      (acc, el, idx) => (el.classList.contains("pond-koi-agent") ? idx : acc),
+      -1,
+    );
+    const padsIdx = children.findIndex((el) => el.classList.contains("pond-pads-layer"));
+    const firstFrogIdx = children.findIndex((el) => el.classList.contains("pond-frog"));
+
+    expect(lastKoiIdx).toBeGreaterThanOrEqual(0);
+    expect(padsIdx).toBeGreaterThan(lastKoiIdx);
+    expect(firstFrogIdx).toBeGreaterThan(padsIdx);
+
+    // Dropping a crumb directly onto the center lily pad (216, 198) nudges it into adjacent open water.
+    const jar = getByRole("button", { name: /breadcrumb/i });
+    fireEvent.click(jar, { clientX: 440, clientY: 300 });
+    act(() => {
+      document.body.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, clientX: 216, clientY: 198 }),
+      );
+    });
+    const crumb = container.querySelector(".pond-floating-crumb") as HTMLElement;
+    expect(crumb).not.toBeNull();
+    const crumbX = (parseFloat(crumb.style.left) / 100) * 480;
+    const crumbY = (parseFloat(crumb.style.top) / 100) * 320;
+    const distFromPadCenter = Math.hypot((crumbX - 216) / 18, (crumbY - 198) / 10);
+    expect(distFromPadCenter).toBeGreaterThanOrEqual(1);
+  });
+
   it("cancels holding a breadcrumb on Escape or when clicking another UI button", () => {
     const { container, getByRole } = render(
       <>

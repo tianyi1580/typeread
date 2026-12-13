@@ -119,8 +119,55 @@ const MAX_ACTIVE_CRUMBS = 6;
 const INTERACTIVE_SELECTOR =
   'button, a, input, textarea, select, [role="dialog"], [role="menu"], [role="menuitem"], [role="option"], [role="button"], [contenteditable="true"]';
 
+// Elliptical footprints (cx, cy, rx, ry) matching pond-pads.png so dropped crumbs
+// float in open water beside pads and koi don't pause invisibly beneath leaves.
+const LILY_PAD_FOOTPRINTS: ReadonlyArray<readonly [number, number, number, number]> = [
+  [62, 152, 22, 12], [418, 154, 24, 12], [80, 274, 23, 12],
+  [162, 122, 19, 11], [256, 112, 20, 11], [326, 134, 19, 10],
+  [42, 204, 21, 12], [216, 198, 18, 10], [430, 206, 22, 12], [324, 286, 21, 11],
+  [24, 114, 13, 7], [112, 116, 12, 7], [208, 98, 12, 7], [298, 96, 11, 6],
+  [458, 118, 13, 8], [22, 248, 14, 8], [132, 232, 12, 7], [272, 218, 12, 7],
+  [342, 210, 12, 7], [460, 272, 15, 8], [44, 304, 14, 8], [184, 302, 15, 8],
+  [252, 296, 13, 7], [418, 302, 16, 9],
+];
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function isUnderLilyPad(x: number, y: number, padMargin = 2): boolean {
+  for (let i = 0; i < LILY_PAD_FOOTPRINTS.length; i++) {
+    const [cx, cy, rx, ry] = LILY_PAD_FOOTPRINTS[i];
+    const dx = (x - cx) / (rx + padMargin);
+    const dy = (y - cy) / (ry + padMargin);
+    if (dx * dx + dy * dy < 1) return true;
+  }
+  return false;
+}
+
+function nudgeToOpenWater(x: number, y: number, margin = 4): { x: number; y: number } {
+  let nx = clamp(x, WATER_MIN_X, WATER_MAX_X);
+  let ny = clamp(y, WATER_MIN_Y, WATER_MAX_Y);
+  for (let pass = 0; pass < 3; pass++) {
+    let pushed = false;
+    for (let i = 0; i < LILY_PAD_FOOTPRINTS.length; i++) {
+      const [cx, cy, rx, ry] = LILY_PAD_FOOTPRINTS[i];
+      const erx = rx + margin;
+      const ery = ry + margin;
+      const dx = (nx - cx) / erx;
+      const dy = (ny - cy) / ery;
+      const d = Math.hypot(dx, dy);
+      if (d < 1) {
+        const ux = d > 0.001 ? dx / d : 0;
+        const uy = d > 0.001 ? dy / d : 1;
+        nx = clamp(cx + ux * (erx + 1), WATER_MIN_X, WATER_MAX_X);
+        ny = clamp(cy + uy * (ery + 1), WATER_MIN_Y, WATER_MAX_Y);
+        pushed = true;
+      }
+    }
+    if (!pushed) break;
+  }
+  return { x: nx, y: ny };
 }
 
 function wrapAngleDiff(target: number, current: number): number {
@@ -131,12 +178,16 @@ function wrapAngleDiff(target: number, current: number): number {
 }
 
 function pickHomeWaypoint(cfg: KoiConfig): { x: number; y: number } {
-  const theta = Math.random() * Math.PI * 2;
-  const scale = 0.45 + Math.random() * 0.55;
-  return {
-    x: clamp(cfg.homeX + Math.cos(theta) * cfg.radiusX * scale, WATER_MIN_X + 6, WATER_MAX_X - 6),
-    y: clamp(cfg.homeY + Math.sin(theta) * cfg.radiusY * scale, WATER_MIN_Y + 4, WATER_MAX_Y - 6),
-  };
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const theta = Math.random() * Math.PI * 2;
+    const scale = 0.45 + Math.random() * 0.55;
+    const x = clamp(cfg.homeX + Math.cos(theta) * cfg.radiusX * scale, WATER_MIN_X + 6, WATER_MAX_X - 6);
+    const y = clamp(cfg.homeY + Math.sin(theta) * cfg.radiusY * scale, WATER_MIN_Y + 4, WATER_MAX_Y - 6);
+    if (!isUnderLilyPad(x, y, 5)) {
+      return { x, y };
+    }
+  }
+  return nudgeToOpenWater(cfg.homeX, cfg.homeY, 6);
 }
 
 function createInitialKoiAgents(): KoiAgent[] {
@@ -207,8 +258,9 @@ export const LilyPondScene = memo(function LilyPondScene() {
     const rect = stage.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
 
-    const pondX = clamp(((clientX - rect.left) / rect.width) * POND_WIDTH, WATER_MIN_X, WATER_MAX_X);
-    const pondY = clamp(((clientY - rect.top) / rect.height) * POND_HEIGHT, WATER_MIN_Y, WATER_MAX_Y);
+    const rawX = ((clientX - rect.left) / rect.width) * POND_WIDTH;
+    const rawY = ((clientY - rect.top) / rect.height) * POND_HEIGHT;
+    const { x: pondX, y: pondY } = nudgeToOpenWater(rawX, rawY, 4);
 
     const crumb: PondCrumb = { id: nextIdRef.current++, x: pondX, y: pondY };
     const nextCrumbs = [...crumbsRef.current.slice(-(MAX_ACTIVE_CRUMBS - 1)), crumb];
@@ -441,6 +493,7 @@ export const LilyPondScene = memo(function LilyPondScene() {
               <i className="pond-koi-hover" />
             </div>
           ))}
+          <div className="pond-pads-layer" />
           {crumbs.map((crumb) => (
             <i
               key={crumb.id}

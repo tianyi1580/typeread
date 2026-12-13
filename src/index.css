@@ -1107,6 +1107,12 @@ html[data-effects="off"] .satin-wisp {
   top: 50%;
   transform: translate(-50%, -50%);
 }
+.pond-pads-layer {
+  position: absolute;
+  inset: 0;
+  background: url("/lily-pond/pond-pads.png") center / 100% 100% no-repeat;
+  pointer-events: none;
+}
 .pond-floating-crumb {
   position: absolute;
   width: 2.1%;
