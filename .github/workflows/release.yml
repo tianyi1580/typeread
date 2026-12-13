@@ -16,7 +16,7 @@ jobs:
       version: ${{ steps.verify_versions.outputs.version }}
       tag: ${{ steps.verify_versions.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Verify version consistency
         id: verify_versions
@@ -48,11 +48,19 @@ jobs:
             }
             const cargoLockVersion = cargoLockMatch[1];
 
+            const websiteReleases = fs.readFileSync("website/src/config/releases.ts", "utf8");
+            const websiteVersionMatch = websiteReleases.match(/fallbackVersion:\s*"([^"]+)"/);
+            if (!websiteVersionMatch) {
+              throw new Error("Missing fallbackVersion in website/src/config/releases.ts");
+            }
+            const websiteFallbackVersion = websiteVersionMatch[1];
+
             const versions = {
               "package.json": pkgVersion,
               "src-tauri/tauri.conf.json": tauriVersion,
               "src-tauri/Cargo.toml": cargoTomlVersion,
               "src-tauri/Cargo.lock": cargoLockVersion,
+              "website/src/config/releases.ts": websiteFallbackVersion,
             };
 
             const unique = new Set(Object.values(versions));
@@ -72,7 +80,7 @@ jobs:
             console.log(`Verified consistent version ${pkgVersion}`);
           '
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Check download site and catalog
@@ -89,10 +97,12 @@ jobs:
 
       - name: Create or reuse draft GitHub release
         id: create_release
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          TAG: ${{ steps.verify_versions.outputs.tag }}
         with:
           script: |
-            const tag = '${{ steps.verify_versions.outputs.tag }}';
+            const tag = process.env.TAG;
             const { data: releases } = await github.rest.repos.listReleases({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -126,16 +136,16 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: setup node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: 'npm'
 
       - name: install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'x86_64-apple-darwin,aarch64-apple-darwin' || 'x86_64-pc-windows-msvc' }}
 
@@ -149,9 +159,15 @@ jobs:
           npm run build
           cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features
 
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.platform == 'macos-latest' && '--target universal-apple-darwin' || '--target x86_64-pc-windows-msvc' }}
@@ -195,8 +211,9 @@ jobs:
 
       - name: Generate Homebrew Cask Snippet (macOS only)
         if: matrix.platform == 'macos-latest'
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
         run: |
-          VERSION="${{ needs.create-release.outputs.version }}"
           echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
 
           DMG_PATH=$(find src-tauri/target -type f -path "*/universal-apple-darwin/release/bundle/dmg/*${VERSION}*.dmg" | head -n 1)
@@ -213,29 +230,28 @@ jobs:
 
           echo "Generating Homebrew Cask for v$VERSION ($DMG_NAME)..."
 
-          cat <<EOF > homebrew-cask-snippet.txt
-          cask "typeread" do
-            version "$VERSION"
-            sha256 "$SHA256"
-
-            url "https://github.com/tianyi1580/typeread/releases/download/v#{version}/$DMG_NAME"
-            name "TypeRead"
-            desc "A minimalist, beautiful typing practice app for readers"
-            homepage "https://github.com/tianyi1580/typeread"
-
-            app "TypeRead.app"
-
-            zap trash: [
-              "~/Library/Application Support/com.tianyima.typeread",
-              "~/Library/Caches/com.tianyima.typeread",
-              "~/Library/Preferences/com.tianyima.typeread.plist",
-            ]
-          end
-          EOF
+          printf '%s\n' \
+            'cask "typeread" do' \
+            "  version \"$VERSION\"" \
+            "  sha256 \"$SHA256\"" \
+            '' \
+            "  url \"https://github.com/tianyi1580/typeread/releases/download/v#{version}/$DMG_NAME\"" \
+            '  name "TypeRead"' \
+            '  desc "A minimalist, beautiful typing practice app for readers"' \
+            '  homepage "https://github.com/tianyi1580/typeread"' \
+            '' \
+            '  app "TypeRead.app"' \
+            '' \
+            '  zap trash: [' \
+            '    "~/Library/Application Support/com.tianyima.typeread",' \
+            '    "~/Library/Caches/com.tianyima.typeread",' \
+            '    "~/Library/Preferences/com.tianyima.typeread.plist",' \
+            '  ]' \
+            'end' > homebrew-cask-snippet.txt
 
       - name: Upload Homebrew Snippet
         if: matrix.platform == 'macos-latest'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: homebrew-cask-${{ env.APP_VERSION }}
           path: homebrew-cask-snippet.txt
@@ -248,7 +264,7 @@ jobs:
       contents: write
     steps:
       - name: Download Homebrew Snippet
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: homebrew-cask-${{ needs.create-release.outputs.version }}
 
@@ -272,7 +288,7 @@ jobs:
           curl --retry 5 --retry-delay 3 --retry-all-errors -fsSLI "$DMG_URL"
 
       - name: Checkout Homebrew Tap Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: tianyi1580/homebrew-tap
           path: homebrew-tap
