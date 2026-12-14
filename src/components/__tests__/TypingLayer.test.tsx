@@ -164,4 +164,33 @@ describe("TypingLayer window shift transition", () => {
       }
     }
   });
+
+  it("renders Space typed on a newline target as correct rather than a mistyped newline", () => {
+    const chapterText = "ab\ncd\nef";
+    const tokens = tokenizeText(chapterText);
+    const snapshot: TypingSnapshot = {
+      currentWordIndex: 2,
+      words: [
+        { typed: "ab ", completed: true, skipped: false },
+        { typed: "cdx", completed: true, skipped: false },
+        { typed: "", completed: false, skipped: false },
+      ],
+    };
+
+    const { container } = render(
+      <TypingLayer
+        tokens={tokens}
+        snapshot={snapshot}
+        chapterText={chapterText}
+        fontFamily="monospace"
+        fontRevision={0}
+        interactionMode="type"
+      />,
+    );
+
+    const firstWord = container.querySelector('[data-word-index="0"]');
+    const secondWord = container.querySelector('[data-word-index="1"]');
+    expect(firstWord?.querySelector(".typing-newline-error")).toBeNull();
+    expect(secondWord?.querySelector(".typing-newline-error")).not.toBeNull();
+  });
 });

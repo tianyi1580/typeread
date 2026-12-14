@@ -343,10 +343,27 @@ describe("applyTypingInput: mistakes and Backspace", () => {
     expect(completion).toMatchObject({ correctChars: 3, errors: 1, typedChars: 4 });
   });
 
-  it("Space at an Enter target is marked wrong", () => {
-    const s = type(start("a\nb"), "a ");
-    const ev = s.events[1];
-    expect(ev).toMatchObject({ type: "space", char: " ", expected: "\n", isCorrect: false });
+  it("Space at a carriage return / newline target is marked correct, including multi-newline breaks", () => {
+    const s = type(start("a\nb\n\nc"), "a b \nc");
+    expect(progress(s)).toBe(1);
+    expect(s.events.every((e) => e.isCorrect)).toBe(true);
+    expect(s.events[1]).toMatchObject({
+      type: "space",
+      char: " ",
+      expected: "\n",
+      isCorrect: true,
+      correctChars: 2,
+      typedChars: 2,
+      errors: 0,
+    });
+    const metrics = finalizeMetrics(s.events, 1_000, s.clock);
+    expect(metrics.accuracy).toBe(100);
+    expect(metrics.errors).toBe(0);
+  });
+
+  it("non-space/non-enter character at a newline target is marked wrong", () => {
+    const s = type(start("a\nb"), "ax");
+    expect(s.events[1]).toMatchObject({ type: "char", char: "x", expected: "\n", isCorrect: false, errors: 1 });
   });
 
   it("Enter at a Space target is marked wrong", () => {
@@ -603,6 +620,9 @@ describe("normalizeForCompare / computeWordScore", () => {
 
   it("scores exact, wrong, short and long words", () => {
     expect(computeWordScore("cat ", "cat ")).toEqual({ correctChars: 4, typedChars: 4, errors: 0 });
+    expect(computeWordScore("cat\n", "cat ")).toEqual({ correctChars: 4, typedChars: 4, errors: 0 });
+    expect(computeWordScore("cat\n\n", "cat \n")).toEqual({ correctChars: 5, typedChars: 5, errors: 0 });
+    expect(computeWordScore("cat ", "cat\n")).toEqual({ correctChars: 3, typedChars: 4, errors: 1 });
     expect(computeWordScore("cat ", "cxt ")).toEqual({ correctChars: 3, typedChars: 4, errors: 1 });
     expect(computeWordScore("cat ", "ca")).toEqual({ correctChars: 2, typedChars: 2, errors: 0 });
     expect(computeWordScore("cat", "cats")).toEqual({ correctChars: 3, typedChars: 4, errors: 1 });

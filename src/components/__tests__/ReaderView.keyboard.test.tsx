@@ -266,12 +266,16 @@ describe("ReaderView keyboard handling", () => {
     expect(typedState()).toBe("ab |");
   });
 
-  it("Enter is required for newline separators", () => {
-    renderReader({ chapters: ["ab\ncd", "x"] });
+  it("Enter or Space advances cleanly across newline separators", () => {
+    renderReader({ chapters: ["ab\ncd\nef", "x"] });
     typeText("ab");
     key("Enter");
     expect(wordIndex()).toBe(1);
-    expect(typedState()).toBe("ab\n|");
+    expect(typedState()).toBe("ab\n||");
+    typeText("cd");
+    key(" ");
+    expect(wordIndex()).toBe(2);
+    expect(typedState()).toBe("ab\n|cd |");
   });
 
   it("ignores keys whose name is longer than one character", () => {

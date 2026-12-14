@@ -171,9 +171,10 @@ impl LiveSessionAnalytics {
         let expected = normalized_single_char(event.expected.as_deref());
         let typed = event.char.as_deref().filter(|value| value.chars().count() == 1);
         let is_typed_event = matches!(event.r#type.as_str(), "char" | "space" | "enter");
-        let is_correct = event
-            .is_correct
-            .unwrap_or_else(|| event.char == event.expected);
+        let is_correct = event.is_correct.unwrap_or_else(|| {
+            event.char == event.expected
+                || (event.expected.as_deref() == Some("\n") && event.char.as_deref() == Some(" "))
+        });
 
         if is_typed_event {
             if let Some(cursor_index) = event.cursor_index {

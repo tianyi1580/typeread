@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useCallback, useState, useLayoutEffect, useImperativeHandle, memo, forwardRef } from "react";
 import { cn } from "../lib/utils";
 import type { InteractionMode, TokenizedWord, TypingSnapshot, WordTypingState } from "../types";
-import { normalizeForCompare } from "../utils/typing";
+import { charactersMatch, normalizeForCompare } from "../utils/typing";
 import { useAppStore } from "../store/app-store";
 import { useEffectiveEffects } from "../hooks/useEffectiveEffects";
 
@@ -1012,7 +1012,7 @@ function renderWordParts(
     let isMistypedSpace = false;
     let isMistypedNewline = false;
     if (typedChar !== undefined) {
-      const correct = normalizeForCompare(typedChar, ignoredCharacters) === normalizeForCompare(expectedChar, ignoredCharacters);
+      const correct = charactersMatch(expectedChar, typedChar, ignoredCharacters);
       if (correct) {
         charClass = "relative text-[var(--success)]";
       } else {

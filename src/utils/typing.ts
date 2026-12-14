@@ -128,6 +128,23 @@ export function normalizeForCompare(input: string, ignoredCharacterSet?: Readonl
 }
 
 /**
+ * Checks whether a typed character satisfies an expected character.
+ * Pressing either Enter (`\n`) or Space (` `) satisfies a carriage return (`\n`) target.
+ */
+export function charactersMatch(
+  expected: string,
+  typed: string,
+  ignoredCharacterSet?: ReadonlySet<string>,
+) {
+  const normalizedExpected = normalizeForCompare(expected, ignoredCharacterSet);
+  const normalizedTyped = normalizeForCompare(typed, ignoredCharacterSet);
+  if (normalizedExpected === normalizedTyped) {
+    return true;
+  }
+  return normalizedExpected === "\n" && normalizedTyped === " ";
+}
+
+/**
  * Checks if a character is in the ignored set.
  * 
  * @param char - The character to check.
@@ -360,7 +377,7 @@ export function computeWordScore(expected: string, typed: string, options: Typin
     if (!got && exp) {
       continue;
     }
-    if (exp === got) {
+    if (exp !== undefined && got !== undefined && charactersMatch(exp, got)) {
       correctChars += 1;
     } else if (got) {
       errors += 1;
@@ -571,9 +588,7 @@ export function applyTypingInput(
     if (charIsIgnored(inputChar, options.ignoredCharacterSet)) {
       return { snapshot };
     }
-    const isCorrect =
-      normalizeForCompare(inputChar, options.ignoredCharacterSet) ===
-      normalizeForCompare(expected ?? "", options.ignoredCharacterSet);
+    const isCorrect = charactersMatch(expected ?? "", inputChar, options.ignoredCharacterSet);
     current.typed += inputChar;
 
     autoConsumeIgnoredCharacters(current, token, options.ignoredCharacterSet);
