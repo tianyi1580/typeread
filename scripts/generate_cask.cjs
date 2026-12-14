@@ -65,6 +65,15 @@ const dmgPath = getLatestDmg(version);
 const sha256 = calculateSha256(dmgPath);
 const dmgFilename = path.basename(dmgPath);
 
+const postflightBlock = process.env.APPLE_SIGNING_IDENTITY
+    ? ''
+    : `
+  # Bypasses the "damaged" warning by removing the quarantine flag after install
+  postflight do
+    system_command "xattr", args: ["-rd", "com.apple.quarantine", "#{appdir}/TypeRead.app"]
+  end
+`;
+
 const caskTemplate = `
 cask "typeread" do
   version "${version}"
@@ -76,7 +85,7 @@ cask "typeread" do
   homepage "https://github.com/tianyi1580/typeread"
 
   app "TypeRead.app"
-
+${postflightBlock}
   zap trash: [
     "~/Library/Application Support/com.tianyima.typeread",
     "~/Library/Caches/com.tianyima.typeread",

@@ -228,6 +228,7 @@ jobs:
         if: matrix.platform == 'macos-latest'
         env:
           VERSION: ${{ needs.create-release.outputs.version }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
 
@@ -245,24 +246,35 @@ jobs:
 
           echo "Generating Homebrew Cask for v$VERSION ($DMG_NAME)..."
 
-          printf '%s\n' \
-            'cask "typeread" do' \
-            "  version \"$VERSION\"" \
-            "  sha256 \"$SHA256\"" \
-            '' \
-            "  url \"https://github.com/tianyi1580/typeread/releases/download/v#{version}/$DMG_NAME\"" \
-            '  name "TypeRead"' \
-            '  desc "A minimalist, beautiful typing practice app for readers"' \
-            '  homepage "https://github.com/tianyi1580/typeread"' \
-            '' \
-            '  app "TypeRead.app"' \
-            '' \
-            '  zap trash: [' \
-            '    "~/Library/Application Support/com.tianyima.typeread",' \
-            '    "~/Library/Caches/com.tianyima.typeread",' \
-            '    "~/Library/Preferences/com.tianyima.typeread.plist",' \
-            '  ]' \
-            'end' > homebrew-cask-snippet.txt
+          {
+            printf '%s\n' \
+              'cask "typeread" do' \
+              "  version \"$VERSION\"" \
+              "  sha256 \"$SHA256\"" \
+              '' \
+              "  url \"https://github.com/tianyi1580/typeread/releases/download/v#{version}/$DMG_NAME\"" \
+              '  name "TypeRead"' \
+              '  desc "A minimalist, beautiful typing practice app for readers"' \
+              '  homepage "https://github.com/tianyi1580/typeread"' \
+              '' \
+              '  app "TypeRead.app"'
+            if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+              printf '%s\n' \
+                '' \
+                '  # Bypasses the "damaged" warning by removing the quarantine flag after install' \
+                '  postflight do' \
+                '    system_command "xattr", args: ["-rd", "com.apple.quarantine", "#{appdir}/TypeRead.app"]' \
+                '  end'
+            fi
+            printf '%s\n' \
+              '' \
+              '  zap trash: [' \
+              '    "~/Library/Application Support/com.tianyima.typeread",' \
+              '    "~/Library/Caches/com.tianyima.typeread",' \
+              '    "~/Library/Preferences/com.tianyima.typeread.plist",' \
+              '  ]' \
+              'end'
+          } > homebrew-cask-snippet.txt
 
       - name: Upload Homebrew Snippet
         if: matrix.platform == 'macos-latest'
