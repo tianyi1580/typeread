@@ -89,6 +89,19 @@ export const api = {
     call<BookRecord>("download_catalog_book", { bookId }),
   setWindowVibrancy: (enabled: boolean) =>
     isDesktop() ? call<boolean>("set_window_vibrancy", { enabled }) : Promise.resolve(false),
+  prepareKeyboardSoundNative: (packId: string) =>
+    call<void>("prepare_keyboard_sound_native", { packId }),
+  loadCustomKeyboardSoundNative: (samples: Float32Array, sampleRate: number) => {
+    const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
+    return call<void>("load_custom_keyboard_sound_native", {
+      samplesBase64: bytesToBase64(bytes),
+      sampleRate,
+    });
+  },
+  playKeyboardSoundNative: (code: string) =>
+    invoke<void>("play_keyboard_sound_native", { code }),
+  stopKeyboardSoundNative: () =>
+    isDesktop() ? call<void>("stop_keyboard_sound_native") : Promise.resolve(),
   openUrl: async (url: string) => {
     if (isDesktop()) {
       await tauriOpenUrl(url);

@@ -36,6 +36,93 @@ export async function readCustomSound(id: CustomKeyboardSound): Promise<CustomCl
   return clip;
 }
 
+/**
+ * Finds the first real keystroke transient (ignoring low-level mic/room noise),
+ * preserves a ~1 ms attack pre-roll snapped to a near-zero crossing, and normalizes peak gain.
+ */
+export function trimKeystrokeSamples(samples: Float32Array, sampleRate: number): Float32Array<ArrayBuffer> {
+  const n = samples.length;
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    const v = Math.abs(samples[i]);
+    if (v > peak) peak = v;
+  }
+  if (peak < 0.0001) {
+    throw new Error("The recording is silent. Choose another clip.");
+  }
+
+  // Estimate leading room/mic noise floor from the first 4 ms if it's below 12% of peak.
+  const leadCount = Math.min(n, Math.round(sampleRate * 0.004));
+  let leadPeak = 0;
+  for (let i = 0; i < leadCount; i++) {
+    const v = Math.abs(samples[i]);
+    if (v > leadPeak) leadPeak = v;
+  }
+  const noiseFloor = leadPeak < peak * 0.12 ? leadPeak : 0;
+  const threshold = Math.min(peak * 0.22, Math.max(peak * 0.10, noiseFloor * 2.5));
+
+  // Require at least 2 samples within a 0.3 ms window to reject single-sample glitches.
+  const sustainWin = Math.max(2, Math.round(sampleRate * 0.0003));
+  let hit = 0;
+  for (let i = 0; i < n; i++) {
+    if (Math.abs(samples[i]) >= threshold) {
+      const end = Math.min(n, i + sustainWin);
+      let count = 0;
+      for (let j = i; j < end; j++) {
+        if (Math.abs(samples[j]) >= threshold * 0.7) count++;
+      }
+      if (count >= 2 || i + 1 >= n) {
+        hit = i;
+        break;
+      }
+    }
+  }
+
+  let start = 0;
+  if (hit > 0) {
+    const minBack = Math.round(sampleRate * 0.0008);
+    const maxBack = Math.round(sampleRate * 0.0015);
+    const quiet = Math.max(peak * 0.025, noiseFloor * 1.15);
+    start = Math.max(0, hit - minBack);
+    const limit = Math.min(hit, maxBack);
+    for (let k = minBack; k <= limit; k++) {
+      const idx = hit - k;
+      start = idx;
+      if (Math.abs(samples[idx]) <= quiet) break;
+    }
+
+    // Snap to nearest minimum-amplitude sample around the trim point to avoid DC clicks.
+    const lo = Math.max(0, start - Math.round(sampleRate * 0.00035));
+    const hi = Math.min(hit, start + Math.round(sampleRate * 0.00015));
+    let bestIdx = start;
+    let bestAmp = Math.abs(samples[start]);
+    for (let idx = lo; idx <= hi; idx++) {
+      const amp = Math.abs(samples[idx]);
+      if (amp < bestAmp) {
+        bestAmp = amp;
+        bestIdx = idx;
+      }
+    }
+    start = bestIdx;
+  }
+
+  const trimmed = new Float32Array(new ArrayBuffer((n - start) * 4));
+  const scale = 0.23 / peak;
+  for (let i = 0; i < trimmed.length; i++) {
+    trimmed[i] = samples[start + i] * scale;
+  }
+
+  // Apply a tiny 0.3 ms fade-in only if the trimmed boundary isn't already near zero.
+  if (trimmed.length > 0 && Math.abs(trimmed[0]) > 0.004) {
+    const fadeSamples = Math.min(trimmed.length, Math.max(1, Math.round(sampleRate * 0.0003)));
+    for (let i = 0; i < fadeSamples; i++) {
+      trimmed[i] *= i / fadeSamples;
+    }
+  }
+
+  return trimmed;
+}
+
 export async function saveCustomSound(file: File, audio: AudioContext): Promise<CustomKeyboardSound> {
   if (file.size > 5 * 1024 * 1024) throw new Error("Choose a recording under 5 MB.");
   const buffer = await audio.decodeAudioData(await file.arrayBuffer()).catch(() => {
@@ -54,10 +141,7 @@ export async function saveCustomSound(file: File, audio: AudioContext): Promise<
       samples.set(values);
     }
   }
-  if (peak < 0.0001) throw new Error("The recording is silent. Choose another clip.");
-  const onset = samples.findIndex(value => Math.abs(value) >= peak * 0.012);
-  const trimmed = samples.slice(Math.max(0, onset - Math.round(buffer.sampleRate * 0.0003)));
-  for (let i = 0; i < trimmed.length; i++) trimmed[i] *= 0.23 / peak;
+  const trimmed = trimKeystrokeSamples(samples, buffer.sampleRate);
   const id: CustomKeyboardSound = `custom:${crypto.randomUUID()}/${file.name}`;
   await accessClips("readwrite", store => store.put({ samples: trimmed, sampleRate: buffer.sampleRate }, id));
   return id;

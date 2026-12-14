@@ -1,4 +1,5 @@
 mod analytics;
+mod audio;
 mod catalog;
 mod db;
 mod models;
@@ -877,6 +878,76 @@ async fn set_window_vibrancy(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn prepare_keyboard_sound_native(
+    app: tauri::AppHandle,
+    pack_id: String,
+    audio: tauri::State<'_, audio::NativeAudioEngine>,
+) -> Result<(), String> {
+    let resource_dir = app.path().resource_dir().ok();
+    let rx = audio.enqueue_prepare_pack(pack_id, resource_dir)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .map_err(|_| "Audio manager failed to reply.".to_string())?
+            .map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn load_custom_keyboard_sound_native(
+    samples_base64: String,
+    sample_rate: u32,
+    audio: tauri::State<'_, audio::NativeAudioEngine>,
+) -> Result<(), String> {
+    use base64::{engine::general_purpose, Engine as _};
+    if !(8_000..=384_000).contains(&sample_rate) {
+        return Err("Unsupported custom audio sample rate.".to_string());
+    }
+    let bytes = general_purpose::STANDARD
+        .decode(samples_base64.as_bytes())
+        .map_err(|e| format!("Invalid custom audio payload: {e}"))?;
+    // Allow up to 2 seconds at 192 kHz (384,000 samples) with a small safety margin.
+    if bytes.is_empty() || bytes.len() % 4 != 0 || bytes.len() > 4 * 400_000 {
+        return Err("Invalid custom audio buffer size.".to_string());
+    }
+    let samples: Vec<f32> = bytes
+        .chunks_exact(4)
+        .map(|chunk| {
+            let v = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            if v.is_finite() { v } else { 0.0 }
+        })
+        .collect();
+    let rx = audio.enqueue_load_custom(samples, sample_rate)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .map_err(|_| "Audio manager failed to reply.".to_string())?
+            .map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn play_keyboard_sound_native(code: &str, audio: tauri::State<'_, audio::NativeAudioEngine>) {
+    let _ = audio.play(code);
+}
+
+#[tauri::command]
+async fn stop_keyboard_sound_native(
+    audio: tauri::State<'_, audio::NativeAudioEngine>,
+) -> Result<(), String> {
+    let Some(rx) = audio.enqueue_stop() else {
+        return Ok(());
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = rx.recv_timeout(Duration::from_secs(2));
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -898,6 +969,7 @@ fn main() {
                 }
             }
             app.manage(state);
+            app.manage(audio::NativeAudioEngine::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -925,7 +997,11 @@ fn main() {
             set_window_vibrancy,
             fetch_catalog,
             download_catalog_book,
-            save_share_image
+            save_share_image,
+            prepare_keyboard_sound_native,
+            load_custom_keyboard_sound_native,
+            play_keyboard_sound_native,
+            stop_keyboard_sound_native
         ])
         .run(tauri::generate_context!())
         .expect("failed to run application");

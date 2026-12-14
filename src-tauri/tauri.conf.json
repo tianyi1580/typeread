@@ -41,7 +41,9 @@
       "../public/fonts/OpenDyslexic/OFL.txt": "licenses/OpenDyslexic/OFL.txt",
       "../public/fonts/OpenDyslexicMono/LICENSE.txt": "licenses/OpenDyslexicMono/LICENSE.txt",
       "../public/keyboard-sounds/CREDITS.txt": "licenses/keyboard-sounds/CREDITS.txt",
-      "../public/keyboard-sounds/LICENSE.txt": "licenses/keyboard-sounds/LICENSE.txt"
+      "../public/keyboard-sounds/LICENSE.txt": "licenses/keyboard-sounds/LICENSE.txt",
+      "../public/keyboard-sounds/*.wav": "keyboard-sounds/",
+      "../public/keyboard-sounds/*.json": "keyboard-sounds/"
     },
     "icon": [
       "icons/32x32.png",

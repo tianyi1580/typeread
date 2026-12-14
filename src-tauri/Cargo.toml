@@ -30,6 +30,8 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 sha2 = "0.10"
 hex = "0.4"
 encoding_rs = "0.8.35"
+cpal = "0.15.3"
+hound = "3.5.1"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 window-vibrancy = "0.6.0"
