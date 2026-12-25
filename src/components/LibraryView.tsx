@@ -210,7 +210,7 @@ export function LibraryView({
                 type="button"
                 onClick={() => onOpenBook(spotlightBook.id, "type")}
                 aria-label={`Open ${spotlightBook.title}`}
-                className="relative aspect-[2/3] w-16 shrink-0 overflow-hidden rounded-xl border border-[var(--border)] shadow-lg transition hover:scale-[1.03] sm:w-20"
+                className="relative aspect-[2/3] w-16 shrink-0 overflow-hidden rounded-xl border border-[var(--border)] transition hover:scale-[1.03] sm:w-20"
               >
                 <BookArtwork book={spotlightBook} themeName={themeName} compact />
               </button>
@@ -540,7 +540,7 @@ export function LibraryView({
                 <article
                   key={book.id}
                   className={cn(
-                    "library-record group relative isolate flex flex-col rounded-[22px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_92%,transparent)] text-left shadow-panel transition duration-200 hover:-translate-y-1 hover:border-[var(--accent)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]",
+                    "library-record group relative isolate flex flex-col rounded-[22px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_92%,transparent)] text-left transition duration-200 hover:-translate-y-1 hover:border-[var(--accent)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]",
                     themeName === "frosted-glass" &&
                       "border-white/[0.09] border-t-white/[0.17] bg-[linear-gradient(180deg,rgba(36,36,40,0.68)_0%,rgba(20,20,22,0.74)_100%)]",
                     menuBookId === book.id && "z-40",
@@ -883,24 +883,6 @@ function BookArtwork({
           : "bg-[var(--panel-soft)]",
       )}
     >
-      <div
-        className={cn("absolute inset-0", themeName === "frosted-glass" ? "opacity-25" : "opacity-40")}
-        style={{
-          background:
-            themeName === "frosted-glass"
-              ? `
-                radial-gradient(at 0% 0%, rgba(255, 255, 255, 0.22) 0px, transparent 52%),
-                radial-gradient(at 100% 100%, rgba(113, 113, 122, 0.24) 0px, transparent 52%)
-              `
-              : `
-                radial-gradient(at 0% 0%, ${theme.accent} 0px, transparent 50%),
-                radial-gradient(at 100% 0%, ${theme.accentSoft} 0px, transparent 50%),
-                radial-gradient(at 100% 100%, ${theme.accent} 0px, transparent 50%),
-                radial-gradient(at 0% 100%, ${theme.accentSoft} 0px, transparent 50%)
-              `,
-          filter: "blur(32px)",
-        }}
-      />
       <div className="absolute inset-0 flex items-center justify-center p-3 text-center">
         <span
           className={cn(
