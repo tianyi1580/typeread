@@ -18,6 +18,9 @@ use zip::ZipArchive;
 use crate::models::{BookChapter, BookChunk, ParsedImport};
 
 const CHUNK_TARGET: usize = 2000;
+const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_PDF_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_COVER_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Parses a file based on its extension into a `ParsedImport`.
 /// Supports TXT, MD, EPUB, and PDF formats.
@@ -80,19 +83,27 @@ fn recompute_chapter_offsets(chapters: &mut [BookChapter]) {
 /// Reads a plain-text source, honouring UTF-8/UTF-16 byte-order marks (the BOM is stripped so
 /// it never becomes an invisible, untypeable first character) and falling back to
 /// Windows-1252 for legacy files that are not valid UTF-8.
-fn read_text_source(path: &Path) -> Result<String> {
-    let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+fn decode_text_bytes(bytes: Vec<u8>) -> String {
     if let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(&bytes) {
         let (text, _) = encoding.decode_without_bom_handling(&bytes[bom_len..]);
-        return Ok(text.into_owned());
+        return text.into_owned();
     }
     match String::from_utf8(bytes) {
-        Ok(text) => Ok(text),
+        Ok(text) => text,
         Err(err) => {
             let (text, _, _) = encoding_rs::WINDOWS_1252.decode(err.as_bytes());
-            Ok(text.into_owned())
+            text.into_owned()
         }
     }
+}
+
+fn read_text_source(path: &Path) -> Result<String> {
+    let meta = fs::metadata(path).with_context(|| format!("failed to inspect {}", path.display()))?;
+    if meta.len() > MAX_TEXT_BYTES {
+        bail!("Text file exceeds maximum supported size (64 MB).");
+    }
+    let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    Ok(decode_text_bytes(bytes))
 }
 
 fn parse_txt(path: &Path) -> Result<ParsedImport> {
@@ -249,13 +260,19 @@ fn parse_markdown(path: &Path) -> Result<ParsedImport> {
 }
 
 fn parse_pdf(path: &Path) -> Result<ParsedImport> {
+    let meta = fs::metadata(path).with_context(|| format!("failed to inspect PDF {}", path.display()))?;
+    if meta.len() > MAX_PDF_BYTES {
+        bail!("PDF file exceeds maximum supported size (128 MB).");
+    }
     let bytes = fs::read(path).with_context(|| format!("failed to read PDF {}", path.display()))?;
     let title = fallback_title(path);
 
     let mut document = pdf_extract::Document::load_mem(&bytes)
         .with_context(|| format!("failed to read PDF {}", path.display()))?;
     if document.is_encrypted() {
-        document.decrypt("").context("failed to decrypt PDF")?;
+        document
+            .decrypt("")
+            .map_err(|_| anyhow!("This PDF is password-protected or encrypted and cannot be imported."))?;
     }
     let raw_pages = pdf_layout::extract_pages(&document)
         .with_context(|| format!("failed to extract text from PDF {}", path.display()))?;
@@ -293,6 +310,9 @@ fn parse_pdf(path: &Path) -> Result<ParsedImport> {
     }
 
     if chapters.is_empty() {
+        if !raw_pages.is_empty() {
+            bail!("No selectable text found in PDF (it appears to be a scanned image PDF without OCR).");
+        }
         bail!("No readable text content found in file.");
     }
 
@@ -510,6 +530,9 @@ fn chapters_from_pdf_toc(
 
         let body = lines.join("\n\n");
         let fixed_body = fix_separated_words(&body);
+        if fixed_body.trim().is_empty() {
+            continue;
+        }
         let full_text = prepend_heading(title, &fixed_body);
         chapters.push(build_chapter(index, title, &full_text));
     }
@@ -641,13 +664,10 @@ fn parse_epub(path: &Path, covers_dir: &Path) -> Result<ParsedImport> {
         }
     }
 
-    let mut chapters = if explicit_sections.is_empty() {
-        vec![build_chapter(
-            0,
-            &title,
-            "This EPUB did not expose readable XHTML content.",
-        )]
-    } else {
+    if explicit_sections.is_empty() {
+        bail!("No readable text content found in EPUB. The file may be image-only or DRM-protected.");
+    }
+    let mut chapters = if explicit_sections.len() <= 2 {
         let full_text = explicit_sections
             .iter()
             .map(|(_, _, text)| text.as_str())
@@ -666,6 +686,8 @@ fn parse_epub(path: &Path, covers_dir: &Path) -> Result<ParsedImport> {
         } else {
             build_chapters(explicit_sections)
         }
+    } else {
+        build_chapters(explicit_sections)
     };
     recompute_chapter_offsets(&mut chapters);
 
@@ -704,7 +726,6 @@ fn chapters_from_text(source: &str, fallback: &str) -> Vec<BookChapter> {
 
 fn build_chapter(index: usize, title: &str, text: &str) -> BookChapter {
     let normalized = normalize_text(text);
-    let chunks = chunk_text(&normalized);
     let len = utf16_len(&normalized);
     BookChapter {
         id: format!("chapter-{index}"),
@@ -712,7 +733,7 @@ fn build_chapter(index: usize, title: &str, text: &str) -> BookChapter {
         start: 0,
         end: len,
         text: normalized,
-        chunks,
+        chunks: Vec::new(),
     }
 }
 
@@ -1258,6 +1279,15 @@ const MAX_ZIP_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ARCHIVE_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_HTML_DEPTH: usize = 256;
 
+fn is_backlink_element(el: &scraper::node::Element) -> bool {
+    if el.attr("role") == Some("doc-backlink") {
+        return true;
+    }
+    el.attr("epub:type")
+        .map(|val| val.split_whitespace().any(|tok| tok == "backlink"))
+        .unwrap_or(false)
+}
+
 fn collect_inline_text(
     node: scraper::ElementRef<'_>,
     preserve_newlines: bool,
@@ -1287,7 +1317,8 @@ fn collect_inline_text(
                 if matches!(
                     tag,
                     "script" | "style" | "svg" | "nav" | "footer" | "header" | "img"
-                ) {
+                ) || is_backlink_element(el)
+                {
                     continue;
                 }
                 if tag == "br" {
@@ -1337,7 +1368,8 @@ fn walk_html_element(
             | "noscript"
             | "template"
             | "img"
-    ) {
+    ) || is_backlink_element(element.value())
+    {
         return;
     }
     if tag == "br" {
@@ -1425,12 +1457,7 @@ fn html_to_text(source: &str) -> (Option<String>, String) {
         .expect("valid self-closing tag sanitizing regex")
     });
     let sanitized = self_closing_pattern.replace_all(source, "");
-
-    static IMG_REGEX: OnceLock<Regex> = OnceLock::new();
-    let img_pattern = IMG_REGEX
-        .get_or_init(|| Regex::new(r"(?is)<img[^>]*>").expect("valid img sanitizing regex"));
-    let stripped = img_pattern.replace_all(&sanitized, "");
-    let document = Html::parse_document(&stripped);
+    let document = Html::parse_document(&sanitized);
     let title_selector = Selector::parse("h1, h2, h3, title").expect("valid title selector");
     let body_selector = Selector::parse("body").expect("valid body selector");
 
@@ -1534,8 +1561,12 @@ fn extract_cover(
     }
     let hash = stable_path_hash(book_path);
     let destination = covers_dir.join(format!("{safe_title}_{hash:016x}.{extension}"));
-    let bytes = match read_zip_bytes_budgeted(archive, href, remaining_archive_bytes) {
-        Ok(bytes) => bytes,
+    let mut cover_budget = (*remaining_archive_bytes).min(MAX_COVER_BYTES);
+    let bytes = match read_zip_bytes_budgeted(archive, href, &mut cover_budget) {
+        Ok(bytes) => {
+            *remaining_archive_bytes = remaining_archive_bytes.saturating_sub(bytes.len() as u64);
+            bytes
+        }
         Err(err) if is_archive_size_limit_error(&err) => return Err(err),
         Err(_) => return Ok(None),
     };
@@ -1625,7 +1656,7 @@ fn read_zip_string_budgeted(
     remaining_budget: &mut u64,
 ) -> Result<String> {
     let bytes = read_zip_bytes_budgeted(archive, name, remaining_budget)?;
-    String::from_utf8(bytes).with_context(|| format!("archive entry {name} is not valid UTF-8"))
+    Ok(decode_text_bytes(bytes))
 }
 
 #[cfg(test)]
@@ -1658,10 +1689,30 @@ fn chapter_title_from_path(index: usize, href: &str) -> String {
         .unwrap_or_else(|| format!("Chapter {}", index + 1))
 }
 
+fn is_invisible_or_control_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{180E}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{061C}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    ) || (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+}
+
 fn normalize_text(source: &str) -> String {
     static MULTI_BLANK_LINE_REGEX: OnceLock<Regex> = OnceLock::new();
     static SPACE_BEFORE_PUNCT_REGEX: OnceLock<Regex> = OnceLock::new();
-    let normalized = source
+    let cleaned: String = source
+        .chars()
+        .filter(|ch| !is_invisible_or_control_char(*ch))
+        .collect();
+    let normalized = cleaned
         .replace('\u{00a0}', " ")
         .replace("\r\n", "\n")
         .replace('\r', "\n")
@@ -1822,7 +1873,17 @@ pub fn fix_separated_words(text: &str) -> String {
                     let is_joined_valid = word_set.contains(joined_lower.as_str()) 
                         || is_contraction(&joined_lower);
                     
-                    if is_joined_valid && (!is_w1_valid || !is_w2_valid) {
+                    let can_merge_boundary = w1
+                        .chars()
+                        .last()
+                        .map(|c| c.is_ascii_alphabetic())
+                        .unwrap_or(false)
+                        && w2
+                            .chars()
+                            .next()
+                            .map(|c| c.is_ascii_alphabetic() && c.is_ascii_lowercase())
+                            .unwrap_or(false);
+                    if can_merge_boundary && is_joined_valid && (!is_w1_valid || !is_w2_valid) {
                         let merged = format!("{}{}", w1, w2);
                         new_words.push(merged);
                         i += 2;
@@ -1958,7 +2019,6 @@ mod tests {
         assert!(book.chapters[4].text.contains("left right tab glue narrow thin wide"));
         assert!(book.chapters[6].text.contains("cafe\u{301}"));
         assert!(book.chapters[8].text.contains("👩‍💻"));
-        assert!(book.chapters[9].chunks.len() > 1);
         assert!(book.chapters[9].text.contains("p40w30"));
         assert!(book.chapters[10].text.ends_with('Z'));
     }
@@ -2105,7 +2165,7 @@ mod tests {
         for (file, needle) in [
             ("Typing Lab Empty.txt", "No readable text"),
             ("Typing Lab Corrupt.epub", ""),
-            ("Typing Lab Blank.pdf", "No readable text"),
+            ("Typing Lab Blank.pdf", "No selectable text found in PDF"),
             ("Typing Lab Unsupported.rtf", "unsupported file type: rtf"),
         ] {
             let error = match parse_file(&dir.join(file), &dir) {
@@ -2386,7 +2446,7 @@ mod tests {
         let parsed = parse_file(&md_path, &covers_dir).expect("parse welcome book");
         assert_eq!(parsed.format, "md");
         assert_eq!(parsed.chapters.len(), 4);
-        assert_eq!(parsed.chapters[0].title, "Getting Started with TypeRead");
+        assert_eq!(parsed.chapters[0].title, "Welcome to TypeRead");
         assert_eq!(parsed.chapters[0].start, 0);
         for pair in parsed.chapters.windows(2) {
             assert_eq!(pair[0].end, pair[1].start);
@@ -2537,7 +2597,7 @@ mod tests {
         assert!(
             pdf_err
                 .to_string()
-                .contains("No readable text content found in file."),
+                .contains("No selectable text found in PDF"),
             "unexpected pdf error: {pdf_err:#}"
         );
 

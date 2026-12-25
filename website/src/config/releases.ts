@@ -8,10 +8,6 @@ export const RELEASE_CONFIG = {
   homebrewCask: "typeread",
   homebrewSingleCommand: "brew install --cask tianyi1580/tap/typeread",
   homebrewUpgradeCommand: "brew update && brew upgrade --cask typeread",
-  homebrewCommands: [
-    "brew tap tianyi1580/tap",
-    "brew install --cask typeread",
-  ],
   appStore: {
     enabled: false, // Flip to true once TypeRead is live on the Mac App Store
     priceLabel: "$5",
@@ -35,16 +31,20 @@ export interface ReleaseAssetInfo {
   source: "live" | "fallback";
 }
 
+const FALLBACK_DMG_NAME = `TypeRead_${RELEASE_CONFIG.fallbackVersion}_universal.dmg`;
+const FALLBACK_EXE_NAME = `TypeRead_${RELEASE_CONFIG.fallbackVersion}_x64-setup.exe`;
+const FALLBACK_BASE_URL = `${RELEASE_CONFIG.repoUrl}/releases/download/v${RELEASE_CONFIG.fallbackVersion}`;
+
 export const FALLBACK_RELEASE: ReleaseAssetInfo = {
   version: RELEASE_CONFIG.fallbackVersion,
   tagName: `v${RELEASE_CONFIG.fallbackVersion}`,
   releaseUrl: RELEASE_CONFIG.releasesUrl,
   publishedAt: null,
-  macosDmgUrl: RELEASE_CONFIG.releasesUrl,
-  macosDmgName: `TypeRead_${RELEASE_CONFIG.fallbackVersion}_universal.dmg`,
+  macosDmgUrl: `${FALLBACK_BASE_URL}/${FALLBACK_DMG_NAME}`,
+  macosDmgName: FALLBACK_DMG_NAME,
   macosDmgSizeMb: null,
-  windowsInstallerUrl: RELEASE_CONFIG.releasesUrl,
-  windowsInstallerName: `TypeRead_${RELEASE_CONFIG.fallbackVersion}_x64-setup.exe`,
+  windowsInstallerUrl: `${FALLBACK_BASE_URL}/${FALLBACK_EXE_NAME}`,
+  windowsInstallerName: FALLBACK_EXE_NAME,
   windowsInstallerSizeMb: null,
   source: "fallback",
 };

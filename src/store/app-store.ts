@@ -61,6 +61,8 @@ interface AppState {
   setAnalytics: (analytics: AnalyticsSummary | null) => void;
   setChapterProgress: (bookId: number, chapterIndex: number, index: number) => void;
   setChapterReadProgress: (bookId: number, chapterIndex: number, index: number) => void;
+  updateBookTypingProgress: (bookId: number, currentIndex: number, currentChapter: number, progress?: number) => void;
+  updateBookReadingProgress: (bookId: number, readIndex: number, readChapter: number, progress?: number) => void;
   clearChapterProgress: () => void;
   pushToast: (toast: Omit<ToastItem, "id"> & { id?: string }) => string;
   dismissToast: (id: string) => void;
@@ -271,6 +273,136 @@ export const useAppStore = create<AppState>((set) => ({
         [`${bookId}-${Math.max(0, chapterIndex)}`]: Math.max(0, index),
       },
     })),
+  updateBookTypingProgress: (bookId, currentIndex, currentChapter, progress) =>
+    set((state) => {
+      const safeChapter = Math.max(0, currentChapter);
+      const safeIndex = Math.max(0, currentIndex);
+      const chapterKey = `${bookId}-${safeChapter}`;
+      const progressMapChanged = state.chapterProgress[chapterKey] !== safeIndex;
+
+      const existingBook = state.books.find((b) => b.id === bookId);
+      const nextBookProgress = progress ?? existingBook?.typeProgress ?? 0;
+      const booksChanged = Boolean(
+        existingBook &&
+          (existingBook.currentIndex !== currentIndex ||
+            existingBook.currentChapter !== currentChapter ||
+            Math.abs(existingBook.typeProgress - nextBookProgress) > 1e-6),
+      );
+
+      const active = state.currentBook;
+      const nextActiveProgress = active ? (progress ?? active.typeProgress) : 0;
+      const activeChanged = Boolean(
+        active &&
+          active.id === bookId &&
+          (active.currentIndex !== currentIndex ||
+            active.currentChapter !== currentChapter ||
+            Math.abs(active.typeProgress - nextActiveProgress) > 1e-6),
+      );
+
+      if (!progressMapChanged && !booksChanged && !activeChanged) {
+        return state;
+      }
+
+      return {
+        ...(progressMapChanged
+          ? {
+              chapterProgress: {
+                ...state.chapterProgress,
+                [chapterKey]: safeIndex,
+              },
+            }
+          : {}),
+        ...(booksChanged
+          ? {
+              books: state.books.map((b) =>
+                b.id === bookId
+                  ? {
+                      ...b,
+                      currentIndex,
+                      currentChapter,
+                      typeProgress: progress ?? b.typeProgress,
+                    }
+                  : b,
+              ),
+            }
+          : {}),
+        ...(activeChanged && active
+          ? {
+              currentBook: {
+                ...active,
+                currentIndex,
+                currentChapter,
+                typeProgress: nextActiveProgress,
+              },
+            }
+          : {}),
+      };
+    }),
+  updateBookReadingProgress: (bookId, readIndex, readChapter, progress) =>
+    set((state) => {
+      const safeChapter = Math.max(0, readChapter);
+      const safeIndex = Math.max(0, readIndex);
+      const chapterKey = `${bookId}-${safeChapter}`;
+      const progressMapChanged = state.chapterReadProgress[chapterKey] !== safeIndex;
+
+      const existingBook = state.books.find((b) => b.id === bookId);
+      const nextBookProgress = progress ?? existingBook?.readProgress ?? 0;
+      const booksChanged = Boolean(
+        existingBook &&
+          (existingBook.readIndex !== readIndex ||
+            existingBook.readChapter !== readChapter ||
+            Math.abs(existingBook.readProgress - nextBookProgress) > 1e-6),
+      );
+
+      const active = state.currentBook;
+      const nextActiveProgress = active ? (progress ?? active.readProgress) : 0;
+      const activeChanged = Boolean(
+        active &&
+          active.id === bookId &&
+          (active.readIndex !== readIndex ||
+            active.readChapter !== readChapter ||
+            Math.abs(active.readProgress - nextActiveProgress) > 1e-6),
+      );
+
+      if (!progressMapChanged && !booksChanged && !activeChanged) {
+        return state;
+      }
+
+      return {
+        ...(progressMapChanged
+          ? {
+              chapterReadProgress: {
+                ...state.chapterReadProgress,
+                [chapterKey]: safeIndex,
+              },
+            }
+          : {}),
+        ...(booksChanged
+          ? {
+              books: state.books.map((b) =>
+                b.id === bookId
+                  ? {
+                      ...b,
+                      readIndex,
+                      readChapter,
+                      readProgress: progress ?? b.readProgress,
+                    }
+                  : b,
+              ),
+            }
+          : {}),
+        ...(activeChanged && active
+          ? {
+              currentBook: {
+                ...active,
+                readIndex,
+                readChapter,
+                readProgress: nextActiveProgress,
+              },
+            }
+          : {}),
+      };
+    }),
   clearChapterProgress: () => set({ chapterProgress: {}, chapterReadProgress: {} }),
   pushToast: (toast) => {
     const id = toast.id ?? `toast-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

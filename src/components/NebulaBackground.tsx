@@ -44,7 +44,7 @@ export const NebulaBackground = memo(function NebulaBackground({
         initialX="-10%"
         initialY="-10%"
         duration={45}
-        animated={animated}
+        animated={animated && density > 0}
       />
       <NebulaBlob
         color="rgba(30, 64, 175, 0.15)"
@@ -52,7 +52,7 @@ export const NebulaBackground = memo(function NebulaBackground({
         initialX="40%"
         initialY="20%"
         duration={60}
-        animated={animated}
+        animated={animated && density > 0}
       />
       <NebulaBlob
         color="rgba(219, 39, 119, 0.1)"
@@ -60,7 +60,7 @@ export const NebulaBackground = memo(function NebulaBackground({
         initialX="10%"
         initialY="50%"
         duration={50}
-        animated={animated}
+        animated={animated && density > 0}
       />
       <NebulaBlob
         color="rgba(79, 70, 229, 0.15)"
@@ -68,7 +68,7 @@ export const NebulaBackground = memo(function NebulaBackground({
         initialX="-5%"
         initialY="35%"
         duration={55}
-        animated={animated}
+        animated={animated && density > 0}
       />
 
       {/* Static Noise Overlay - Memoized to prevent re-calculations */}
@@ -86,6 +86,7 @@ const NoiseOverlay = memo(function NoiseOverlay() {
       className="absolute inset-0 opacity-[0.03] pointer-events-none mix-blend-overlay"
       style={{
         backgroundImage: `url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E")`,
+        backgroundSize: "180px 180px",
       }}
     />
   );
@@ -130,9 +131,9 @@ export const CelestialParticles = memo(function CelestialParticles({
     let animationFrameId = 0;
     let width = 0;
     let height = 0;
+    let currentDpr = 0;
 
-    const createSprites = () => {
-      const dpr = window.devicePixelRatio || 1;
+    const createSprites = (dpr: number) => {
       const sizes = [baseSize * 0.7, baseSize * 1.3];
       spritesRef.current = sizes.map(s => {
         const spriteCanvas = document.createElement("canvas");
@@ -166,14 +167,17 @@ export const CelestialParticles = memo(function CelestialParticles({
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = width * dpr;
       canvas.height = height * dpr;
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (count > 0) {
-        createSprites();
+        if (dpr !== currentDpr || spritesRef.current.length === 0) {
+          currentDpr = dpr;
+          createSprites(dpr);
+        }
       } else {
         ctx.clearRect(0, 0, width, height);
       }
@@ -206,8 +210,10 @@ export const CelestialParticles = memo(function CelestialParticles({
       };
     }
 
+    const isActive = () => !document.hidden && document.hasFocus();
+
     const render = (time: number) => {
-      if (document.hidden || starsRef.current.length === 0) {
+      if (!isActive() || starsRef.current.length === 0) {
         animationFrameId = 0;
         return;
       }
@@ -243,8 +249,8 @@ export const CelestialParticles = memo(function CelestialParticles({
       animationFrameId = requestAnimationFrame(render);
     };
 
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
+    const syncAnimationState = () => {
+      if (!isActive()) {
         if (animationFrameId) {
           cancelAnimationFrame(animationFrameId);
           animationFrameId = 0;
@@ -254,14 +260,18 @@ export const CelestialParticles = memo(function CelestialParticles({
       }
     };
 
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    if (!document.hidden) {
+    document.addEventListener("visibilitychange", syncAnimationState);
+    window.addEventListener("focus", syncAnimationState);
+    window.addEventListener("blur", syncAnimationState);
+    if (isActive()) {
       animationFrameId = requestAnimationFrame(render);
     }
 
     return () => {
       window.removeEventListener("resize", resize);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      document.removeEventListener("visibilitychange", syncAnimationState);
+      window.removeEventListener("focus", syncAnimationState);
+      window.removeEventListener("blur", syncAnimationState);
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
   }, [count, baseSize]);

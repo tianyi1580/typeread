@@ -4,6 +4,7 @@ import {
   DEFAULT_IGNORED_CHARACTERS,
   applyTypingInput,
   calculateActiveDuration,
+  calculateActiveDurationMs,
   computeLiveMetricsFromAccumulator,
   computeMetrics,
   computeWordScore,
@@ -624,7 +625,7 @@ describe("normalizeForCompare / computeWordScore", () => {
     expect(computeWordScore("cat\n\n", "cat \n")).toEqual({ correctChars: 5, typedChars: 5, errors: 0 });
     expect(computeWordScore("cat ", "cat\n")).toEqual({ correctChars: 3, typedChars: 4, errors: 1 });
     expect(computeWordScore("cat ", "cxt ")).toEqual({ correctChars: 3, typedChars: 4, errors: 1 });
-    expect(computeWordScore("cat ", "ca")).toEqual({ correctChars: 2, typedChars: 2, errors: 0 });
+    expect(computeWordScore("cat ", "ca")).toEqual({ correctChars: 2, typedChars: 2, errors: 2 });
     expect(computeWordScore("cat", "cats")).toEqual({ correctChars: 3, typedChars: 4, errors: 1 });
     expect(computeWordScore('"hi" ', '"hi" ', { ignoredCharacterSet: QUOTES })).toEqual({
       correctChars: 3,
@@ -945,17 +946,66 @@ describe("metrics accumulator", () => {
       recordMetricsEvent(acc, ev, 1_000);
     }
     const live = computeLiveMetricsFromAccumulator(acc, 1_000, s.clock, s.snapshot, s.tokens);
-    const elapsed = calculateActiveDuration(s.events, 1_000, s.clock);
-    const reference = computeMetrics(s.events, elapsed, s.snapshot, s.tokens);
+    const elapsedMs = calculateActiveDurationMs(s.events, 1_000, s.clock);
+    const reference = computeMetrics(s.events, elapsedMs / 1000, s.snapshot, s.tokens);
 
     expect(live.typedWords).toBe(reference.typedWords);
     expect(live.typedWords).toBe(2);
     expect(live.typedChars).toBe(reference.typedChars);
     expect(live.errors).toBe(reference.errors);
     expect(live.accuracy).toBeCloseTo(reference.accuracy, 10);
-    expect(live.elapsedSeconds).toBe(reference.elapsedSeconds);
+    expect(live.elapsedSeconds).toBe(Math.round(elapsedMs / 1000));
     expect(live.wpm).toBeCloseTo(reference.wpm, 10);
     expect(live.progress).toBe(1);
+  });
+
+  it("deduplicates correctChars on backspace and word re-completion, and blocks 0%-accuracy mashing", () => {
+    // 1. Retyping after backspace does not inflate correctChars/WPM
+    const s = type(start("their book"), "th");
+    press(s, WORD_DELETE);
+    type(s, "their book");
+    const m = finalizeMetrics(s.events, 1_000, s.clock);
+    expect(m.wordsTyped).toBe(2);
+    expect(m.charsTyped).toBe(10);
+    // WPM computed strictly over 10 net correct chars
+    const activeMs = calculateActiveDurationMs(s.events, 1_000, s.clock);
+    expect(m.wpm).toBeCloseTo((10 / 5) / (activeMs / 60_000), 6);
+
+    // 2. Re-opening previous word via Backspace + Space does not double-count typedWords
+    const s2 = type(start("ab cd"), "ab ");
+    press(s2, BS, " ");
+    type(s2, "cd");
+    const m2 = finalizeMetrics(s2.events, 1_000, s2.clock);
+    expect(m2.wordsTyped).toBe(2);
+
+    // 3. 0%-accuracy key-mashing awards 0 typedWords
+    const s3 = type(start("cat dog"), "xxxxxxxx");
+    const m3 = finalizeMetrics(s3.events, 1_000, s3.clock);
+    expect(m3.wordsTyped).toBe(0);
+    expect(m3.wpm).toBe(0);
+  });
+
+  it("realigns to next word when pressing Space early and preserves text on Backspace", () => {
+    const s = type(start("the cat"), "th ");
+    expect(s.snapshot.currentWordIndex).toBe(1);
+    expect(s.snapshot.words[0].completed).toBe(true);
+    expect(s.snapshot.words[0].typed).toBe("th");
+    const evt = s.events[s.events.length - 1];
+    expect(evt).toMatchObject({ type: "space", isCorrect: false, correctChars: 2, typedChars: 2, errors: 2 });
+
+    // Backspace immediately reopens "th" without chopping off the 'h'
+    press(s, BS);
+    expect(s.snapshot.currentWordIndex).toBe(0);
+    expect(s.snapshot.words[0]).toEqual({ typed: "th", completed: false, skipped: false });
+  });
+
+  it("normalizes invisible format chars, non-breaking hyphens, fraction slashes, and two/three-em dashes", () => {
+    expect(normalizeTypingText("spot\u2060—say")).toBe("spot--say");
+    expect(normalizeTypingText("a\u200Bb\u00ADc\uFEFFd")).toBe("abcd");
+    expect(normalizeTypingText("½")).toBe("1/2");
+    expect(normalizeTypingText("well\u2011known")).toBe("well-known");
+    expect(normalizeTypingText("«hi» „ho“ 5′ 2″ 1∶2")).toBe("\"hi\" \"ho\" 5' 2\" 1:2");
+    expect(normalizeTypingText("a⸺b⸻c")).toBe("a----b------c");
   });
 
   it("returns empty metrics before the first event", () => {

@@ -403,6 +403,11 @@ export function CatalogModal({
                         <span className="shrink-0 text-[var(--success)]" title="In Library">
                           <CheckIcon size={16} /><span className="sr-only">In Library</span>
                         </span>
+                      ) : downloadingIds[book.id] ? (
+                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)]">
+                          <span className="h-3 w-3 animate-spin rounded-full border-2 border-[var(--accent)]/30 border-t-[var(--accent)]" aria-hidden="true" />
+                          Downloading…
+                        </span>
                       ) : (
                         <ChevronDownIcon size={15} className="shrink-0 -rotate-90 text-[var(--text-muted)] group-hover:text-[var(--accent)]" />
                       )}
@@ -461,6 +466,7 @@ function CatalogFilterChip({
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={cn(
         "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition",

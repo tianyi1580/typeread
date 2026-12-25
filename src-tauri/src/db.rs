@@ -44,21 +44,28 @@ struct TransitionAggregate {
 impl TransitionAggregate {
     fn merge_stat(&mut self, stat: &TransitionStat) {
         if stat.samples <= 0 {
-            if stat.error_rate.is_finite() && stat.error_rate > 0.0 {
-                self.error_count += 1;
-            }
+            let err_delta = stat.error_count.unwrap_or_else(|| {
+                if stat.error_rate.is_finite() && stat.error_rate > 0.0 {
+                    1
+                } else {
+                    0
+                }
+            });
+            self.error_count += err_delta.max(0);
             return;
         }
 
         let avg_ms = sanitize_float(stat.average_ms, 0.0);
         let dev_ms = sanitize_float(stat.deviation_ms, 0.0);
-        let clamped_rate = if stat.error_rate.is_finite() {
-            stat.error_rate.clamp(0.0, 0.999_999)
-        } else {
-            0.0
-        };
-        let total_attempts = (stat.samples as f64 / (1.0 - clamped_rate)).round() as i64;
-        let stat_errors = (total_attempts - stat.samples).max(0);
+        let stat_errors = stat.error_count.unwrap_or_else(|| {
+            let clamped_rate = if stat.error_rate.is_finite() {
+                stat.error_rate.clamp(0.0, 0.999_999)
+            } else {
+                0.0
+            };
+            let total_attempts = (stat.samples as f64 / (1.0 - clamped_rate)).round() as i64;
+            (total_attempts - stat.samples).max(0)
+        }).max(0);
 
         let stat_variance = dev_ms * dev_ms;
         let stat_m2 = stat_variance * (stat.samples as f64 - 1.0).max(0.0);
@@ -97,6 +104,7 @@ impl TransitionAggregate {
             } else {
                 self.error_count as f64 / total_attempts as f64
             },
+            error_count: Some(self.error_count),
         }
     }
 }
@@ -115,6 +123,10 @@ impl Database {
             .with_context(|| format!("failed to open database at {}", self.path.display()))?;
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .context("failed to set sqlite busy timeout")?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -8000;",
+        )
+        .context("failed to configure sqlite pragmas")?;
         Ok(conn)
     }
 
@@ -212,11 +224,40 @@ impl Database {
                 effects_intensity TEXT NOT NULL DEFAULT 'full',
                 frosted_default_migrated INTEGER NOT NULL DEFAULT 0
             );
+
+            CREATE INDEX IF NOT EXISTS idx_typing_sessions_qualifying
+                ON typing_sessions(book_id, words_typed, source);
+
+            CREATE TABLE IF NOT EXISTS lifetime_key_stats (
+                layout_id TEXT NOT NULL,
+                key TEXT NOT NULL,
+                correct INTEGER NOT NULL DEFAULT 0,
+                total INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (layout_id, key)
+            );
+
+            CREATE TABLE IF NOT EXISTS lifetime_confusions (
+                layout_id TEXT NOT NULL,
+                expected TEXT NOT NULL,
+                typed TEXT NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (layout_id, expected, typed)
+            );
+
+            CREATE TABLE IF NOT EXISTS lifetime_transitions (
+                layout_id TEXT NOT NULL,
+                combo TEXT NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                mean REAL NOT NULL DEFAULT 0,
+                m2 REAL NOT NULL DEFAULT 0,
+                error_count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (layout_id, combo)
+            );
             "#,
         )
         .context("failed to initialize database schema")?;
 
-        self.ensure_columns(&conn)?;
+        self.ensure_columns(&mut conn)?;
         conn.execute_batch(
             r#"
             CREATE INDEX IF NOT EXISTS idx_typing_sessions_book_id ON typing_sessions(book_id);
@@ -306,7 +347,7 @@ impl Database {
         Ok(())
     }
 
-    fn ensure_columns(&self, conn: &Connection) -> Result<()> {
+    fn ensure_columns(&self, conn: &mut Connection) -> Result<()> {
         ensure_column(conn, "books", "pinned", "INTEGER NOT NULL DEFAULT 0")?;
         ensure_column(conn, "books", "read_index", "INTEGER NOT NULL DEFAULT 0")?;
         ensure_column(conn, "books", "read_chapter", "INTEGER NOT NULL DEFAULT 0")?;
@@ -687,6 +728,118 @@ impl Database {
             "INTEGER NOT NULL DEFAULT 100",
         )?;
 
+        self.ensure_rollups_populated(conn)?;
+
+        Ok(())
+    }
+
+    fn ensure_rollups_populated(&self, conn: &mut Connection) -> Result<()> {
+        let has_qualifying_sessions: i64 = conn
+            .query_row(
+                r#"
+                SELECT COUNT(*) FROM session_analytics
+                INNER JOIN typing_sessions ON typing_sessions.id = session_analytics.session_id
+                WHERE typing_sessions.words_typed >= 5 AND typing_sessions.source NOT IN ('read', 'reader')
+                "#,
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if has_qualifying_sessions == 0 {
+            return Ok(());
+        }
+        let has_rollups: i64 = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM lifetime_key_stats) + (SELECT COUNT(*) FROM lifetime_confusions) + (SELECT COUNT(*) FROM lifetime_transitions)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if has_rollups > 0 {
+            return Ok(());
+        }
+        self.rebuild_rollups(conn)
+    }
+
+    fn rebuild_rollups(&self, conn: &mut Connection) -> Result<()> {
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT
+                COALESCE(NULLIF(session_analytics.keyboard_layout_id, ''), 'qwerty-us'),
+                session_analytics.confusion_json,
+                session_analytics.transition_stats_json,
+                session_analytics.key_accuracy_json
+            FROM session_analytics
+            INNER JOIN typing_sessions ON typing_sessions.id = session_analytics.session_id
+            WHERE typing_sessions.words_typed >= 5 AND typing_sessions.source NOT IN ('read', 'reader')
+            "#,
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        let mut key_map: HashMap<(String, String), (i64, i64)> = HashMap::new();
+        let mut conf_map: HashMap<(String, String, String), i64> = HashMap::new();
+        let mut trans_map: HashMap<(String, String), TransitionAggregate> = HashMap::new();
+
+        for (layout_id, confusion_json, transition_json, key_accuracy_json) in rows {
+            for pair in
+                serde_json::from_str::<Vec<ConfusionPair>>(&confusion_json).unwrap_or_default()
+            {
+                *conf_map
+                    .entry((layout_id.clone(), pair.expected, pair.typed))
+                    .or_default() += pair.count;
+            }
+            for stat in
+                serde_json::from_str::<Vec<TransitionStat>>(&transition_json).unwrap_or_default()
+            {
+                trans_map
+                    .entry((layout_id.clone(), stat.combo.clone()))
+                    .or_default()
+                    .merge_stat(&stat);
+            }
+            if let Some(ka_json) = key_accuracy_json {
+                for acc in serde_json::from_str::<Vec<crate::models::KeyAccuracy>>(&ka_json)
+                    .unwrap_or_default()
+                {
+                    let entry = key_map.entry((layout_id.clone(), acc.key)).or_insert((0, 0));
+                    entry.0 += acc.correct;
+                    entry.1 += acc.total;
+                }
+            }
+        }
+
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM lifetime_key_stats", [])?;
+        tx.execute("DELETE FROM lifetime_confusions", [])?;
+        tx.execute("DELETE FROM lifetime_transitions", [])?;
+        for ((layout_id, key), (correct, total)) in key_map {
+            tx.execute(
+                "INSERT INTO lifetime_key_stats (layout_id, key, correct, total) VALUES (?1, ?2, ?3, ?4)",
+                params![layout_id, key, correct, total],
+            )?;
+        }
+        for ((layout_id, expected, typed), count) in conf_map {
+            tx.execute(
+                "INSERT INTO lifetime_confusions (layout_id, expected, typed, count) VALUES (?1, ?2, ?3, ?4)",
+                params![layout_id, expected, typed, count],
+            )?;
+        }
+        for ((layout_id, combo), agg) in trans_map {
+            tx.execute(
+                "INSERT INTO lifetime_transitions (layout_id, combo, count, mean, m2, error_count) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![layout_id, combo, agg.count, agg.mean, agg.m2, agg.error_count],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -775,12 +928,20 @@ impl Database {
                 COALESCE(book_sessions.average_wpm, 0.0),
                 books.added_at,
                 books.type_progress,
-                books.read_progress
+                books.read_progress,
+                COALESCE(book_sessions.typed_words, 0),
+                COALESCE(book_sessions.typed_seconds, 0),
+                COALESCE(book_sessions.session_count, 0)
             FROM books
             LEFT JOIN (
-                SELECT book_id, AVG(wpm) AS average_wpm
+                SELECT
+                    book_id,
+                    SUM(wpm * MAX(duration_seconds, 1)) / NULLIF(SUM(MAX(duration_seconds, 1)), 0) AS average_wpm,
+                    CAST(COALESCE(SUM(words_typed), 0) AS INTEGER) AS typed_words,
+                    CAST(COALESCE(SUM(duration_seconds), 0) AS INTEGER) AS typed_seconds,
+                    COUNT(*) AS session_count
                 FROM typing_sessions
-                WHERE book_id > 0
+                WHERE book_id > 0 AND words_typed >= 5 AND source NOT IN ('read', 'reader')
                 GROUP BY book_id
             ) AS book_sessions ON book_sessions.book_id = books.id
             ORDER BY books.pinned DESC, books.added_at DESC
@@ -811,12 +972,20 @@ impl Database {
                 COALESCE(book_sessions.average_wpm, 0.0),
                 books.added_at,
                 books.type_progress,
-                books.read_progress
+                books.read_progress,
+                COALESCE(book_sessions.typed_words, 0),
+                COALESCE(book_sessions.typed_seconds, 0),
+                COALESCE(book_sessions.session_count, 0)
             FROM books
             LEFT JOIN (
-                SELECT book_id, AVG(wpm) AS average_wpm
+                SELECT
+                    book_id,
+                    SUM(wpm * MAX(duration_seconds, 1)) / NULLIF(SUM(MAX(duration_seconds, 1)), 0) AS average_wpm,
+                    CAST(COALESCE(SUM(words_typed), 0) AS INTEGER) AS typed_words,
+                    CAST(COALESCE(SUM(duration_seconds), 0) AS INTEGER) AS typed_seconds,
+                    COUNT(*) AS session_count
                 FROM typing_sessions
-                WHERE book_id > 0
+                WHERE book_id > 0 AND words_typed >= 5 AND source NOT IN ('read', 'reader')
                 GROUP BY book_id
             ) AS book_sessions ON book_sessions.book_id = books.id
             WHERE books.id = ?1
@@ -944,16 +1113,7 @@ impl Database {
             .unwrap_or((None, None));
 
         tx.execute(
-            r#"
-            DELETE FROM session_analytics
-            WHERE session_id IN (
-                SELECT id FROM typing_sessions WHERE book_id = ?1
-            )
-            "#,
-            params![book_id],
-        )?;
-        tx.execute(
-            "DELETE FROM typing_sessions WHERE book_id = ?1",
+            "UPDATE typing_sessions SET book_id = NULL WHERE book_id = ?1",
             params![book_id],
         )?;
         tx.execute("DELETE FROM books WHERE id = ?1", params![book_id])?;
@@ -984,6 +1144,9 @@ impl Database {
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM session_analytics", [])?;
         tx.execute("DELETE FROM typing_sessions", [])?;
+        tx.execute("DELETE FROM lifetime_key_stats", [])?;
+        tx.execute("DELETE FROM lifetime_confusions", [])?;
+        tx.execute("DELETE FROM lifetime_transitions", [])?;
         tx.execute(
             "UPDATE profile_progress SET total_xp = 0, streak_days = 0, last_active_day = NULL, rested_words_available = 100 WHERE id = 1",
             [],
@@ -1030,6 +1193,9 @@ impl Database {
 
         tx.execute("DELETE FROM session_analytics", [])?;
         tx.execute("DELETE FROM typing_sessions", [])?;
+        tx.execute("DELETE FROM lifetime_key_stats", [])?;
+        tx.execute("DELETE FROM lifetime_confusions", [])?;
+        tx.execute("DELETE FROM lifetime_transitions", [])?;
         tx.execute("DELETE FROM books", [])?;
         tx.execute(
             "UPDATE profile_progress SET total_xp = 0, streak_days = 0, last_active_day = NULL, rested_words_available = 100 WHERE id = 1",
@@ -1098,18 +1264,22 @@ impl Database {
             * endurance_multiplier)
             .round() as i64;
         let is_short_session = session.words_typed < 5;
+        let is_practice_session =
+            session.source == "test" || session.source == "practice" || session.book_id.is_none();
         let rested_words_consumed = if is_short_session {
             0
         } else {
             rested_words_available.min(session.words_typed.max(0))
         };
-        let rested_bonus_xp = (rested_words_consumed as f64
-            * accuracy_multiplier
-            * cadence_multiplier
-            * endurance_multiplier)
-            .round() as i64;
-        let is_practice_session =
-            session.source == "test" || session.source == "practice" || session.book_id.is_none();
+        let rested_bonus_xp = if is_practice_session {
+            0
+        } else {
+            (rested_words_consumed as f64
+                * accuracy_multiplier
+                * cadence_multiplier
+                * endurance_multiplier)
+                .round() as i64
+        };
         let xp_gained = if is_practice_session {
             0
         } else {
@@ -1192,8 +1362,7 @@ impl Database {
             .context("failed to serialize macro wpm")?;
         let macro_accuracy_json = serde_json::to_string(&finalized.deep_analytics.macro_accuracy)
             .context("failed to serialize macro accuracy")?;
-        let recent_wpm_json = serde_json::to_string(&finalized.deep_analytics.recent_wpm)
-            .context("failed to serialize recent wpm")?;
+        let recent_wpm_json = "[]".to_string();
         let confusion_json = serde_json::to_string(&finalized.deep_analytics.confusion_pairs)
             .context("failed to serialize confusion pairs")?;
         let transition_stats_json = serde_json::to_string(&finalized.transition_stats)
@@ -1237,6 +1406,68 @@ impl Database {
             ],
         )
         .context("failed to persist session analytics")?;
+
+        if session.words_typed >= 5 && session.source != "read" && session.source != "reader" {
+            let layout_id = if context.keyboard_layout.id.trim().is_empty() {
+                "qwerty-us"
+            } else {
+                context.keyboard_layout.id.as_str()
+            };
+            for acc in &finalized.deep_analytics.key_accuracies {
+                tx.execute(
+                    r#"
+                    INSERT INTO lifetime_key_stats (layout_id, key, correct, total)
+                    VALUES (?1, ?2, ?3, ?4)
+                    ON CONFLICT(layout_id, key) DO UPDATE SET
+                        correct = correct + excluded.correct,
+                        total = total + excluded.total
+                    "#,
+                    params![layout_id, acc.key, acc.correct, acc.total],
+                )?;
+            }
+            for pair in &finalized.deep_analytics.confusion_pairs {
+                tx.execute(
+                    r#"
+                    INSERT INTO lifetime_confusions (layout_id, expected, typed, count)
+                    VALUES (?1, ?2, ?3, ?4)
+                    ON CONFLICT(layout_id, expected, typed) DO UPDATE SET
+                        count = count + excluded.count
+                    "#,
+                    params![layout_id, pair.expected, pair.typed, pair.count],
+                )?;
+            }
+            for stat in &finalized.transition_stats {
+                let existing: Option<(i64, f64, f64, i64)> = tx
+                    .query_row(
+                        "SELECT count, mean, m2, error_count FROM lifetime_transitions WHERE layout_id = ?1 AND combo = ?2",
+                        params![layout_id, stat.combo],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .optional()?;
+                let mut agg = match existing {
+                    Some((count, mean, m2, error_count)) => TransitionAggregate {
+                        count,
+                        mean,
+                        m2,
+                        error_count,
+                    },
+                    None => TransitionAggregate::default(),
+                };
+                agg.merge_stat(stat);
+                tx.execute(
+                    r#"
+                    INSERT INTO lifetime_transitions (layout_id, combo, count, mean, m2, error_count)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    ON CONFLICT(layout_id, combo) DO UPDATE SET
+                        count = excluded.count,
+                        mean = excluded.mean,
+                        m2 = excluded.m2,
+                        error_count = excluded.error_count
+                    "#,
+                    params![layout_id, stat.combo, agg.count, agg.mean, agg.m2, agg.error_count],
+                )?;
+            }
+        }
 
 
         let total_words_after: i64 = tx.query_row(
@@ -1309,15 +1540,21 @@ impl Database {
             average_wpm,
             average_accuracy,
             sessions,
+            best_wpm,
+            best_accuracy,
+            longest_session_seconds,
         ) = conn.query_row(
             r#"
-            SELECT 
-                CAST(COALESCE(SUM(words_typed), 0) AS INTEGER), 
-                CAST(COALESCE(SUM(chars_typed), 0) AS INTEGER), 
-                CAST(COALESCE(SUM(duration_seconds), 0) AS INTEGER), 
-                COALESCE(AVG(wpm), 0.0), 
-                COALESCE(AVG(accuracy), 100.0), 
-                COUNT(*) 
+            SELECT
+                CAST(COALESCE(SUM(words_typed), 0) AS INTEGER),
+                CAST(COALESCE(SUM(chars_typed), 0) AS INTEGER),
+                CAST(COALESCE(SUM(duration_seconds), 0) AS INTEGER),
+                COALESCE(SUM(wpm * MAX(duration_seconds, 1)) / NULLIF(SUM(MAX(duration_seconds, 1)), 0), 0.0),
+                COALESCE(SUM(accuracy * MAX(chars_typed, 1)) / NULLIF(SUM(MAX(chars_typed, 1)), 0), 100.0),
+                COUNT(*),
+                COALESCE(MAX(wpm), 0.0),
+                COALESCE(MAX(accuracy), 0.0),
+                CAST(COALESCE(MAX(duration_seconds), 0) AS INTEGER)
             FROM typing_sessions
             WHERE words_typed >= 5 AND source NOT IN ('read', 'reader')
             "#,
@@ -1330,6 +1567,9 @@ impl Database {
                     sanitize_float(row.get::<_, f64>(3)?, 0.0).max(0.0),
                     sanitize_float(row.get::<_, f64>(4)?, 100.0).clamp(0.0, 100.0),
                     row.get::<_, i64>(5)?,
+                    sanitize_float(row.get::<_, f64>(6)?, 0.0).max(0.0),
+                    sanitize_float(row.get::<_, f64>(7)?, 0.0).clamp(0.0, 100.0),
+                    row.get::<_, i64>(8)?,
                 ))
             },
         )?;
@@ -1337,49 +1577,60 @@ impl Database {
         let mut history_stmt = conn.prepare(
             r#"
             SELECT
-                start_time,
+                end_time,
                 wpm,
                 accuracy,
-                words_typed
+                words_typed,
+                duration_seconds,
+                chars_typed
             FROM typing_sessions
             WHERE words_typed >= 5 AND source NOT IN ('read', 'reader')
             "#,
         )?;
-        let mut history_buckets: BTreeMap<String, (f64, f64, i64, i64)> = BTreeMap::new();
+        // (weighted_wpm_sum, duration_weight, weighted_acc_sum, chars_weight, count, words_typed)
+        let mut history_buckets: BTreeMap<String, (f64, i64, f64, i64, i64, i64)> = BTreeMap::new();
         let history_rows = history_stmt.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, f64>(1)?,
                 row.get::<_, f64>(2)?,
                 row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
             ))
         })?;
         for row in history_rows {
-            let (start_time, wpm, accuracy, words_typed) = row?;
-            let day = local_day_from_timestamp(&start_time);
-            let entry = history_buckets.entry(day).or_insert((0.0, 0.0, 0, 0));
-            entry.0 += sanitize_float(wpm, 0.0);
-            entry.1 += sanitize_float(accuracy, 0.0);
-            entry.2 += 1;
-            entry.3 += words_typed;
+            let (end_time, wpm, accuracy, words_typed, duration_seconds, chars_typed) = row?;
+            let day = local_day_from_timestamp(&end_time);
+            let dur_w = duration_seconds.max(1);
+            let char_w = chars_typed.max(1);
+            let entry = history_buckets.entry(day).or_insert((0.0, 0, 0.0, 0, 0, 0));
+            entry.0 += sanitize_float(wpm, 0.0) * dur_w as f64;
+            entry.1 += dur_w;
+            entry.2 += sanitize_float(accuracy, 0.0) * char_w as f64;
+            entry.3 += char_w;
+            entry.4 += 1;
+            entry.5 += words_typed;
         }
         let history = history_buckets
             .into_iter()
             .map(
-                |(day, (sum_wpm, sum_accuracy, count, words_typed))| crate::models::DailyMetric {
-                    day,
-                    wpm: if count > 0 {
-                        sum_wpm / count as f64
-                    } else {
-                        0.0
-                    },
-                    accuracy: if count > 0 {
-                        sum_accuracy / count as f64
-                    } else {
-                        100.0
-                    },
-                    sessions: count,
-                    words_typed,
+                |(day, (wpm_sum, dur_w, acc_sum, char_w, count, words_typed))| {
+                    crate::models::DailyMetric {
+                        day,
+                        wpm: if dur_w > 0 {
+                            wpm_sum / dur_w as f64
+                        } else {
+                            0.0
+                        },
+                        accuracy: if char_w > 0 {
+                            acc_sum / char_w as f64
+                        } else {
+                            100.0
+                        },
+                        sessions: count,
+                        words_typed,
+                    }
                 },
             )
             .collect::<Vec<_>>();
@@ -1433,10 +1684,13 @@ impl Database {
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         let profile_row = load_profile(&conn)?;
+        let today_local = Local::now().format("%Y-%m-%d").to_string();
+        let (effective_streak, effective_rested) =
+            effective_profile_for_day(&profile_row, &today_local);
         let profile = build_profile_progress(
             profile_row.total_xp,
-            profile_row.streak_days,
-            profile_row.rested_words_available,
+            effective_streak,
+            effective_rested,
         );
 
         let mut achievement_stmt = conn.prepare(
@@ -1451,9 +1705,16 @@ impl Database {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
+        let active_layout_id: String = conn
+            .query_row(
+                "SELECT keyboard_layout FROM settings WHERE id = 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap_or_else(|_| "qwerty-us".to_string());
         let latest_deep_analytics = self.latest_deep_analytics(&conn)?;
         let (aggregate_confusions, aggregate_transitions, key_accuracies) =
-            self.aggregate_deep_analytics(&conn)?;
+            self.aggregate_deep_analytics(&conn, &active_layout_id)?;
 
 
         Ok(AnalyticsSummary {
@@ -1463,6 +1724,9 @@ impl Database {
             average_wpm,
             average_accuracy,
             sessions,
+            best_wpm,
+            best_accuracy,
+            longest_session_seconds,
             history,
             session_points,
             profile,
@@ -1507,14 +1771,18 @@ impl Database {
             "#,
             [],
             |row| {
+                let raw_font_size: i64 = row.get(5)?;
+                let raw_line_height = sanitize_float(row.get::<_, f64>(6)?, 1.7);
+                let raw_error_color: String = row.get(17)?;
+                let raw_success_color: String = row.get(18)?;
                 Ok(AppSettings {
                     theme: row.get(0)?,
                     font: row.get(1)?,
                     read_font: row.get(2)?,
                     reader_mode: row.get(3)?,
                     interaction_mode: row.get(4)?,
-                    base_font_size: row.get(5)?,
-                    line_height: sanitize_float(row.get::<_, f64>(6)?, 1.7),
+                    base_font_size: raw_font_size.clamp(12, 36),
+                    line_height: raw_line_height.clamp(1.1, 2.4),
                     tab_to_skip: row.get::<_, i64>(7)? == 1,
                     ignore_quotation_marks: row.get::<_, i64>(8)? == 1,
                     ignored_characters: row.get(9)?,
@@ -1525,8 +1793,8 @@ impl Database {
                     type_test_duration: row.get(14)?,
                     versus_bot_cpm: row.get(15)?,
                     practice_word_bank_type: row.get(16)?,
-                    error_color: row.get(17)?,
-                    success_color: row.get(18)?,
+                    error_color: sanitize_hex_color(&raw_error_color, "#ed8796"),
+                    success_color: sanitize_hex_color(&raw_success_color, "#a6da95"),
                     effects_intensity: row.get(19)?,
                     username: row.get(20)?,
                     profile_bio: row.get(21)?,
@@ -1693,10 +1961,24 @@ impl Database {
                 source.display()
             );
         }
+        if metadata.len() > 256 * 1024 * 1024 {
+            anyhow::bail!(
+                "failed to validate database at {}: database exceeds maximum allowed size (256 MB)",
+                source.display()
+            );
+        }
 
         {
             let staged_conn = Connection::open(&staged_source)
                 .with_context(|| format!("failed to validate database at {}", source.display()))?;
+            let _ = staged_conn.set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA,
+                false,
+            );
+            let _ = staged_conn.set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE,
+                true,
+            );
             if has_wal {
                 staged_conn
                     .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -1705,6 +1987,7 @@ impl Database {
                     })?;
             }
             validate_open_connection(&staged_conn, source)?;
+            sanitize_imported_book_paths(&staged_conn, &self.path)?;
         }
 
         let staged_db = Database {
@@ -1780,12 +2063,20 @@ impl Database {
                 COALESCE(book_sessions.average_wpm, 0.0),
                 books.added_at,
                 books.type_progress,
-                books.read_progress
+                books.read_progress,
+                COALESCE(book_sessions.typed_words, 0),
+                COALESCE(book_sessions.typed_seconds, 0),
+                COALESCE(book_sessions.session_count, 0)
             FROM books
             LEFT JOIN (
-                SELECT book_id, AVG(wpm) AS average_wpm
+                SELECT
+                    book_id,
+                    SUM(wpm * MAX(duration_seconds, 1)) / NULLIF(SUM(MAX(duration_seconds, 1)), 0) AS average_wpm,
+                    CAST(COALESCE(SUM(words_typed), 0) AS INTEGER) AS typed_words,
+                    CAST(COALESCE(SUM(duration_seconds), 0) AS INTEGER) AS typed_seconds,
+                    COUNT(*) AS session_count
                 FROM typing_sessions
-                WHERE book_id > 0
+                WHERE book_id > 0 AND words_typed >= 5 AND source NOT IN ('read', 'reader')
                 GROUP BY book_id
             ) AS book_sessions ON book_sessions.book_id = books.id
             WHERE books.path = ?1
@@ -1862,61 +2153,122 @@ impl Database {
     fn aggregate_deep_analytics(
         &self,
         conn: &Connection,
+        active_layout_id: &str,
     ) -> Result<(
         Vec<ConfusionPair>,
         crate::models::TransitionGroups,
         Vec<crate::models::KeyAccuracy>,
     )> {
+        let mut layout_has_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM lifetime_key_stats WHERE layout_id = ?1",
+                params![active_layout_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let filter_by_layout = layout_has_rows > 0;
+        if !filter_by_layout {
+            layout_has_rows = conn
+                .query_row("SELECT COUNT(*) FROM lifetime_key_stats", [], |r| r.get(0))
+                .unwrap_or(0);
+        }
 
-        let mut stmt = conn.prepare(
-            r#"
-            SELECT session_analytics.confusion_json, session_analytics.transition_stats_json, session_analytics.key_accuracy_json
-            FROM session_analytics
-            INNER JOIN typing_sessions ON typing_sessions.id = session_analytics.session_id
-            WHERE typing_sessions.words_typed >= 5 AND typing_sessions.source NOT IN ('read', 'reader')
-            "#,
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })?;
-
-        let mut confusion_map = HashMap::<(String, String), i64>::new();
-        let mut transition_map = HashMap::<String, TransitionAggregate>::new();
-        let mut accuracy_map = HashMap::<String, (i64, i64)>::new();
-
-        for row in rows {
-            let (confusion_json, transition_json, key_accuracy_json) = row?;
-            for pair in
-                serde_json::from_str::<Vec<ConfusionPair>>(&confusion_json).unwrap_or_default()
-            {
-                *confusion_map
-                    .entry((pair.expected.clone(), pair.typed.clone()))
-                    .or_default() += pair.count;
-            }
-            for stat in
-                serde_json::from_str::<Vec<TransitionStat>>(&transition_json).unwrap_or_default()
-            {
-                transition_map
-                    .entry(stat.combo.clone())
-                    .or_default()
-                    .merge_stat(&stat);
-            }
-            if let Some(ka_json) = key_accuracy_json {
-                for acc in serde_json::from_str::<Vec<crate::models::KeyAccuracy>>(&ka_json)
-                    .unwrap_or_default()
-                {
-                    let entry = accuracy_map.entry(acc.key).or_insert((0, 0));
-                    entry.0 += acc.correct;
-                    entry.1 += acc.total;
-                }
+        let mut conf_map = HashMap::<(String, String), i64>::new();
+        {
+            let sql = if filter_by_layout {
+                "SELECT expected, typed, SUM(count) FROM lifetime_confusions WHERE layout_id = ?1 GROUP BY expected, typed"
+            } else {
+                "SELECT expected, typed, SUM(count) FROM lifetime_confusions GROUP BY expected, typed"
+            };
+            let mut stmt = conn.prepare(sql)?;
+            let rows = if filter_by_layout {
+                stmt.query_map(params![active_layout_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+            } else {
+                stmt.query_map([], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+            };
+            for (expected, typed, count) in rows {
+                *conf_map.entry((expected, typed)).or_default() += count;
             }
         }
 
-        let mut confusions = confusion_map
+        let mut trans_map = HashMap::<String, TransitionAggregate>::new();
+        {
+            let sql = if filter_by_layout {
+                "SELECT combo, count, mean, m2, error_count FROM lifetime_transitions WHERE layout_id = ?1"
+            } else {
+                "SELECT combo, count, mean, m2, error_count FROM lifetime_transitions"
+            };
+            let mut stmt = conn.prepare(sql)?;
+            let rows = if filter_by_layout {
+                stmt.query_map(params![active_layout_id], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, f64>(2)?,
+                        r.get::<_, f64>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+            } else {
+                stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, f64>(2)?,
+                        r.get::<_, f64>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+            };
+            for (combo, count, mean, m2, error_count) in rows {
+                let agg = TransitionAggregate {
+                    count,
+                    mean,
+                    m2,
+                    error_count,
+                };
+                trans_map
+                    .entry(combo.clone())
+                    .or_default()
+                    .merge_stat(&agg.to_stat(combo));
+            }
+        }
+
+        let mut acc_map = HashMap::<String, (i64, i64)>::new();
+        if layout_has_rows > 0 {
+            let sql = if filter_by_layout {
+                "SELECT key, SUM(correct), SUM(total) FROM lifetime_key_stats WHERE layout_id = ?1 GROUP BY key"
+            } else {
+                "SELECT key, SUM(correct), SUM(total) FROM lifetime_key_stats GROUP BY key"
+            };
+            let mut stmt = conn.prepare(sql)?;
+            let rows = if filter_by_layout {
+                stmt.query_map(params![active_layout_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+            } else {
+                stmt.query_map([], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+            };
+            for (key, correct, total) in rows {
+                let entry = acc_map.entry(key).or_insert((0, 0));
+                entry.0 += correct;
+                entry.1 += total;
+            }
+        }
+
+        let mut confusions = conf_map
             .into_iter()
             .map(|((expected, typed), count)| ConfusionPair {
                 expected,
@@ -1924,20 +2276,28 @@ impl Database {
                 count,
             })
             .collect::<Vec<_>>();
-        confusions.sort_by(|left, right| right.count.cmp(&left.count)
-            .then_with(|| left.expected.cmp(&right.expected))
-            .then_with(|| left.typed.cmp(&right.typed)));
+        confusions.sort_by(|left, right| {
+            right
+                .count
+                .cmp(&left.count)
+                .then_with(|| left.expected.cmp(&right.expected))
+                .then_with(|| left.typed.cmp(&right.typed))
+        });
 
-        let transition_stats = transition_map
+        let transition_stats = trans_map
             .into_iter()
             .map(|(combo, aggregate)| aggregate.to_stat(combo))
             .collect::<Vec<_>>();
 
-        let key_accuracies = accuracy_map
+        let key_accuracies = acc_map
             .into_iter()
-            .map(|(key, (correct, total))| crate::models::KeyAccuracy { key, correct, total })
+            .map(|(key, (correct, total))| crate::models::KeyAccuracy {
+                key,
+                correct,
+                total,
+            })
             .collect::<Vec<_>>();
- 
+
         Ok((
             confusions,
             group_transition_stats(&transition_stats),
@@ -2014,6 +2374,9 @@ fn map_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
         total_chars,
         pinned: row.get::<_, i64>(11)? == 1,
         average_wpm,
+        typed_words: row.get::<_, i64>(16).unwrap_or(0),
+        typed_seconds: row.get::<_, i64>(17).unwrap_or(0),
+        session_count: row.get::<_, i64>(18).unwrap_or(0),
         added_at: row.get(13)?,
     })
 }
@@ -2105,6 +2468,25 @@ fn next_streak_days(previous_day: Option<&str>, current_day: &str, current_strea
     }
 }
 
+fn effective_profile_for_day(profile: &StoredProfile, today: &str) -> (i64, i64) {
+    let Some(last_day) = profile.last_active_day.as_deref() else {
+        return (profile.streak_days, profile.rested_words_available);
+    };
+    if last_day == today {
+        return (profile.streak_days, profile.rested_words_available);
+    }
+    let streak = match (
+        NaiveDate::parse_from_str(last_day, "%Y-%m-%d"),
+        NaiveDate::parse_from_str(today, "%Y-%m-%d"),
+    ) {
+        (Ok(prev), Ok(curr)) if curr.signed_duration_since(prev).num_days() <= 1 && curr >= prev => {
+            profile.streak_days
+        }
+        _ => 0,
+    };
+    (streak, 100)
+}
+
 fn accuracy_multiplier(accuracy: f64) -> f64 {
     if (accuracy - 100.0).abs() <= f64::EPSILON {
         2.0
@@ -2112,8 +2494,12 @@ fn accuracy_multiplier(accuracy: f64) -> f64 {
         1.5
     } else if accuracy >= 95.0 {
         1.2
-    } else {
+    } else if accuracy >= 85.0 {
         1.0
+    } else if accuracy >= 50.0 {
+        (accuracy - 50.0) / 35.0
+    } else {
+        0.0
     }
 }
 
@@ -2197,7 +2583,7 @@ fn reward_messages(level_before: i64, level_after: i64) -> Vec<String> {
         (10, "Dracula and Rosewood themes unlocked"),
         (10, "Custom error colors unlocked"),
         (15, "Nord and Mocha Blush themes unlocked"),
-        (15, "Premium typography unlocked"),
+        (15, "Fira Code font unlocked"),
     ];
 
     rewards
@@ -2285,6 +2671,86 @@ impl Drop for StageTempDir {
     }
 }
 
+fn sanitize_hex_color(value: &str, fallback: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.len() == 7
+        && trimmed.starts_with('#')
+        && trimmed[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        trimmed.to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
+fn is_unc_or_network_path(path: &str) -> bool {
+    let trimmed = path.trim();
+    trimmed.starts_with(r"\\") || trimmed.starts_with("//")
+}
+
+fn sanitize_imported_book_paths(conn: &Connection, active_db_path: &Path) -> Result<()> {
+    let Some(app_data_dir) = active_db_path.parent() else {
+        return Ok(());
+    };
+    let covers_dir = app_data_dir.join("covers");
+    let extracted_dir = app_data_dir.join("extracted_books");
+    let mut stmt = conn.prepare("SELECT id, path, cover_path FROM books")?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    drop(stmt);
+
+    for (id, raw_path, raw_cover) in rows {
+        let mut next_path = raw_path.clone();
+        if is_unc_or_network_path(&raw_path) {
+            next_path = String::new();
+        } else if !Path::new(&raw_path).exists() {
+            if let Some(file_name) = Path::new(&raw_path).file_name() {
+                let reanchored = extracted_dir.join(file_name);
+                if reanchored.exists() {
+                    next_path = reanchored.to_string_lossy().to_string();
+                }
+            }
+        }
+
+        let next_cover = match raw_cover {
+            Some(c) if !c.trim().is_empty() && !is_unc_or_network_path(&c) => {
+                let candidate = Path::new(&c);
+                let canon_covers = covers_dir.canonicalize().ok();
+                let is_inside = match (canon_covers, candidate.canonicalize().ok()) {
+                    (Some(cc), Some(ct)) => ct.starts_with(&cc),
+                    _ => false,
+                };
+                if is_inside {
+                    Some(c)
+                } else if let Some(file_name) = candidate.file_name() {
+                    let reanchored = covers_dir.join(file_name);
+                    if reanchored.exists() {
+                        Some(reanchored.to_string_lossy().to_string())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
+        conn.execute(
+            "UPDATE books SET path = ?2, cover_path = ?3 WHERE id = ?1",
+            params![id, next_path, next_cover],
+        )?;
+    }
+    Ok(())
+}
+
 fn validate_open_connection(conn: &Connection, source_label: &Path) -> Result<()> {
     let quick_check: String = conn
         .query_row("PRAGMA quick_check", [], |row| row.get(0))
@@ -2294,6 +2760,20 @@ fn validate_open_connection(conn: &Connection, source_label: &Path) -> Result<()
             "failed to validate database at {}: integrity check returned {}",
             source_label.display(),
             quick_check
+        );
+    }
+
+    let unsafe_objects: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type NOT IN ('table', 'index') OR UPPER(COALESCE(sql, '')) LIKE '%VIRTUAL TABLE%'",
+            [],
+            |row| row.get(0),
+        )
+        .with_context(|| format!("failed to validate database at {}", source_label.display()))?;
+    if unsafe_objects > 0 {
+        anyhow::bail!(
+            "failed to validate database at {}: unsupported database objects (triggers, views, or virtual tables) are not allowed",
+            source_label.display()
         );
     }
 
@@ -2553,6 +3033,7 @@ mod tests {
             average_ms: 110.0,
             deviation_ms: 10.0,
             error_rate: 1.0 / 3.0,
+            error_count: None,
         });
         let single = aggregate.to_stat("th".to_string());
         assert!((single.error_rate - (1.0 / 3.0)).abs() < 1e-6);
@@ -2564,6 +3045,7 @@ mod tests {
             average_ms: 140.0,
             deviation_ms: 0.0,
             error_rate: 0.75,
+            error_count: None,
         });
         let combined = aggregate.to_stat("th".to_string());
         // Total: 3 successes, 4 errors -> 4/7
@@ -3501,6 +3983,7 @@ mod tests {
             average_ms: 0.0,
             deviation_ms: 0.0,
             error_rate: 1.0,
+            error_count: None,
         });
         let stat_only_err = agg.to_stat("xy".to_string());
         assert_eq!(stat_only_err.samples, 0);
@@ -3512,9 +3995,107 @@ mod tests {
             average_ms: 100.0,
             deviation_ms: 0.0,
             error_rate: 0.0,
+            error_count: None,
         });
         let combined = agg.to_stat("xy".to_string());
         assert_eq!(combined.samples, 1);
         assert!((combined.error_rate - 0.5).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn effective_profile_refreshes_rested_words_and_expires_old_streak() {
+        let row = StoredProfile {
+            total_xp: 500,
+            streak_days: 14,
+            last_active_day: Some("2026-04-20".to_string()),
+            rested_words_available: 0,
+        };
+        assert_eq!(effective_profile_for_day(&row, "2026-04-20"), (14, 0));
+        assert_eq!(effective_profile_for_day(&row, "2026-04-21"), (14, 100));
+        assert_eq!(effective_profile_for_day(&row, "2026-04-22"), (0, 100));
+    }
+
+    #[test]
+    fn delete_book_preserves_lifetime_typing_sessions() -> Result<()> {
+        let temp = TestDir::new("preserve-sessions")?;
+        let db = Database::new(temp.db_path("typeread.sqlite"))?;
+        let book = db.upsert_book("Keep Stats", None, "/tmp/keep-stats.txt", "txt", None, 1000)?;
+        let context = SessionContext {
+            book_id: Some(book.id),
+            source: "book".to_string(),
+            source_label: "Keep Stats".to_string(),
+            keyboard_layout: crate::models::KeyboardLayoutDefinition {
+                id: "qwerty-us".to_string(),
+                name: "QWERTY".to_string(),
+                rows: vec![],
+            },
+        };
+        let finalized = FinalizedAnalytics {
+            deep_analytics: DeepAnalytics {
+                macro_wpm: vec![],
+                macro_accuracy: vec![],
+                recent_wpm: vec![],
+                confusion_pairs: vec![],
+                transitions: crate::models::TransitionGroups::default(),
+                rhythm_score: 80.0,
+                cadence_cv: 0.2,
+                focus_score: 95.0,
+                active_typing_seconds: 60,
+                key_accuracies: vec![],
+            },
+            transition_stats: vec![],
+            endurance_segments: 0,
+        };
+        let session = TypingSessionInput {
+            book_id: Some(book.id),
+            source: "book".to_string(),
+            source_label: "Keep Stats".to_string(),
+            start_time: "2026-04-26T10:00:00Z".to_string(),
+            end_time: "2026-04-26T10:01:00Z".to_string(),
+            words_typed: 75,
+            chars_typed: 375,
+            errors: 2,
+            wpm: 75.0,
+            accuracy: 98.0,
+            duration_seconds: 60,
+        };
+        db.finalize_session(&session, &context, &finalized)?;
+        assert_eq!(db.analytics()?.total_words_typed, 75);
+        db.delete_book(book.id)?;
+        let after = db.analytics()?;
+        assert_eq!(after.total_words_typed, 75);
+        assert_eq!(after.sessions, 1);
+        assert_eq!(after.session_points[0].book_id, None);
+        assert_eq!(after.session_points[0].title, "Keep Stats");
+        Ok(())
+    }
+
+    #[test]
+    fn import_from_rejects_database_with_trigger_or_view() -> Result<()> {
+        let temp = TestDir::new("reject-trigger")?;
+        let db = Database::new(temp.db_path("app.sqlite"))?;
+        let bad = temp.db_path("bad-trigger.sqlite");
+        let src = Database::new(&bad)?;
+        src.connection()?.execute_batch(
+            "CREATE TRIGGER evil AFTER INSERT ON books BEGIN UPDATE profile_progress SET total_xp = 999999; END;",
+        )?;
+        let err = db.import_from(&bad).expect_err("trigger database must be rejected");
+        assert!(
+            err.to_string().contains("triggers, views, or virtual tables"),
+            "unexpected error: {err:#}"
+        );
+        let bad_view = temp.db_path("bad-view.sqlite");
+        let src_view = Database::new(&bad_view)?;
+        src_view
+            .connection()?
+            .execute_batch("CREATE VIEW v_books AS SELECT * FROM books;")?;
+        let view_err = db
+            .import_from(&bad_view)
+            .expect_err("view database must be rejected");
+        assert!(
+            view_err.to_string().contains("triggers, views, or virtual tables"),
+            "unexpected error: {view_err:#}"
+        );
+        Ok(())
     }
 }

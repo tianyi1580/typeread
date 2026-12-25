@@ -59,7 +59,7 @@ exports[`walkthrough: Typing Lab.txt > records the non-ASCII targets exercised i
   },
   {
     "chapter": "Chapter 3: Typography",
-    "special": "¡«»¿é‐„′−「」こちにはん",
+    "special": "¡¿é「」こちにはん",
   },
   {
     "chapter": "Chapter 4: Ignored characters",
@@ -71,11 +71,11 @@ exports[`walkthrough: Typing Lab.txt > records the non-ASCII targets exercised i
   },
   {
     "chapter": "Chapter 6: Technical text",
-    "special": "±×١٣٤٫⁄€",
+    "special": "±×١٣٤٫€",
   },
   {
     "chapter": "Chapter 7: Normalization",
-    "special": "Åßéïñİı̧̣́̇⁄ガケ",
+    "special": "Åßéïñİı̧̣́̇ガケ",
   },
   {
     "chapter": "Chapter 8: Scripts",
@@ -83,7 +83,7 @@ exports[`walkthrough: Typing Lab.txt > records the non-ASCII targets exercised i
   },
   {
     "chapter": "Chapter 9: Graphemes",
-    "special": "­ולםשبकष्​‌‍⁠⁦⁧⁩⃣✈❤𝄞🇦🇨🇯🇵🇸🇺🏽🏾👍👦👧👨👩💻😀🚀🧡︎️",
+    "special": "ולםשبकष्‌‍⃣✈❤𝄞🇦🇨🇯🇵🇸🇺🏽🏾👍👦👧👨👩💻😀🚀🧡︎️",
   },
   {
     "chapter": "Chapter 10: Wrapping and resume",

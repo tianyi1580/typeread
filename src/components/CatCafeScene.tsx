@@ -76,25 +76,27 @@ function Bookcase({ side }: { side: "left" | "right" }) {
   );
 }
 
-export const CatCafeScene = memo(function CatCafeScene() {
+export const CatCafeScene = memo(function CatCafeScene({ occluded = false }: { occluded?: boolean }) {
   return (
     <div aria-hidden="true" className="cat-cafe-scene">
-      <div className="cafe-room-cats">
-        {room.map((perch, index) => (
-          <Resident key={perch[0]} perch={perch} width={480} height={320} index={index + 37} />
-        ))}
-        {floorRoutes.map(({ coat, x, paws, size, distance, duration, phase }) => (
-          <div key={coat} className="cafe-route" style={{
-            left: `${100 * x / 480}%`, bottom: `${100 * (320 - paws) / 320}%`,
-            width: `${100 * size / 480}%`, "--route-end": `${100 * distance / size}%`,
-            "--route-stop": `${50 * distance / size}%`, "--route-time": `${duration}s`,
-            "--route-phase": `-${phase}s`, "--route-art": `url("/cat-cafe/${coat}-route.png")`,
-          } as CSSProperties}>
-            <i className="cafe-cat cafe-walker"><i className="cafe-gait" /><i className="cafe-activity" /></i>
-          </div>
-        ))}
-        <div className="cafe-windowsill-cup" />
-      </div>
+      {!occluded && (
+        <div className="cafe-room-cats">
+          {room.map((perch, index) => (
+            <Resident key={perch[0]} perch={perch} width={480} height={320} index={index + 37} />
+          ))}
+          {floorRoutes.map(({ coat, x, paws, size, distance, duration, phase }) => (
+            <div key={coat} className="cafe-route" style={{
+              left: `${100 * x / 480}%`, bottom: `${100 * (320 - paws) / 320}%`,
+              width: `${100 * size / 480}%`, "--route-end": `${100 * distance / size}%`,
+              "--route-stop": `${50 * distance / size}%`, "--route-time": `${duration}s`,
+              "--route-phase": `-${phase}s`, "--route-art": `url("/cat-cafe/${coat}-route.png")`,
+            } as CSSProperties}>
+              <i className="cafe-cat cafe-walker"><i className="cafe-gait" /><i className="cafe-activity" /></i>
+            </div>
+          ))}
+          <div className="cafe-windowsill-cup" />
+        </div>
+      )}
       <Bookcase side="left" />
       <Bookcase side="right" />
     </div>

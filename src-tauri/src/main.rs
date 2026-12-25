@@ -26,8 +26,9 @@ use models::{
 use parser::parse_file;
 use tauri::{Emitter, Manager};
 
-type ParsedCacheMap = HashMap<PathBuf, models::ParsedImport>;
+type ParsedCacheMap = HashMap<PathBuf, Arc<models::ParsedImport>>;
 type LiveSessionsMap = HashMap<String, (Instant, LiveSessionAnalytics)>;
+const MAX_PARSED_CACHE_ENTRIES: usize = 8;
 
 /// Global application state shared across Tauri commands.
 #[derive(Clone)]
@@ -39,6 +40,16 @@ struct AppState {
     parsed_cache: Arc<Mutex<ParsedCacheMap>>,
     catalog_cache: Arc<Mutex<Option<(String, Instant, models::CatalogManifest)>>>,
     in_flight_downloads: Arc<Mutex<HashSet<String>>>,
+    http_client: Option<reqwest::Client>,
+}
+
+fn cache_parsed_import(cache: &mut ParsedCacheMap, path: PathBuf, parsed: Arc<models::ParsedImport>) {
+    if cache.len() >= MAX_PARSED_CACHE_ENTRIES && !cache.contains_key(&path) {
+        if let Some(evict_key) = cache.keys().next().cloned() {
+            cache.remove(&evict_key);
+        }
+    }
+    cache.insert(path, parsed);
 }
 
 fn lock_parsed_cache(
@@ -60,15 +71,18 @@ fn lock_live_sessions(
 
 #[tauri::command]
 async fn import_books(
-    window: tauri::Window,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<models::BookRecord>, String> {
-    let files = rfd::FileDialog::new()
+    let handles = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
         .add_filter("Books", &["epub", "md", "txt", "pdf"])
         .pick_files()
+        .await
         .unwrap_or_default();
+    let files = handles.into_iter().map(|h| h.path().to_path_buf()).collect();
 
-    import_book_files(Some(window), files, state.inner().clone()).await
+    import_book_files(Some(window.as_ref().window()), files, state.inner().clone()).await
 }
 
 #[tauri::command]
@@ -106,7 +120,22 @@ pub(crate) async fn load_book_inner(
     .map_err(|e| e.to_string())??
     .ok_or_else(|| "Book not found.".to_string())?;
 
-    let path = PathBuf::from(&record.path);
+    let raw_path = record.path.trim();
+    if raw_path.starts_with(r"\\") || raw_path.starts_with("//") {
+        return Err(format!(
+            "Could not open \"{}\": network book paths are not supported.",
+            record.title
+        ));
+    }
+    let mut path = PathBuf::from(&record.path);
+    if !path.exists() {
+        if let Some(file_name) = path.file_name() {
+            let reanchored = state.app_data_dir.join("extracted_books").join(file_name);
+            if reanchored.exists() {
+                path = reanchored;
+            }
+        }
+    }
 
     // Check cache first
     {
@@ -130,22 +159,24 @@ pub(crate) async fn load_book_inner(
     // Parse in background if not cached
     let state_inner = state.clone();
     let path_clone = path.clone();
-    let parsed = tauri::async_runtime::spawn_blocking(move || {
-        parser::parse_file(&path_clone, &state_inner.covers_dir)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(to_message)?;
+    let parsed = Arc::new(
+        tauri::async_runtime::spawn_blocking(move || {
+            parser::parse_file(&path_clone, &state_inner.covers_dir)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(to_message)?,
+    );
 
     // Cache the result
     {
         let mut cache = lock_parsed_cache(&state.parsed_cache)?;
-        cache.insert(path, parsed.clone());
+        cache_parsed_import(&mut cache, path, Arc::clone(&parsed));
     }
 
     Ok(models::ParsedBook {
         record,
-        chapters: parsed.chapters,
+        chapters: parsed.chapters.clone(),
     })
 }
 
@@ -312,7 +343,7 @@ async fn save_session(
                 id: "qwerty-us".to_string(),
                 name: "QWERTY (US)".to_string(),
                 rows: vec![
-                    "1234567890-=".to_string(),
+                    "`1234567890-=".to_string(),
                     "qwertyuiop[]\\".to_string(),
                     "asdfghjkl;'".to_string(),
                     "zxcvbnm,./".to_string(),
@@ -429,15 +460,22 @@ fn decode_share_png(image_base64: &str) -> Result<Vec<u8>, String> {
 
 /// Opens a native save dialog and writes a share card PNG. Returns false if cancelled.
 #[tauri::command]
-async fn save_share_image(image_base64: String, default_name: String) -> Result<bool, String> {
+async fn save_share_image(
+    window: tauri::WebviewWindow,
+    image_base64: String,
+    default_name: String,
+) -> Result<bool, String> {
     let bytes = decode_share_png(&image_base64)?;
-    let Some(path) = rfd::FileDialog::new()
+    let Some(handle) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
         .add_filter("PNG Image", &["png"])
         .set_file_name(sanitize_file_name(&default_name))
         .save_file()
+        .await
     else {
         return Ok(false);
     };
+    let path = handle.path().to_path_buf();
     tauri::async_runtime::spawn_blocking(move || fs::write(&path, bytes).map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())??;
@@ -445,14 +483,20 @@ async fn save_share_image(image_base64: String, default_name: String) -> Result<
 }
 
 #[tauri::command]
-async fn export_database(state: tauri::State<'_, AppState>) -> Result<bool, String> {
-    let Some(path) = rfd::FileDialog::new()
+async fn export_database(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    let Some(handle) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
         .add_filter("SQLite", &["sqlite", "db"])
         .set_file_name("typeread-backup.sqlite")
         .save_file()
+        .await
     else {
         return Ok(false);
     };
+    let path = handle.path().to_path_buf();
 
     let state_inner = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -463,15 +507,25 @@ async fn export_database(state: tauri::State<'_, AppState>) -> Result<bool, Stri
 }
 
 #[tauri::command]
-async fn import_database(state: tauri::State<'_, AppState>) -> Result<bool, String> {
-    let Some(path) = rfd::FileDialog::new()
+async fn import_database(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    let Some(handle) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
         .add_filter("SQLite", &["sqlite", "db"])
         .pick_file()
+        .await
     else {
         return Ok(false);
     };
+    let path = handle.path().to_path_buf();
 
     let state_inner = state.inner().clone();
+    {
+        let mut live = lock_live_sessions(&state_inner.live_sessions)?;
+        live.clear();
+    }
     let db_clone = state_inner.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
         db_clone.import_from(&path).map_err(to_message)
@@ -483,14 +537,6 @@ async fn import_database(state: tauri::State<'_, AppState>) -> Result<bool, Stri
         let mut cache = lock_parsed_cache(&state_inner.parsed_cache)?;
         cache.clear();
     }
-    {
-        let mut live = lock_live_sessions(&state_inner.live_sessions)?;
-        live.clear();
-    }
-
-    ensure_starter_library(&state_inner, &state_inner.app_data_dir)
-        .await
-        .map_err(|e| e.to_string())?;
 
     Ok(true)
 }
@@ -498,17 +544,16 @@ async fn import_database(state: tauri::State<'_, AppState>) -> Result<bool, Stri
 #[tauri::command]
 async fn clear_session_history(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let state_inner = state.inner().clone();
+    {
+        let mut live = lock_live_sessions(&state_inner.live_sessions)?;
+        live.clear();
+    }
     let db_clone = state_inner.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
         db_clone.clear_session_history().map_err(to_message)
     })
     .await
     .map_err(|e| e.to_string())??;
-
-    {
-        let mut live = lock_live_sessions(&state_inner.live_sessions)?;
-        live.clear();
-    }
 
     Ok(())
 }
@@ -569,6 +614,7 @@ fn prepare_state(app: &tauri::AppHandle) -> Result<AppState> {
         parsed_cache: Arc::new(Mutex::new(HashMap::new())),
         catalog_cache: Arc::new(Mutex::new(None)),
         in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
+        http_client: catalog::build_http_client().ok(),
     };
 
     tauri::async_runtime::block_on(ensure_starter_library(&state, &app_data_dir))?;
@@ -577,42 +623,62 @@ fn prepare_state(app: &tauri::AppHandle) -> Result<AppState> {
 }
 
 async fn ensure_starter_library(state: &AppState, app_data_dir: &std::path::Path) -> Result<()> {
-    let existing = state.db.list_books()?;
-    if !existing.is_empty() {
-        return Ok(());
+    let db = state.db.clone();
+    let app_dir = app_data_dir.to_path_buf();
+    let starter_paths = tauri::async_runtime::spawn_blocking(move || -> Result<Option<Vec<PathBuf>>> {
+        let existing = db.list_books()?;
+        if !existing.is_empty() {
+            return Ok(None);
+        }
+
+        let extracted_dir = app_dir.join("extracted_books");
+        fs::create_dir_all(&extracted_dir).context("failed to create extracted books dir")?;
+
+        let mut paths = Vec::with_capacity(starter_books::STARTER_BOOKS.len() + 1);
+        for asset in starter_books::STARTER_BOOKS {
+            let epub_path = extracted_dir.join(asset.file_name);
+            fs::write(&epub_path, asset.bytes)
+                .with_context(|| format!("failed to write starter book {}", asset.file_name))?;
+            paths.push(epub_path);
+        }
+
+        let welcome_path = extracted_dir.join("Welcome to TypeRead.md");
+        fs::write(&welcome_path, WELCOME_BOOK_CONTENT)
+            .context("failed to write default welcome book")?;
+        paths.push(welcome_path);
+        Ok(Some(paths))
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!(e))??;
+
+    if let Some(paths) = starter_paths {
+        import_book_files(None, paths, state.clone())
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?;
     }
-
-    let extracted_dir = app_data_dir.join("extracted_books");
-    fs::create_dir_all(&extracted_dir).context("failed to create extracted books dir")?;
-
-    let mut starter_paths = Vec::with_capacity(starter_books::STARTER_BOOKS.len() + 1);
-    for asset in starter_books::STARTER_BOOKS {
-        let epub_path = extracted_dir.join(asset.file_name);
-        fs::write(&epub_path, asset.bytes)
-            .with_context(|| format!("failed to write starter book {}", asset.file_name))?;
-        starter_paths.push(epub_path);
-    }
-
-    let welcome_path = app_data_dir.join("Welcome to TypeRead.md");
-    // Always overwrite the default file to ensure content updates in welcome.rs are reflected
-    fs::write(&welcome_path, WELCOME_BOOK_CONTENT)
-        .context("failed to write default welcome book")?;
-    starter_paths.push(welcome_path);
-
-    import_book_files(None, starter_paths, state.clone())
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?;
     Ok(())
 }
 
 async fn ensure_welcome_book(state: &AppState, app_data_dir: &std::path::Path) -> Result<()> {
-    let existing = state.db.list_books()?;
-    if existing.is_empty() {
-        let welcome_path = app_data_dir.join("Welcome to TypeRead.md");
-        // Always overwrite the default file to ensure content updates in welcome.rs are reflected
-        fs::write(&welcome_path, WELCOME_BOOK_CONTENT)
+    let db = state.db.clone();
+    let app_dir = app_data_dir.to_path_buf();
+    let welcome_path = tauri::async_runtime::spawn_blocking(move || -> Result<Option<PathBuf>> {
+        let existing = db.list_books()?;
+        if !existing.is_empty() {
+            return Ok(None);
+        }
+        let extracted_dir = app_dir.join("extracted_books");
+        fs::create_dir_all(&extracted_dir).context("failed to create extracted books dir")?;
+        let path = extracted_dir.join("Welcome to TypeRead.md");
+        fs::write(&path, WELCOME_BOOK_CONTENT)
             .context("failed to write default welcome book")?;
-        import_book_files(None, vec![welcome_path], state.clone())
+        Ok(Some(path))
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!(e))??;
+
+    if let Some(path) = welcome_path {
+        import_book_files(None, vec![path], state.clone())
             .await
             .map_err(|e| anyhow::anyhow!(e))?;
     }
@@ -711,7 +777,7 @@ pub(crate) async fn import_book_files(
             {
                 let mut cache = lock_parsed_cache(&state_clone.parsed_cache)
                     .map_err(anyhow::Error::msg)?;
-                cache.insert(final_path.clone(), parsed.clone());
+                cache_parsed_import(&mut cache, final_path.clone(), Arc::new(parsed.clone()));
             }
 
             let record = state_clone.db.upsert_book(
@@ -930,8 +996,15 @@ async fn load_custom_keyboard_sound_native(
 }
 
 #[tauri::command]
-fn play_keyboard_sound_native(code: &str, audio: tauri::State<'_, audio::NativeAudioEngine>) {
-    let _ = audio.play(code);
+async fn wake_keyboard_sound_native(audio: tauri::State<'_, audio::NativeAudioEngine>) -> Result<(), String> {
+    audio.wake();
+    Ok(())
+}
+
+#[tauri::command]
+async fn play_keyboard_sound_native(code: String, audio: tauri::State<'_, audio::NativeAudioEngine>) -> Result<(), String> {
+    let _ = audio.play(&code);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1001,6 +1074,7 @@ fn main() {
             prepare_keyboard_sound_native,
             load_custom_keyboard_sound_native,
             play_keyboard_sound_native,
+            wake_keyboard_sound_native,
             stop_keyboard_sound_native
         ])
         .run(tauri::generate_context!())
@@ -1027,9 +1101,24 @@ fn update_book_cover_inner(
         return Ok(());
     }
 
+    const MAX_COVER_BYTES: usize = 8 * 1024 * 1024;
+    if image_data_base64.len() > (MAX_COVER_BYTES * 4) / 3 + 16 {
+        return Err("Cover image exceeds maximum allowed size (8 MB).".to_string());
+    }
     let data = general_purpose::STANDARD
         .decode(image_data_base64)
         .map_err(|e| format!("Failed to decode base64: {}", e))?;
+    if data.len() > MAX_COVER_BYTES {
+        return Err("Cover image exceeds maximum allowed size (8 MB).".to_string());
+    }
+    let is_valid_image = data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+        || data.starts_with(&[0xFF, 0xD8, 0xFF])
+        || (data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP")
+        || data.starts_with(b"GIF87a")
+        || data.starts_with(b"GIF89a");
+    if !is_valid_image {
+        return Err("Cover image must be a valid PNG, JPEG, WebP, or GIF image.".to_string());
+    }
 
     let seq = COVER_COUNTER.fetch_add(1, Ordering::Relaxed);
     let ts_millis = chrono::Utc::now().timestamp_millis();
@@ -1069,12 +1158,26 @@ async fn update_book_cover(
 }
 
 fn resolve_safe_cover_path(covers_dir: &Path, requested: &Path) -> Result<PathBuf, String> {
+    let raw = requested.to_string_lossy();
+    if raw.trim().starts_with(r"\\") || raw.trim().starts_with("//") {
+        return Err("Cover path must reside within the application covers directory.".to_string());
+    }
     let canonical_covers = covers_dir
         .canonicalize()
         .map_err(|e| format!("Failed to resolve covers directory: {e}"))?;
-    let canonical_target = requested
-        .canonicalize()
-        .map_err(|e| format!("Failed to resolve cover file: {e}"))?;
+    let canonical_target = match requested.canonicalize() {
+        Ok(p) => p,
+        Err(_) => {
+            // Attempt re-anchoring managed filename from backups moved across machines.
+            let Some(name) = requested.file_name() else {
+                return Err("Failed to resolve cover file.".to_string());
+            };
+            covers_dir
+                .join(name)
+                .canonicalize()
+                .map_err(|e| format!("Failed to resolve cover file: {e}"))?
+        }
+    };
     if !canonical_target.starts_with(&canonical_covers) {
         return Err("Cover path must reside within the application covers directory.".to_string());
     }
@@ -1158,7 +1261,7 @@ mod tests {
                 id: "qwerty-us".to_string(),
                 name: "QWERTY (US)".to_string(),
                 rows: vec![
-                    "1234567890-=".to_string(),
+                    "`1234567890-=".to_string(),
                     "qwertyuiop[]\\".to_string(),
                     "asdfghjkl;'".to_string(),
                     "zxcvbnm,./".to_string(),
@@ -1321,9 +1424,15 @@ mod tests {
         assert!(err.contains("Book not found."));
         assert_eq!(fs::read_dir(&covers_dir)?.count(), 0);
 
-        // Valid book_id writes cover and links it
+        // Valid book_id with invalid image bytes must be rejected
         let book = db.upsert_book("Cover Book", None, "/tmp/cov.txt", "txt", None, 10)?;
-        update_book_cover_inner(&db, &covers_dir, book.id, "AQID")
+        let invalid_err = update_book_cover_inner(&db, &covers_dir, book.id, "AQID")
+            .expect_err("non-image bytes must be rejected");
+        assert!(invalid_err.contains("valid PNG, JPEG, WebP, or GIF"));
+
+        // Valid book_id with valid 1x1 PNG writes cover and links it
+        let tiny_png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        update_book_cover_inner(&db, &covers_dir, book.id, tiny_png)
             .map_err(|e| anyhow::anyhow!(e))?;
         assert_eq!(fs::read_dir(&covers_dir)?.count(), 1);
         let updated = db.get_book(book.id)?.expect("book exists");
@@ -1415,6 +1524,7 @@ mod tests {
             parsed_cache: Arc::new(Mutex::new(HashMap::new())),
             catalog_cache: Arc::new(Mutex::new(None)),
             in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
+            http_client: None,
         };
 
         tauri::async_runtime::block_on(ensure_starter_library(&state, &base))?;
@@ -1457,6 +1567,7 @@ mod tests {
             parsed_cache: Arc::new(Mutex::new(HashMap::new())),
             catalog_cache: Arc::new(Mutex::new(None)),
             in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
+            http_client: None,
         };
         fs::create_dir_all(&state.covers_dir)?;
         let books = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/books");
@@ -1514,6 +1625,7 @@ mod tests {
             parsed_cache: Arc::new(Mutex::new(HashMap::new())),
             catalog_cache: Arc::new(Mutex::new(None)),
             in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
+            http_client: None,
         };
 
         let mut paths = Vec::with_capacity(12);
@@ -1561,6 +1673,7 @@ mod tests {
             parsed_cache: Arc::new(Mutex::new(HashMap::new())),
             catalog_cache: Arc::new(Mutex::new(None)),
             in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
+            http_client: None,
         };
 
         let cache_arc = Arc::clone(&state.parsed_cache);

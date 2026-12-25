@@ -13,7 +13,8 @@ import {
   CloseIcon,
 } from "./ui/icons";
 import { themeMap } from "../theme";
-import { cn } from "../lib/utils";
+import { cn, MOD_KEY } from "../lib/utils";
+import { progressPercent } from "../lib/progression";
 import type { ActiveTab, AppSettings, BookRecord, ParsedBook, ProfileProgress, ThemeName } from "../types";
 
 interface CommandItem {
@@ -88,7 +89,7 @@ export function CommandPalette({
         group: "Navigation",
         label: "Library",
         active: activeTab === "library",
-        shortcut: "⌘1",
+        shortcut: `${MOD_KEY}1`,
         icon: <BookOpenIcon size={16} />,
         keywords: "books home collection browse search resume",
         onSelect: () => onNavigateTab("library"),
@@ -96,11 +97,11 @@ export function CommandPalette({
       {
         id: "nav-practice",
         group: "Navigation",
-        label: "Practice & Type Test",
+        label: "Practice",
         active: activeTab === "type-test",
-        shortcut: "⌘2",
+        shortcut: `${MOD_KEY}2`,
         icon: <KeyboardIcon size={16} />,
-        keywords: "test practice wpm speed timed",
+        keywords: "practice wpm speed timed drill warm up",
         onSelect: () => onNavigateTab("type-test"),
       },
       {
@@ -114,11 +115,11 @@ export function CommandPalette({
       {
         id: "nav-analytics",
         group: "Navigation",
-        label: "Profile & Analytics",
+        label: "Analytics",
         active: activeTab === "analytics",
-        shortcut: "⌘3",
+        shortcut: `${MOD_KEY}3`,
         icon: <ChartIcon size={16} />,
-        keywords: "stats profile level xp heatmap graphs",
+        keywords: "stats profile level xp heatmap graphs analytics",
         onSelect: () => onNavigateTab("analytics"),
       },
       {
@@ -126,7 +127,7 @@ export function CommandPalette({
         group: "Navigation",
         label: "Achievements",
         active: activeTab === "achievements",
-        shortcut: "⌘4",
+        shortcut: `${MOD_KEY}4`,
         icon: <TrophyIcon size={16} />,
         keywords: "awards badges milestones speed volume endurance",
         onSelect: () => onNavigateTab("achievements"),
@@ -135,7 +136,7 @@ export function CommandPalette({
         id: "action-settings",
         group: "Actions",
         label: "Open Settings",
-        shortcut: "⌘,",
+        shortcut: `${MOD_KEY},`,
         icon: <SettingsIcon size={16} />,
         keywords: "preferences appearance font layout themes backups",
         onSelect: () => onOpenSettings(),
@@ -155,7 +156,7 @@ export function CommandPalette({
         id: "action-import",
         group: "Actions",
         label: "Import Books…",
-        shortcut: "⌘O",
+        shortcut: `${MOD_KEY}O`,
         icon: <UploadIcon size={16} />,
         keywords: "upload add epub pdf txt md markdown",
         onSelect: () => onImportBooks(),
@@ -185,6 +186,18 @@ export function CommandPalette({
           keywords: "reading read mode",
           onSelect: () => {
             onSettingsChange({ ...settings, interactionMode: "read" });
+            onNavigateTab("reader");
+          },
+        },
+        {
+          id: "mode-versus",
+          group: "Reader Mode",
+          label: `Race Pace Bot in “${currentBook.title}”`,
+          active: activeTab === "reader" && settings.interactionMode === "versus",
+          icon: <TargetIcon size={16} />,
+          keywords: "versus race bot pace mode",
+          onSelect: () => {
+            onSettingsChange({ ...settings, interactionMode: "versus" });
             onNavigateTab("reader");
           },
         },
@@ -225,7 +238,7 @@ export function CommandPalette({
     }
 
     books.forEach((book) => {
-      const pct = Math.round(Math.max(0, Math.min(1, book.typeProgress || 0)) * 100);
+      const pct = progressPercent(book.typeProgress);
       list.push({
         id: `book-${book.id}`,
         group: "Books",
@@ -492,7 +505,7 @@ export function CommandPalette({
 
         <div className="flex items-center justify-between border-t border-[var(--border)] px-5 py-2.5 text-[11px] text-[var(--text-muted)]">
           <span>↑↓ to navigate · ↵ to select</span>
-          <span>Ctrl+K / ⌘K</span>
+          <span>{`${MOD_KEY}K`}</span>
         </div>
       </div>
     </Modal>

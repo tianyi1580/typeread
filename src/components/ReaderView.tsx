@@ -6,7 +6,8 @@ import { useBufferedKeystrokeTransport } from "../hooks/useBufferedKeystrokeTran
 import { useEffectiveEffects } from "../hooks/useEffectiveEffects";
 import { useFontRevision } from "../hooks/useFontRevision";
 import { resolveKeyboardLayout } from "../lib/keyboard-layouts";
-import { clamp, cn, formatPercent } from "../lib/utils";
+import { ALT_KEY_LABEL, MOD_KEY, clamp, cn, formatPercent } from "../lib/utils";
+import { registerBeforeCloseFlush } from "../lib/tauri";
 import { paginateText } from "../utils/pagination";
 import { readingFontLabels, resolveReaderFontStack, themeMap, typingFontLabels } from "../theme";
 import { APP_FONTS, READ_FONTS } from "../types";
@@ -173,7 +174,7 @@ export function ReaderView({
   const fontFamily = resolveReaderFontStack(settings, interactionMode);
   const fontRevision = useFontRevision(fontFamily);
   const useMeasuredPages = interactionMode === "read"
-    ? settings.readFont === "open-dyslexic" || settings.readFont === "georgia"
+    ? true
     : settings.font === "atkinson-mono" || settings.font === "open-dyslexic-mono";
 
   const safeChapterIndex =
@@ -196,7 +197,7 @@ export function ReaderView({
     let cumulative = 0;
     for (const ch of book.chapters) {
       starts.push(cumulative);
-      const len = normalizeTypingText(ch.text).length;
+      const len = ch.text.length;
       lengths.push(len);
       cumulative += len;
     }
@@ -240,7 +241,6 @@ export function ReaderView({
   );
   const [metrics, setMetrics] = useState<LiveMetrics>(EMPTY_METRICS);
   const [sessionStartAt, setSessionStartAt] = useState<number | null>(null);
-  const [lastInputAt, setLastInputAt] = useState<number | null>(null);
   const [isPaused, setIsPaused] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [mouseActive, setMouseActive] = useState<boolean>(true);
@@ -259,7 +259,7 @@ export function ReaderView({
   const eventsRef = useRef<KeystrokeEvent[]>([]);
   const metricsAccRef = useRef(createMetricsAccumulator());
   const sessionStartRef = useRef<number | null>(sessionStartAt);
-  const lastInputRef = useRef<number | null>(lastInputAt);
+  const lastInputRef = useRef<number | null>(null);
   const isPausedRef = useRef(isPaused);
   const mouseActiveRef = useRef(true);
   const mouseHideTimeoutRef = useRef<number | null>(null);
@@ -299,6 +299,10 @@ export function ReaderView({
   const pausedIntervalsRef = useRef<Array<{ start: number; end: number }>>([]);
   const uncommittedPauseMsRef = useRef(0);
   const prevInteractionModeRef = useRef(interactionMode);
+  const interactionModeRef = useRef(interactionMode);
+  interactionModeRef.current = interactionMode;
+  const tabToSkipRef = useRef(settings.tabToSkip);
+  tabToSkipRef.current = settings.tabToSkip;
   const [controlFocused, setControlFocused] = useState(false);
   const [isHoveringHud, setIsHoveringHud] = useState(false);
   const [availableHeight, setAvailableHeight] = useState(0);
@@ -311,7 +315,6 @@ export function ReaderView({
 
   snapshotRef.current = snapshot;
   sessionStartRef.current = sessionStartAt;
-  lastInputRef.current = lastInputAt;
   isPausedRef.current = isPaused;
   onProgressRef.current = onProgress;
   onReadProgressRef.current = onReadProgress;
@@ -480,14 +483,9 @@ export function ReaderView({
     interactionMode,
   ]);
 
-  const pageRanges = useMemo(() => {
-    if (!useMeasuredPages || effectiveReaderMode !== "spread" || spreadSlotSize.width <= 0) {
-      return paginateText(normalizedText, maxLines, charsPerLine, tokens);
-    }
-    const context = document.createElement("canvas").getContext("2d");
-    if (!context) return paginateText(normalizedText, maxLines, charsPerLine, tokens);
-
-    // Canvas measures the same font stack as the text, including per-glyph fallbacks.
+  const measureContextAndCache = useMemo(() => {
+    const context = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
+    if (!context) return null;
     context.font = settings.baseFontSize + "px " + fontFamily;
     const widths = new Map<string, number>();
     const measure = (value: string) => {
@@ -497,15 +495,22 @@ export function ReaderView({
       widths.set(value, width);
       return width;
     };
-    const newlineMarkerWidth = interactionMode === "read" ? 0 : measure("↵");
+    return { measure, newlineWidth: measure("↵") };
+  }, [fontFamily, settings.baseFontSize, fontRevision]);
+
+  const pageRanges = useMemo(() => {
+    if (!useMeasuredPages || effectiveReaderMode !== "spread" || spreadSlotSize.width <= 0 || !measureContextAndCache) {
+      return paginateText(normalizedText, maxLines, charsPerLine, tokens);
+    }
+    const newlineMarkerWidth = interactionMode === "read" ? 0 : measureContextAndCache.newlineWidth;
     return paginateText(normalizedText, maxLines, charsPerLine, tokens, {
       width: spreadSlotSize.width,
-      measure,
+      measure: measureContextAndCache.measure,
       newlineMarkerWidth,
     });
   }, [
     normalizedText, maxLines, charsPerLine, tokens, useMeasuredPages, effectiveReaderMode,
-    spreadSlotSize.width, settings.baseFontSize, fontFamily, fontRevision, interactionMode,
+    spreadSlotSize.width, measureContextAndCache, interactionMode,
   ]);
   const maxSpreadStart = Math.max(0, Math.floor((pageRanges.length - 1) / pagesPerSpread) * pagesPerSpread);
   const spreadForIndex = useCallback((index: number) => {
@@ -550,25 +555,9 @@ export function ReaderView({
       uncommittedPauseMsRef.current += pauseDelta;
       pauseStartedAtRef.current = null;
       setClock(pauseEnd);
-      setLastInputAt(pauseEnd);
       lastInputRef.current = pauseEnd;
     }
   }, [effectivePaused, sessionStartAt]);
-
-  useEffect(() => {
-    if (!sessionStartAt || summary || effectivePaused) return;
-    setMetrics(
-      computeLiveMetricsFromAccumulator(
-        metricsAccRef.current,
-        sessionStartAt,
-        clock,
-        snapshotRef.current,
-        tokens,
-        10000,
-        uncommittedPauseMsRef.current,
-      ),
-    );
-  }, [clock, effectivePaused, sessionStartAt, summary, tokens]);
 
   const scrollToReadIndex = useCallback(
     (targetCharIndex: number) => {
@@ -694,8 +683,25 @@ export function ReaderView({
     scheduleHide();
 
     const interval = window.setInterval(() => {
-      if (sessionStartRef.current !== null && !isPausedRef.current) {
-        setClock(Date.now());
+      if (sessionStartRef.current !== null && !isPausedRef.current && !summary) {
+        const now = Date.now();
+        setClock(now);
+        // Freeze live HUD WPM decay after 2.5s of idle so WPM does not sag and snap back at 10s.
+        const effectiveNow =
+          lastInputRef.current !== null && now - lastInputRef.current > 2500
+            ? lastInputRef.current
+            : now;
+        setMetrics(
+          computeLiveMetricsFromAccumulator(
+            metricsAccRef.current,
+            sessionStartRef.current,
+            effectiveNow,
+            snapshotRef.current,
+            tokens,
+            10000,
+            uncommittedPauseMsRef.current,
+          ),
+        );
       }
     }, 1000);
 
@@ -714,7 +720,7 @@ export function ReaderView({
     };
 
     const showKeyboardControls = (event: KeyboardEvent) => {
-      if (event.key === "Tab") {
+      if (event.key === "Tab" && (interactionModeRef.current === "read" || !tabToSkipRef.current || event.shiftKey)) {
         mouseActiveRef.current = true;
         setMouseActive(true);
         scheduleHide();
@@ -746,7 +752,9 @@ export function ReaderView({
       }
 
       const botWordAtEnd = wordIndexFromTextIndex(tokens, botCursorRef.current);
-      const userWordAtEnd = snapshotRef.current.currentWordIndex;
+      const lastWordState = snapshotRef.current.words[snapshotRef.current.currentWordIndex];
+      const userWordAtEnd =
+        snapshotRef.current.currentWordIndex + (lastWordState?.completed ? 1 : 0);
       const wordDelta = userWordAtEnd - botWordAtEnd;
 
       const sessionEvents = eventsRef.current;
@@ -755,7 +763,6 @@ export function ReaderView({
 
       setSessionStartAt(null);
       sessionStartRef.current = null;
-      setLastInputAt(null);
       lastInputRef.current = null;
       setIsPaused(false);
       isPausedRef.current = false;
@@ -766,6 +773,14 @@ export function ReaderView({
 
       if (result.wordsTyped < 5) {
         transport.resetTransport();
+        if (revealSummary && sessionEvents.some((e) => e.type === "char" || e.type === "space" || e.type === "enter")) {
+          pushToast({
+            id: "reader-min-words",
+            variant: "info",
+            title: "Type at least 5 words to save a session",
+            durationMs: 3500,
+          });
+        }
         return undefined;
       }
 
@@ -789,9 +804,9 @@ export function ReaderView({
       if (revealSummary && saved) {
         if (interactionMode === "versus") {
           setVersusResult({
-            won: wordDelta > 0,
-            tied: wordDelta === 0,
-            botWpm: Math.round((settings.versusBotCpm || 200) / 5),
+            won: wordDelta > 0 && result.wpm > 0 && result.accuracy >= 50,
+            tied: wordDelta === 0 && result.wpm > 0 && result.accuracy >= 50,
+            botWpm: Math.round((settings.versusBotCpm || 300) / 5),
             wordDelta,
           });
         } else {
@@ -801,7 +816,7 @@ export function ReaderView({
       }
       return saved;
     },
-    [book.id, book.title, chapterTitle, interactionMode, settings.versusBotCpm, tokens, transport],
+    [book.id, book.title, chapterTitle, interactionMode, pushToast, settings.versusBotCpm, tokens, transport],
   );
 
   const flushSessionRef = useRef(flushSession);
@@ -815,7 +830,14 @@ export function ReaderView({
       void flushSessionRef.current(false);
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+    const unregisterCloseFlush = registerBeforeCloseFlush(async () => {
+      flushPendingProgressSaves();
+      await flushSessionRef.current(false);
+    });
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      unregisterCloseFlush();
+    };
   }, [flushPendingProgressSaves]);
 
   useEffect(() => {
@@ -849,7 +871,7 @@ export function ReaderView({
       }
 
       if (!botPausedRef.current) {
-        const cps = (settings.versusBotCpm || 200) / 60;
+        const cps = (settings.versusBotCpm || 300) / 60;
         const next = Math.min(botCursorRef.current + cps * delta, normalizedText.length);
         const prevFloor = Math.floor(botCursorRef.current);
         const nextFloor = Math.floor(next);
@@ -968,11 +990,16 @@ export function ReaderView({
           uncommittedPauseMsRef.current,
         ),
       );
-      setLastInputAt(now);
       lastInputRef.current = now;
+      if (interactionMode !== "read") {
+        const nextPage = spreadForIndex(currentCursorIndex(result.snapshot, tokens));
+        setTypingPageIndex((current) => (current === nextPage ? current : nextPage));
+      }
 
       if (currentProgress(result.snapshot, tokens) === 1 && sessionStartRef.current !== null) {
-        void flushSession(true);
+        if (safeChapterIndex >= book.chapters.length - 1 || interactionMode === "versus") {
+          void flushSession(true);
+        }
       }
     };
 
@@ -1041,7 +1068,10 @@ export function ReaderView({
         return;
       }
 
-      const isMac = navigator.userAgent.toLowerCase().includes("mac");
+      const isMac =
+        typeof navigator !== "undefined" &&
+        /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+
       const isWordDeletion =
         event.key === "Backspace" && (isMac ? event.metaKey || event.altKey : event.ctrlKey);
 
@@ -1080,13 +1110,18 @@ export function ReaderView({
         (settings.tabToSkip && event.key === "Tab") ||
         event.key === "Enter" ||
         event.key === " " ||
-        (isTypingCharacter(event.key) && !event.key.match(/\s/) ? true : false);
+        (isTypingCharacter(event.key) && event.key !== " " && event.key !== "\t" && event.key !== "\n");
 
       if (!relevant) {
         return;
       }
 
       if (!event.repeat) playKeyboardSound(settings.keyboardSound, event.code || event.key);
+
+      // Reclaim focus from toolbar buttons after mouse clicks so Space types normally.
+      if (target !== typingInputRef.current && (event.key === "Backspace" || isTypingCharacter(event.key))) {
+        typingInputRef.current?.focus({ preventScroll: true });
+      }
 
       // The native editor resolves dead keys and IME candidates. Its input event
       // carries the committed text, which can differ from the printable keydown.
@@ -1097,6 +1132,16 @@ export function ReaderView({
 
     const input = typingInputRef.current;
     const commitText = (text: string) => {
+      if (text === "—" || text === "…") {
+        const snap = snapshotRef.current;
+        const tok = tokens[snap.currentWordIndex];
+        const word = snap.words[snap.currentWordIndex];
+        const normalized = normalizeTypingText(text);
+        if (tok && word && (tok.word + tok.separator).slice(word.typed.length).startsWith(normalized)) {
+          applyKey(text);
+          return;
+        }
+      }
       for (const character of normalizeTypingText(text)) {
         if (currentProgress(snapshotRef.current, tokens) === 1) break;
         if (isTypingCharacter(character)) applyKey(character === "\n" ? "Enter" : character);
@@ -1220,7 +1265,8 @@ export function ReaderView({
 
     const position = interactionMode === "read" ? readIndex : currentCursorIndex(snapshot, tokens);
     const chapterBase = chapterLayoutOffsets.starts[safeChapterIndex] ?? 0;
-    const wholeReadProgress = Math.min(1, Math.max(0, (chapterBase + position) / chapterLayoutOffsets.total));
+    const rawReadProgress = Math.min(1, Math.max(0, (chapterBase + position) / chapterLayoutOffsets.total));
+    const wholeReadProgress = Math.max(book.readProgress, rawReadProgress);
     if (interactionMode !== "read" && wholeReadProgress <= book.readProgress) {
       hasDirtyReadProgressRef.current = false;
       pendingReadSaveRef.current = null;
@@ -1257,7 +1303,9 @@ export function ReaderView({
 
   useEffect(() => {
     return () => {
-      void flushSessionRef.current(false);
+      if (!isAutoAdvancingRef.current) {
+        void flushSessionRef.current(false);
+      }
     };
   }, [book.id, chapter?.id]);
 
@@ -1340,8 +1388,10 @@ export function ReaderView({
       snapshotRef.current = nextSnapshot;
       const progress = currentProgress(nextSnapshot, tokens);
       setMetrics({ ...EMPTY_METRICS, progress, chapterProgress: progress });
+      const nextPage = spreadForIndex(currentCursorIndex(nextSnapshot, tokens));
+      setTypingPageIndex((current) => (current === nextPage ? current : nextPage));
     },
-    [flushSession, ignoredCharacterSet, tokens],
+    [flushSession, ignoredCharacterSet, spreadForIndex, tokens],
   );
 
   const handleWordSelect = useCallback(
@@ -1407,38 +1457,56 @@ export function ReaderView({
     onSettingsChange({ ...settings, interactionMode: nextMode });
   }
 
-  const handleScrollRead = useCallback(() => {
-    const scrollEl = scrollContainerRef.current;
-    if (!scrollEl || isProgrammaticScrollRef.current || interactionMode !== "read" || tokens.length === 0) return;
-
-    const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 4;
-    let nextReadChar: number;
-    if (atBottom) {
-      nextReadChar = tokens[tokens.length - 1]?.end ?? 0;
-    } else {
-      const top = scrollEl.scrollTop + 8;
-      const wordEls = scrollEl.querySelectorAll<HTMLElement>("[data-word-index]");
-      let low = 0;
-      let high = wordEls.length - 1;
-      let foundIdx = 0;
-
-      while (low <= high) {
-        const mid = low + Math.floor((high - low) / 2);
-        const el = wordEls[mid];
-        if (el.offsetTop + el.offsetHeight <= top) {
-          low = mid + 1;
-        } else {
-          foundIdx = Number(el.dataset.wordIndex ?? mid);
-          high = mid - 1;
-        }
+  const scrollReadRafRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (scrollReadRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollReadRafRef.current);
       }
-      nextReadChar = tokens[clamp(foundIdx, 0, tokens.length - 1)]?.start ?? 0;
-    }
+    };
+  }, []);
 
-    if (nextReadChar !== readIndexRef.current) {
-      hasDirtyReadProgressRef.current = true;
-      updateReadIndex(nextReadChar);
-    }
+  const handleScrollRead = useCallback(() => {
+    if (scrollReadRafRef.current !== null) return;
+    scrollReadRafRef.current = window.requestAnimationFrame(() => {
+      scrollReadRafRef.current = null;
+      const scrollEl = scrollContainerRef.current;
+      if (!scrollEl || isProgrammaticScrollRef.current || interactionMode !== "read" || tokens.length === 0) return;
+
+      const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 4;
+      let nextReadChar: number;
+      if (atBottom) {
+        nextReadChar = tokens[tokens.length - 1]?.end ?? 0;
+      } else {
+        const containerRect = scrollEl.getBoundingClientRect();
+        let foundIdx: number | null = null;
+        const doc = document as Document & {
+          caretRangeFromPoint?: (x: number, y: number) => Range | null;
+          caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node } | null;
+        };
+        const sampleX = containerRect.left + Math.min(80, containerRect.width / 3);
+        const sampleY = containerRect.top + 16;
+        const node =
+          doc.caretPositionFromPoint?.(sampleX, sampleY)?.offsetNode ??
+          doc.caretRangeFromPoint?.(sampleX, sampleY)?.startContainer ??
+          null;
+        const wordEl = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>("[data-word-index]");
+        if (wordEl?.dataset.wordIndex !== undefined) {
+          const parsed = Number(wordEl.dataset.wordIndex);
+          if (Number.isInteger(parsed)) foundIdx = parsed;
+        }
+        if (foundIdx === null) {
+          const ratio = Math.max(0, Math.min(1, scrollEl.scrollTop / Math.max(1, scrollEl.scrollHeight - scrollEl.clientHeight)));
+          foundIdx = Math.floor(ratio * (tokens.length - 1));
+        }
+        nextReadChar = tokens[clamp(foundIdx, 0, tokens.length - 1)]?.start ?? 0;
+      }
+
+      if (nextReadChar !== readIndexRef.current) {
+        hasDirtyReadProgressRef.current = true;
+        updateReadIndex(nextReadChar);
+      }
+    });
   }, [interactionMode, tokens, updateReadIndex]);
 
   useEffect(() => {
@@ -1482,6 +1550,11 @@ export function ReaderView({
       <div
         onFocusCapture={event => setControlFocused(event.target.matches("button:focus-visible, input:focus-visible, select:focus-visible"))}
         onBlurCapture={() => setControlFocused(false)}
+        onPointerDown={(event) => {
+          if (typeof event.getModifierState === "function") {
+            setCapsLockOn(event.getModifierState("CapsLock"));
+          }
+        }}
         onClick={(event) => {
           if (!(event.target as Element).closest("button, input, textarea, select, a, [contenteditable]")) {
             typingInputRef.current?.focus({ preventScroll: true });
@@ -1489,7 +1562,7 @@ export function ReaderView({
         }}
         className={cn(
           "relative flex h-full min-h-0 flex-1 flex-col overflow-hidden",
-          isEPaper ? "paper-reader" : "backdrop-blur-2xl",
+          isEPaper && "paper-reader",
           isEPaper || settings.theme === "frosted-glass"
             ? "bg-transparent"
             : cn(
@@ -1729,7 +1802,8 @@ export function ReaderView({
                   <button
                     type="button"
                     onClick={onOpenCommandPalette}
-                    title="Command Palette (Ctrl+K / ⌘K)"
+                    aria-label="Open Command Palette"
+                    title={`Command Palette (${MOD_KEY}K)`}
                     className="hidden h-9 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)] sm:inline-flex"
                   >
                     <CommandIcon size={13} />
@@ -1754,8 +1828,8 @@ export function ReaderView({
                   {menuOpen && (
                     <div className="absolute right-0 top-11 z-50 min-w-[220px] rounded-[22px] border border-[var(--border)] bg-[var(--panel-popout)] p-1.5 shadow-2xl backdrop-blur-3xl">
                       <MenuButton onClick={() => void navigate(() => onOpenTab("library"))}>Library</MenuButton>
-                      <MenuButton onClick={() => void navigate(() => onOpenTab("type-test"))}>Practice & Type Test</MenuButton>
-                      <MenuButton onClick={() => void navigate(() => onOpenTab("analytics"))}>Profile & Analytics</MenuButton>
+                      <MenuButton onClick={() => void navigate(() => onOpenTab("type-test"))}>Practice</MenuButton>
+                      <MenuButton onClick={() => void navigate(() => onOpenTab("analytics"))}>Analytics</MenuButton>
                       <MenuButton onClick={() => void navigate(() => onOpenTab("achievements"))}>Achievements</MenuButton>
                       <div className="my-1 h-px bg-[var(--border)]" />
                       <MenuButton
@@ -2035,7 +2109,7 @@ export function ReaderView({
                   </motion.div>
                 ) : (
                   <div className="pointer-events-auto col-span-2 justify-self-center rounded-full px-4 py-1.5 text-xs font-medium text-[var(--text-muted)] sm:col-span-1 sm:col-start-2 sm:row-start-1">
-                    Alt + Click any word to start typing from there
+                    {ALT_KEY_LABEL} + Click any word to start typing from there
                   </div>
                 )}
 

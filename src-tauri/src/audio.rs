@@ -14,7 +14,8 @@ use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, Stream, StreamConf
 const RING_SIZE: usize = 64;
 const RING_MASK: usize = RING_SIZE - 1;
 const MAX_VOICES: usize = 32;
-const DEVICE_POLL_INTERVAL: Duration = Duration::from_millis(1500);
+const DEVICE_POLL_INTERVAL: Duration = Duration::from_secs(5);
+const IDLE_SUSPEND_DURATION: Duration = Duration::from_secs(60);
 const RETRY_INITIAL_DELAY: Duration = Duration::from_millis(500);
 const RETRY_MAX_DELAY: Duration = Duration::from_secs(2);
 const START_FADE_SAMPLES: u8 = 6;
@@ -298,7 +299,15 @@ impl MixerState {
             }
         }
         self.active_count = remaining_active;
-        mix.clamp(-1.0, 1.0)
+        // Soft-knee limiter above 0.85 to reduce clipping on fast polyphonic rolls.
+        let abs_mix = mix.abs();
+        let limited = if abs_mix > 0.85 {
+            let excess = abs_mix - 0.85;
+            mix.signum() * (0.85 + 0.15 * (excess / (0.15 + excess)))
+        } else {
+            mix
+        };
+        limited.clamp(-1.0, 1.0)
     }
 }
 
@@ -316,6 +325,7 @@ enum ManagerCmd {
     Stop {
         reply: mpsc::SyncSender<()>,
     },
+    Wake(Option<String>),
     StreamError(u64),
     Shutdown,
 }
@@ -332,6 +342,8 @@ struct NativeAudioInner {
     cmd_tx: mpsc::Sender<ManagerCmd>,
     ring: Arc<TriggerRing>,
     lookup: Arc<RwLock<Option<Arc<KeyLookup>>>>,
+    last_trigger_ms: Arc<AtomicU64>,
+    stream_suspended: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Drop for NativeAudioInner {
@@ -354,15 +366,26 @@ impl NativeAudioEngine {
         let (cmd_tx, cmd_rx) = mpsc::channel::<ManagerCmd>();
         let ring = Arc::new(TriggerRing::new());
         let lookup: Arc<RwLock<Option<Arc<KeyLookup>>>> = Arc::new(RwLock::new(None));
+        let last_trigger_ms = Arc::new(AtomicU64::new(current_epoch_ms()));
+        let stream_suspended = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let ring_clone = Arc::clone(&ring);
         let lookup_clone = Arc::clone(&lookup);
+        let last_trigger_clone = Arc::clone(&last_trigger_ms);
+        let suspended_clone = Arc::clone(&stream_suspended);
         let error_tx = cmd_tx.clone();
 
         let _ = thread::Builder::new()
             .name("typeread-audio".to_string())
             .spawn(move || {
-                run_audio_manager(cmd_rx, error_tx, ring_clone, lookup_clone);
+                run_audio_manager(
+                    cmd_rx,
+                    error_tx,
+                    ring_clone,
+                    lookup_clone,
+                    last_trigger_clone,
+                    suspended_clone,
+                );
             });
 
         Self {
@@ -370,6 +393,8 @@ impl NativeAudioEngine {
                 cmd_tx,
                 ring,
                 lookup,
+                last_trigger_ms,
+                stream_suspended,
             }),
         }
     }
@@ -423,8 +448,25 @@ impl NativeAudioEngine {
         Some(rx)
     }
 
+    /// Pre-warms the native audio stream if it was suspended while idle.
+    pub fn wake(&self) {
+        if self.inner.stream_suspended.load(Ordering::Acquire) {
+            let _ = self.inner.cmd_tx.send(ManagerCmd::Wake(None));
+        }
+    }
+
     /// Lock-free hot path invoked on every keydown.
     pub fn play(&self, code: &str) -> bool {
+        self.inner
+            .last_trigger_ms
+            .store(current_epoch_ms(), Ordering::Relaxed);
+        if self.inner.stream_suspended.load(Ordering::Acquire) {
+            return self
+                .inner
+                .cmd_tx
+                .send(ManagerCmd::Wake(Some(code.to_string())))
+                .is_ok();
+        }
         let Ok(guard) = self.inner.lookup.read() else {
             return false;
         };
@@ -455,11 +497,20 @@ struct ActiveStream {
     reclaim_rx: mpsc::Receiver<Arc<SoundBank>>,
 }
 
+fn current_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 fn run_audio_manager(
     cmd_rx: mpsc::Receiver<ManagerCmd>,
     error_tx: mpsc::Sender<ManagerCmd>,
     ring: Arc<TriggerRing>,
     lookup: Arc<RwLock<Option<Arc<KeyLookup>>>>,
+    last_trigger_ms: Arc<AtomicU64>,
+    stream_suspended: Arc<std::sync::atomic::AtomicBool>,
 ) {
     let mut active_stream: Option<ActiveStream> = None;
     let mut active_source: Option<ActiveSource> = None;
@@ -468,14 +519,20 @@ fn run_audio_manager(
     let mut retry_delay = RETRY_INITIAL_DELAY;
 
     loop {
-        // When a stream is running, poll periodically to reclaim dropped banks and follow
-        // default audio output device / sample-rate switches (e.g. AirPods or headphones).
+        // When a stream is running, poll periodically to reclaim dropped banks, follow
+        // default audio output device / sample-rate switches, and auto-suspend after idle.
         // When a sound is active but stream recovery failed transiently, retry with backoff.
         let msg = if active_stream.is_some() {
             match cmd_rx.recv_timeout(DEVICE_POLL_INTERVAL) {
                 Ok(cmd) => Some(cmd),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if let Some(stream) = &active_stream {
+                    let idle_ms = current_epoch_ms()
+                        .saturating_sub(last_trigger_ms.load(Ordering::Relaxed));
+                    if idle_ms >= IDLE_SUSPEND_DURATION.as_millis() as u64 {
+                        // Release the OS audio stream & Bluetooth profile while idle.
+                        active_stream = None;
+                        stream_suspended.store(true, Ordering::Release);
+                    } else if let Some(stream) = &active_stream {
                         while stream.reclaim_rx.try_recv().is_ok() {}
                         if default_device_changed(&stream.info.device_name, stream.info.sample_rate) {
                             if let Some(source) = active_source.clone() {
@@ -499,7 +556,7 @@ fn run_audio_manager(
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-        } else if active_source.is_some() {
+        } else if active_source.is_some() && !stream_suspended.load(Ordering::Acquire) {
             match cmd_rx.recv_timeout(retry_delay) {
                 Ok(cmd) => Some(cmd),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -552,6 +609,8 @@ fn run_audio_manager(
                         &error_tx,
                     )?;
                     active_source = Some(source);
+                    last_trigger_ms.store(current_epoch_ms(), Ordering::Relaxed);
+                    stream_suspended.store(false, Ordering::Release);
                     retry_delay = RETRY_INITIAL_DELAY;
                     Ok(info)
                 });
@@ -577,6 +636,8 @@ fn run_audio_manager(
                 );
                 if res.is_ok() {
                     active_source = Some(source);
+                    last_trigger_ms.store(current_epoch_ms(), Ordering::Relaxed);
+                    stream_suspended.store(false, Ordering::Release);
                     retry_delay = RETRY_INITIAL_DELAY;
                 }
                 let _ = reply.send(res.map_err(|e| e.to_string()));
@@ -587,9 +648,48 @@ fn run_audio_manager(
                 }
                 active_source = None;
                 active_stream = None;
+                stream_suspended.store(false, Ordering::Release);
                 ring.clear();
                 retry_delay = RETRY_INITIAL_DELAY;
                 let _ = reply.send(());
+            }
+            ManagerCmd::Wake(pending_code) => {
+                if active_stream.is_none() {
+                    if let Some(source) = active_source.clone() {
+                        stream_suspended.store(false, Ordering::Release);
+                        last_trigger_ms.store(current_epoch_ms(), Ordering::Relaxed);
+                        if ensure_stream_and_install(
+                            &mut active_stream,
+                            &source,
+                            &mut bank_gen,
+                            &mut next_stream_id,
+                            &ring,
+                            &lookup,
+                            &error_tx,
+                        )
+                        .is_ok()
+                        {
+                            retry_delay = RETRY_INITIAL_DELAY;
+                        }
+                    }
+                }
+                if let Some(code) = pending_code {
+                    if let Ok(guard) = lookup.read() {
+                        if let Some(tbl) = guard.as_ref() {
+                            let (slice, rate) = if let Some(keys) = &tbl.keys {
+                                let range = keys.get(&code).copied().unwrap_or(tbl.fallback);
+                                (range, 1.0_f32)
+                            } else {
+                                let range = SliceRange {
+                                    start: 0,
+                                    len: tbl.total_frames,
+                                };
+                                (range, compute_custom_pitch_rate(&code))
+                            };
+                            ring.push(slice.start, slice.len, rate, tbl.gen);
+                        }
+                    }
+                }
             }
             ManagerCmd::StreamError(stream_id) => {
                 // Ignore stale errors emitted by a stream we already tore down and replaced.
@@ -1222,8 +1322,9 @@ mod tests {
         for _ in 1..START_FADE_SAMPLES {
             let _ = mixer.next_sample();
         }
-        // After 6-sample fade-in: 0.8 + 0.8 = 1.6 -> clamped to 1.0
-        assert!((mixer.next_sample() - 1.0).abs() < 1e-6);
+        // After 6-sample fade-in: 0.8 + 0.8 = 1.6 -> soft-limited above 0.85, strictly <= 1.0
+        let peak = mixer.next_sample();
+        assert!(peak > 0.95 && peak <= 1.0, "expected soft-limited peak in (0.95, 1.0], got {peak}");
     }
 
     #[test]

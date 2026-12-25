@@ -26,23 +26,23 @@ const STARTER_PASSAGES: StarterPassage[] = [
     shortTitle: "Gatsby",
     chapterTitle: "The Great Gatsby, Ch. I",
     author: "F. Scott Fitzgerald",
-    text: "In my younger and more vulnerable years my father gave me some advice that I have been turning over in my mind ever since.",
+    text: "In my younger and more vulnerable years my father gave me some advice that I’ve been turning over in my mind ever since.",
     prefillLength: 40,
   },
   {
     id: "sherlock",
     shortTitle: "Sherlock",
-    chapterTitle: "Sherlock Holmes, Ch. I",
+    chapterTitle: "A Scandal in Bohemia",
     author: "Arthur Conan Doyle",
-    text: "To Sherlock Holmes she is always the woman. I have seldom heard him mention her under any other name in the quiet study.",
+    text: "To Sherlock Holmes she is always the woman. I have seldom heard him mention her under any other name. In his eyes she eclipses and predominates the whole of her sex.",
     prefillLength: 31,
   },
   {
     id: "meditations",
     shortTitle: "Meditations",
-    chapterTitle: "Meditations, Book IV",
+    chapterTitle: "Meditations, Book I",
     author: "Marcus Aurelius",
-    text: "You have power over your mind, not outside events. Realize this, and you will find strength in every steady breath you take.",
+    text: "1. I learned from my grandfather, Verus, to use good manners, and to put restraint on anger. 2. In the famous memory of my father I had a pattern of modesty and manliness.",
     prefillLength: 31,
   },
   {
@@ -50,20 +50,30 @@ const STARTER_PASSAGES: StarterPassage[] = [
     shortTitle: "Time Machine",
     chapterTitle: "The Time Machine, Ch. I",
     author: "H. G. Wells",
-    text: "The Time Traveller was expounding a recondite matter to us. His grey eyes shone and twinkled in the warm firelight.",
+    text: "The Time Traveller (for so it will be convenient to speak of him) was expounding a recondite matter to us. His grey eyes shone and twinkled, and his usually pale face was flushed and animated.",
     prefillLength: 23,
   },
 ];
 
-function normalizeChar(ch: string): string {
-  if (ch === "“" || ch === "”") return '"';
-  if (ch === "‘" || ch === "’") return "'";
-  if (ch === "—" || ch === "–") return "-";
-  return ch;
+function normalizeText(input: string): string {
+  return input
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/—/g, "--")
+    .replace(/–/g, "-");
+}
+
+function isFinePointer(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: fine)").matches
+  );
 }
 
 export function Hero({ platform, onOpenInstall }: HeroProps) {
   const isWindows = platform === "windows";
+  const isIos = platform === "ios";
   const prefersReducedMotion = useReducedMotion() ?? false;
   const sectionRef = useRef<HTMLElement | null>(null);
   const hiddenInputRef = useRef<HTMLInputElement | null>(null);
@@ -151,7 +161,9 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
     setCompletedAt(null);
     setKeystrokes(0);
     setGhostPos(0);
-    hiddenInputRef.current?.focus({ preventScroll: true });
+    if (isFinePointer()) {
+      hiddenInputRef.current?.focus({ preventScroll: true });
+    }
   };
 
   const resetPassage = () => {
@@ -160,7 +172,9 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
     setCompletedAt(null);
     setKeystrokes(0);
     setGhostPos(0);
-    hiddenInputRef.current?.focus({ preventScroll: true });
+    if (isFinePointer()) {
+      hiddenInputRef.current?.focus({ preventScroll: true });
+    }
   };
 
   const handleCopyBrew = () => {
@@ -222,7 +236,7 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
   const stats = useMemo(() => {
     let errors = 0;
     for (let i = 0; i < typed.length; i++) {
-      if (normalizeChar(typed[i]) !== normalizeChar(passage.text[i])) {
+      if (normalizeText(typed[i]) !== normalizeText(passage.text[i])) {
         errors += 1;
       }
     }
@@ -309,14 +323,37 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
                 transition={{ duration: 0.6, delay: 0.16, ease: [0.22, 1, 0.36, 1] }}
                 className="mt-5 max-w-[42ch] text-[15px] leading-[1.68] text-ink-muted sm:text-base"
               >
-                Drop in your own EPUBs and PDFs, or pick from 100 classics built into the app.
-                Practice typing on real prose instead of random word lists.
+                Drop in your own EPUBs and PDFs, or pick from 4 bundled classics and 96 more in
+                the built-in catalog (100 total). Practice typing on real prose instead of random
+                word lists.
               </motion.p>
             </div>
 
             <div className="mt-8 space-y-4 border-t border-rule pt-6">
               <div className="flex flex-wrap items-center gap-2.5">
-                {isWindows ? (
+                {isIos ? (
+                  <>
+                    <span className="inline-flex items-center gap-2 rounded-full border border-rule bg-leaf-soft/75 px-4 py-2 text-xs font-medium text-ink">
+                      Desktop app for macOS &amp; Windows
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenInstall("macos")}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-leaf px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:border-accent"
+                    >
+                      <AppleIcon className="h-3.5 w-3.5" />
+                      <span>macOS</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenInstall("windows")}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-leaf px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:border-accent"
+                    >
+                      <WindowsIcon className="h-3.5 w-3.5" />
+                      <span>Windows</span>
+                    </button>
+                  </>
+                ) : isWindows ? (
                   <>
                     <button
                       type="button"
@@ -384,7 +421,7 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
 
               <div className="flex items-end justify-between gap-4 pt-1">
                 <p className="text-xs text-ink-muted">
-                  Free, open-source, and offline on macOS and Windows.
+                  Free, open-source, and offline · macOS 13+ (Apple Silicon &amp; Intel) · Windows 10+
                 </p>
                 <AsciiArtwork
                   plate="open-book"
@@ -401,46 +438,61 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
             onClick={() => hiddenInputRef.current?.focus({ preventScroll: true })}
             className="book-gutter-right relative flex cursor-text flex-col justify-between p-7 sm:p-10 lg:col-span-6 lg:p-12"
           >
-            {/* Hidden accessible input so both desktop and mobile keyboards type naturally */}
+            {/* Hidden accessible input using a sentinel space so Android backspace fires onChange cleanly */}
             <input
               ref={hiddenInputRef}
               type="text"
-              value=""
+              value=" "
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="off"
               spellCheck={false}
               onChange={(e) => {
-                const val = e.target.value;
-                if (val) {
-                  for (const ch of val) handleCharacter(ch);
+                const raw = e.target.value;
+                if (raw === "") {
+                  handleCharacter("Backspace");
+                  return;
+                }
+                const inserted = raw.startsWith(" ") ? raw.slice(1) : raw;
+                if (inserted) {
+                  for (const ch of inserted) handleCharacter(ch);
                 }
               }}
               onKeyDown={(e) => {
                 if (e.metaKey || e.ctrlKey || e.altKey) return;
-                if (e.key === "Backspace" || e.key === "Tab") {
+                if (e.key === "Escape") {
                   e.preventDefault();
-                  handleCharacter(e.key);
+                  hiddenInputRef.current?.blur();
+                  return;
+                }
+                if (e.key === "Backspace") {
+                  e.preventDefault();
+                  handleCharacter("Backspace");
+                  return;
+                }
+                // WCAG 2.1.2: Allow Shift+Tab backward and normal Tab once passage is complete
+                if (e.key === "Tab" && !e.shiftKey && !isComplete) {
+                  e.preventDefault();
+                  handleCharacter("Tab");
                 }
               }}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
-              aria-label="TypeRead live typing demo. Click and type the book passage."
+              aria-label="TypeRead live typing demo. Type the book passage, press Tab to skip a word, Shift+Tab to move back, or Escape to exit."
               className="pointer-events-none absolute h-0 w-0 opacity-0"
             />
 
             <div>
               {/* Book Switcher & Interactive Controls */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-4">
-                <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Starter classics">
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Starter classics">
                   {STARTER_PASSAGES.map((item, idx) => {
                     const active = idx === bookIdx;
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        role="tab"
-                        aria-selected={active}
+                        aria-pressed={active}
                         onClick={(e) => {
                           e.stopPropagation();
                           selectBook(idx);
@@ -460,6 +512,7 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
                 <div className="flex items-center gap-1.5 font-mono text-[10px]">
                   <button
                     type="button"
+                    aria-pressed={versusOn}
                     onClick={(e) => {
                       e.stopPropagation();
                       setVersusOn((v) => {
@@ -481,6 +534,7 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
 
                   <button
                     type="button"
+                    aria-pressed={soundOn}
                     onClick={(e) => {
                       e.stopPropagation();
                       setSoundOn((s) => !s);
@@ -508,14 +562,16 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
                     {typed.length >= passage.text.length
                       ? "Passage complete"
                       : focused
-                        ? "Tab skips word"
+                        ? "Tab skips word · Esc to exit"
                         : "Click to type"}
                   </span>
                 </div>
 
                 <p
                   ref={passageRef}
-                  className="relative min-h-[156px] select-none font-mono text-[15px] leading-[1.95] tracking-[-0.012em] sm:text-[16.5px]"
+                  className={`relative min-h-[156px] select-none rounded-xl font-mono text-[15px] leading-[1.95] tracking-[-0.012em] transition-shadow sm:text-[16.5px] ${
+                    focused ? "-mx-2 px-2 py-1 ring-2 ring-accent/70 ring-offset-2 ring-offset-leaf" : ""
+                  }`}
                 >
                   {caretPos && (
                     <span
@@ -546,7 +602,7 @@ export function Hero({ platform, onOpenInstall }: HeroProps) {
                   {passage.text.split("").map((char, idx) => {
                     const isTyped = idx < typed.length;
                     const isWrong =
-                      isTyped && normalizeChar(typed[idx]) !== normalizeChar(char);
+                      isTyped && normalizeText(typed[idx]) !== normalizeText(char);
 
                     return (
                       <span

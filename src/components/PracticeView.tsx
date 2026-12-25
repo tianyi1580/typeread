@@ -1,7 +1,7 @@
 import { playKeyboardSound } from "../lib/keyboard-sound";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { resolveKeyboardLayout } from "../lib/keyboard-layouts";
-import { clamp, cn, formatPercent } from "../lib/utils";
+import { IS_MAC, MOD_KEY, clamp, cn, formatPercent } from "../lib/utils";
 import { useBufferedKeystrokeTransport } from "../hooks/useBufferedKeystrokeTransport";
 import { useFontRevision } from "../hooks/useFontRevision";
 import { useAppStore } from "../store/app-store";
@@ -22,6 +22,7 @@ import {
   computeLiveMetricsFromAccumulator,
   createMetricsAccumulator,
   createTypingSnapshot,
+  currentProgress,
   finalizeMetrics,
   isTypingCharacter,
   normalizeTypingText,
@@ -158,14 +159,13 @@ export function PracticeView({
   const difficultyLabel = difficulty.charAt(0).toUpperCase() + difficulty.slice(1);
   const label =
     mode === "type-test"
-      ? `Type Test · ${settings.typeTestDuration}s · ${difficultyLabel}${effectiveWeakKeysEnabled ? " (Weak Keys)" : ""}`
+      ? `${effectiveWeakKeysEnabled ? "Weak-Key Drill" : "Timed Practice"} · ${settings.typeTestDuration}s · ${difficultyLabel}`
       : `Versus · ${Math.round(settings.versusBotCpm / 5)} WPM`;
 
   const [status, setStatus] = useState<"idle" | "active" | "completed">("idle");
   const [snapshot, setSnapshot] = useState<TypingSnapshot>(() => createTypingSnapshot(tokens, 0, ignoredCharacterSet));
   const [metrics, setMetrics] = useState<LiveMetrics>(EMPTY_METRICS);
   const [sessionStartAt, setSessionStartAt] = useState<number | null>(null);
-  const [lastInputAt, setLastInputAt] = useState<number | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const [completedTimeRemaining, setCompletedTimeRemaining] = useState<number | null>(null);
   const [summary, setSummary] = useState<SessionSummaryResponse | null>(null);
@@ -178,7 +178,7 @@ export function PracticeView({
   const eventsRef = useRef<ProcessKeystrokeBatchInput["events"]>([]);
   const metricsAccRef = useRef(createMetricsAccumulator());
   const sessionStartRef = useRef<number | null>(sessionStartAt);
-  const lastInputRef = useRef<number | null>(lastInputAt);
+  const lastInputRef = useRef<number | null>(null);
   const botPausedRef = useRef(false);
   const botCursorRef = useRef(botCursorIndex);
   const statusRef = useRef(status);
@@ -196,7 +196,6 @@ export function PracticeView({
     setSnapshot(createTypingSnapshot(tokens, 0, ignoredCharacterSet));
     setMetrics(EMPTY_METRICS);
     setSessionStartAt(null);
-    setLastInputAt(null);
     setCompletedTimeRemaining(null);
     setBotCursorIndex(0);
     setSummary(null);
@@ -207,10 +206,9 @@ export function PracticeView({
   useLayoutEffect(() => {
     snapshotRef.current = snapshot;
     sessionStartRef.current = sessionStartAt;
-    lastInputRef.current = lastInputAt;
     botCursorRef.current = botCursorIndex;
     statusRef.current = status;
-  }, [botCursorIndex, lastInputAt, sessionStartAt, snapshot, status]);
+  }, [botCursorIndex, sessionStartAt, snapshot, status]);
 
   useEffect(() => {
     if (
@@ -437,35 +435,56 @@ export function PracticeView({
       uncommittedPauseMsRef.current += pauseDelta;
       pauseStartedAtRef.current = null;
       setClock(pauseEnd);
-      setLastInputAt(pauseEnd);
       lastInputRef.current = pauseEnd;
     }
   }, [isClockPaused, status]);
 
-  useEffect(() => {
-    if (status !== "active" || isClockPaused) {
-      return;
-    }
-    const interval = window.setInterval(() => setClock(Date.now()), 100);
-    return () => window.clearInterval(interval);
-  }, [isClockPaused, status]);
+  const activeThresholdMs = mode === "type-test" ? Number.POSITIVE_INFINITY : 10000;
 
   useEffect(() => {
-    if (status !== "active" || !sessionStartAt || isClockPaused) {
+    if (status !== "active" || isClockPaused || !sessionStartAt) {
       return;
     }
-    setMetrics(
-      computeLiveMetricsFromAccumulator(
-        metricsAccRef.current,
-        sessionStartAt,
-        clock,
-        snapshotRef.current,
-        tokens,
-        10000,
-        uncommittedPauseMsRef.current,
-      ),
-    );
-  }, [clock, isClockPaused, sessionStartAt, status, tokens]);
+    const tick = () => {
+      const now = Date.now();
+      setClock(now);
+      setMetrics(
+        computeLiveMetricsFromAccumulator(
+          metricsAccRef.current,
+          sessionStartAt,
+          now,
+          snapshotRef.current,
+          tokens,
+          activeThresholdMs,
+          uncommittedPauseMsRef.current,
+        ),
+      );
+      if (mode === "type-test") {
+        const activeElapsedMs = Math.max(0, now - sessionStartAt - pausedTotalMsRef.current);
+        if (activeElapsedMs >= settings.typeTestDuration * 1000) {
+          void flushSessionRef.current({ reason: "expired" });
+          return;
+        }
+      }
+      if (lastInputRef.current && now - lastInputRef.current >= 30_000) {
+        void flushSessionRef.current({ reason: "manual" });
+      }
+    };
+
+    const interval = window.setInterval(tick, 250);
+    let expiryTimer: number | null = null;
+    if (mode === "type-test") {
+      const remainingMs = Math.max(
+        0,
+        settings.typeTestDuration * 1000 - (Date.now() - sessionStartAt - pausedTotalMsRef.current),
+      );
+      expiryTimer = window.setTimeout(tick, remainingMs);
+    }
+    return () => {
+      window.clearInterval(interval);
+      if (expiryTimer !== null) window.clearTimeout(expiryTimer);
+    };
+  }, [activeThresholdMs, isClockPaused, mode, sessionStartAt, settings.typeTestDuration, status, tokens]);
 
   const flushSession = useCallback(
     async (options?: { reason?: "expired" | "manual" | "completed"; silent?: boolean }) => {
@@ -491,7 +510,13 @@ export function PracticeView({
 
       const sessionEvents = eventsRef.current;
       const sessionPausedIntervals = pausedIntervalsRef.current;
-      const result = finalizeMetrics(sessionEvents, startAt, now, sessionPausedIntervals);
+      const result = finalizeMetrics(
+        sessionEvents,
+        startAt,
+        now,
+        sessionPausedIntervals,
+        mode === "type-test" ? Number.POSITIVE_INFINITY : 10000,
+      );
 
       statusRef.current = "completed";
       sessionStartRef.current = null;
@@ -536,11 +561,10 @@ export function PracticeView({
         typedWords: result.wordsTyped,
         typedChars: result.charsTyped,
         errors: result.errors,
-        progress: snapshotRef.current.currentWordIndex / Math.max(1, tokens.length),
-        chapterProgress: snapshotRef.current.currentWordIndex / Math.max(1, tokens.length),
+        progress: currentProgress(snapshotRef.current, tokens),
+        chapterProgress: currentProgress(snapshotRef.current, tokens),
       });
       setSessionStartAt(null);
-      setLastInputAt(null);
 
       if (result.wordsTyped < 5) {
         transport.resetTransport();
@@ -606,26 +630,6 @@ export function PracticeView({
   }, []);
 
   useEffect(() => {
-    const effectiveLastInput = lastInputRef.current ?? lastInputAt;
-    if (status !== "active" || isClockPaused || !sessionStartAt || !effectiveLastInput) {
-      return;
-    }
-    if (Date.now() - effectiveLastInput >= 30_000) {
-      void flushSession({ reason: "manual" });
-    }
-  }, [clock, flushSession, isClockPaused, lastInputAt, sessionStartAt, status]);
-
-  useEffect(() => {
-    if (mode !== "type-test" || status !== "active" || isClockPaused || !sessionStartAt) {
-      return;
-    }
-    const activeElapsedMs = Math.max(0, clock - sessionStartAt - pausedTotalMsRef.current);
-    if (activeElapsedMs >= settings.typeTestDuration * 1000) {
-      void flushSession({ reason: "expired" });
-    }
-  }, [clock, flushSession, isClockPaused, mode, sessionStartAt, settings.typeTestDuration, status]);
-
-  useEffect(() => {
     if (mode !== "versus" || status !== "active" || isClockPaused || !sessionStartAt) {
       return;
     }
@@ -647,9 +651,12 @@ export function PracticeView({
 
       if (!botPausedRef.current) {
         const cps = settings.versusBotCpm / 60;
+        const prevFloor = Math.floor(botCursorRef.current);
         const nextCursor = Math.min(botCursorRef.current + cps * (elapsedMs / 1000), practiceText.length);
         botCursorRef.current = nextCursor;
-        setBotCursorIndex(nextCursor);
+        if (Math.floor(nextCursor) !== prevFloor || nextCursor >= practiceText.length) {
+          setBotCursorIndex(Math.floor(nextCursor));
+        }
       }
     };
 
@@ -747,7 +754,7 @@ export function PracticeView({
           metricsAccRef.current,
           nextEvent,
           activeStart,
-          10000,
+          activeThresholdMs,
           uncommittedPauseMsRef.current,
         );
         uncommittedPauseMsRef.current = 0;
@@ -760,11 +767,10 @@ export function PracticeView({
           now,
           result.snapshot,
           tokens,
-          10000,
+          activeThresholdMs,
           uncommittedPauseMsRef.current,
         ),
       );
-      setLastInputAt(now);
       lastInputRef.current = now;
     };
 
@@ -792,7 +798,6 @@ export function PracticeView({
         return;
       }
 
-      const isMac = navigator.userAgent.toLowerCase().includes("mac");
       const mod = event.metaKey || event.ctrlKey;
 
       // Cmd/Ctrl + R -> Instant Restart
@@ -827,7 +832,7 @@ export function PracticeView({
       }
 
       const isWordDeletion =
-        event.key === "Backspace" && (isMac ? event.metaKey || event.altKey : event.ctrlKey);
+        event.key === "Backspace" && (IS_MAC ? event.metaKey || event.altKey : event.ctrlKey);
 
       if (event.key === "Escape") {
         event.preventDefault();
@@ -840,13 +845,13 @@ export function PracticeView({
       }
 
       const isPrintableAlt =
-        event.altKey && isTypingCharacter(event.key) && !event.metaKey && (isMac ? !event.ctrlKey : true);
+        event.altKey && isTypingCharacter(event.key) && !event.metaKey && (IS_MAC ? !event.ctrlKey : true);
 
       if (
         (event.altKey && !isWordDeletion && !isPrintableAlt) ||
-        (isMac && event.metaKey && !isWordDeletion) ||
-        (!isMac && event.ctrlKey && !isWordDeletion && !isPrintableAlt) ||
-        (!isMac && event.metaKey)
+        (IS_MAC && event.metaKey && !isWordDeletion) ||
+        (!IS_MAC && event.ctrlKey && !isWordDeletion && !isPrintableAlt) ||
+        (!IS_MAC && event.metaKey)
       ) {
         return;
       }
@@ -857,7 +862,7 @@ export function PracticeView({
         (settings.tabToSkip && event.key === "Tab") ||
         event.key === "Enter" ||
         event.key === " " ||
-        (isTypingCharacter(event.key) && !event.key.match(/\s/) ? true : false);
+        (isTypingCharacter(event.key) && event.key !== " " && event.key !== "\t" && event.key !== "\n");
 
       if (!relevant) {
         return;
@@ -871,6 +876,12 @@ export function PracticeView({
         playKeyboardSound(settings.keyboardSound, event.code || event.key);
       }
 
+      // If focus drifted onto a toolbar button after a mouse click, reclaim focus
+      // so the next Spacebar types into the session instead of clicking that button.
+      if (target !== typingInputRef.current && (event.key === "Backspace" || isTypingCharacter(event.key))) {
+        typingInputRef.current?.focus({ preventScroll: true });
+      }
+
       // The native editor resolves dead keys and IME candidates. Its input event
       // carries the committed text, which can differ from the printable keydown.
       if (target === typingInputRef.current && isTypingCharacter(event.key)) return;
@@ -880,6 +891,16 @@ export function PracticeView({
 
     const input = typingInputRef.current;
     const commitText = (text: string) => {
+      if (text === "—" || text === "…") {
+        const snap = snapshotRef.current;
+        const tok = tokens[snap.currentWordIndex];
+        const word = snap.words[snap.currentWordIndex];
+        const normalized = normalizeTypingText(text);
+        if (tok && word && (tok.word + tok.separator).slice(word.typed.length).startsWith(normalized)) {
+          applyKey(text);
+          return;
+        }
+      }
       for (const character of normalizeTypingText(text)) {
         if (statusRef.current === "completed" || snapshotRef.current.words[tokens.length - 1]?.completed) {
           break;
@@ -990,7 +1011,7 @@ export function PracticeView({
                         type="button"
                         onClick={handleToggleWeakKeys}
                         disabled={status === "active"}
-                        className="inline-flex items-center gap-1.5 rounded-l-xl py-1.5 pl-2.5 pr-1.5 text-xs font-semibold transition disabled:cursor-not-allowed"
+                        className="inline-flex items-center gap-1.5 rounded-l-xl py-1.5 pl-2.5 pr-1.5 text-xs font-semibold capitalize transition disabled:cursor-not-allowed"
                       >
                         <span>weak keys</span>
                         {effectiveWeakKeysEnabled && weakTargets.length > 0 && (
@@ -1310,8 +1331,8 @@ export function PracticeView({
                   <button
                     type="button"
                     onClick={restart}
-                    title="Restart test (⌘R or Tab + Enter)"
-                    aria-label="Restart test"
+                    title={`Restart practice (${MOD_KEY}R or Tab + Enter)`}
+                    aria-label="Restart practice"
                     className="inline-flex h-7 w-7 items-center justify-center rounded-xl text-[var(--text-muted)] transition hover:bg-[var(--panel)]/60 hover:text-[var(--accent)]"
                   >
                     <RotateCcwIcon size={14} />
@@ -1332,6 +1353,11 @@ export function PracticeView({
 
             {/* Typing Canvas */}
             <div
+              onPointerDown={(event) => {
+                if (typeof event.getModifierState === "function") {
+                  setCapsLockOn(event.getModifierState("CapsLock"));
+                }
+              }}
               onClick={(event) => {
                 const target = event.target as Element;
                 if (
@@ -1392,7 +1418,7 @@ export function PracticeView({
               {status === "completed" && !summaryOpen && (
                 <div className="absolute inset-0 z-40 flex items-center justify-center rounded-[30px] bg-[color-mix(in_srgb,var(--bg)_62%,transparent)] backdrop-blur-md">
                   <div className="max-w-sm px-6 text-center animate-in">
-                    <p className="text-xl font-bold">Run Finished</p>
+                    <p className="text-xl font-bold">Practice Complete</p>
                     <div className="mt-4 grid grid-cols-2 gap-3">
                       <div className="rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] p-3.5">
                         <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">WPM</p>
@@ -1413,7 +1439,7 @@ export function PracticeView({
                       )}
                       <Button onClick={restart} className="gap-2">
                         <RotateCcwIcon size={14} />
-                        New Test
+                        New Practice
                       </Button>
                     </div>
                   </div>
@@ -1444,7 +1470,7 @@ export function PracticeView({
               <span>
                 <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">Tab</kbd> +{" "}
                 <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">Enter</kbd> or{" "}
-                <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">⌘R</kbd> to restart
+                <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">{MOD_KEY}R</kbd> to restart
               </span>
               <span className="opacity-40">·</span>
               <span>
@@ -1483,7 +1509,7 @@ function ToolbarToggle({
       disabled={disabled}
       aria-pressed={active}
       className={cn(
-        "practice-toggle inline-flex items-center gap-1 rounded-xl py-1.5 text-xs font-semibold transition",
+        "practice-toggle inline-flex items-center gap-1 rounded-xl py-1.5 text-xs font-semibold capitalize transition",
         compact ? "px-2" : "px-2.5",
         active
           ? "bg-[var(--accent-soft)] text-[var(--accent)]"

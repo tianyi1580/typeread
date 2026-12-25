@@ -19,6 +19,12 @@ pub struct BookRecord {
     pub total_chars: i64,
     pub pinned: bool,
     pub average_wpm: f64,
+    #[serde(default)]
+    pub typed_words: i64,
+    #[serde(default)]
+    pub typed_seconds: i64,
+    #[serde(default)]
+    pub session_count: i64,
     pub added_at: String,
 }
 
@@ -41,6 +47,7 @@ pub struct BookChapter {
     pub start: usize,
     pub end: usize,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chunks: Vec<BookChunk>,
 }
 
@@ -130,6 +137,8 @@ pub struct TransitionStat {
     pub average_ms: f64,
     pub deviation_ms: f64,
     pub error_rate: f64,
+    #[serde(default)]
+    pub error_count: Option<i64>,
 }
 
 /// Grouped transition statistics.
@@ -217,6 +226,12 @@ pub struct AnalyticsSummary {
     pub average_wpm: f64,
     pub average_accuracy: f64,
     pub sessions: i64,
+    #[serde(default)]
+    pub best_wpm: f64,
+    #[serde(default)]
+    pub best_accuracy: f64,
+    #[serde(default)]
+    pub longest_session_seconds: i64,
     pub history: Vec<DailyMetric>,
     pub session_points: Vec<SessionPoint>,
     pub profile: ProfileProgress,

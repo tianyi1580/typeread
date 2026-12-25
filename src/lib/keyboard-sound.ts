@@ -145,7 +145,10 @@ export async function importKeyboardSound(file: File) {
 }
 
 export function wakeKeyboardAudio() {
-  if (active?.backend === "native") return;
+  if (active?.backend === "native") {
+    void api.wakeKeyboardSoundNative();
+    return;
+  }
   if (context && context.state !== "running") void context.resume().catch(() => {});
 }
 

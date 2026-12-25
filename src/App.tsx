@@ -26,9 +26,8 @@ import {
 } from "./components/ui/icons";
 import { CommandPalette } from "./components/CommandPalette";
 import { CatalogModal } from "./components/CatalogModal";
-import { demoAnalytics, demoBook, demoSettings } from "./lib/demo";
-import { api } from "./lib/tauri";
-import { cn } from "./lib/utils";
+import { api, runBeforeCloseFlushes } from "./lib/tauri";
+import { cn, MOD_KEY } from "./lib/utils";
 import { applyTheme, DEFAULT_THEME_NAME, themeMap } from "./theme";
 import { BOOK_COMPLETE_THRESHOLD, unlocksForLevel } from "./lib/progression";
 import { defaultSettings, useAppStore } from "./store/app-store";
@@ -132,8 +131,8 @@ export default function App() {
   const setInteractionMode = useAppStore((state) => state.setInteractionMode);
   const setSettings = useAppStore((state) => state.setSettings);
   const setAnalytics = useAppStore((state) => state.setAnalytics);
-  const setChapterProgress = useAppStore((state) => state.setChapterProgress);
-  const setChapterReadProgress = useAppStore((state) => state.setChapterReadProgress);
+  const updateBookTypingProgress = useAppStore((state) => state.updateBookTypingProgress);
+  const updateBookReadingProgress = useAppStore((state) => state.updateBookReadingProgress);
   const clearChapterProgress = useAppStore((state) => state.clearChapterProgress);
   const chapterProgressMap = useAppStore((state) => state.chapterProgress);
   const chapterReadProgressMap = useAppStore((state) => state.chapterReadProgress);
@@ -185,9 +184,30 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (typeof document === "undefined") return;
+    const syncFocus = () => {
+      document.documentElement.dataset.windowFocused = !document.hidden && document.hasFocus() ? "true" : "false";
+    };
+    syncFocus();
+    window.addEventListener("focus", syncFocus);
+    window.addEventListener("blur", syncFocus);
+    document.addEventListener("visibilitychange", syncFocus);
+    return () => {
+      window.removeEventListener("focus", syncFocus);
+      window.removeEventListener("blur", syncFocus);
+      document.removeEventListener("visibilitychange", syncFocus);
+    };
+  }, []);
+
+  useEffect(() => {
     let current = true;
-    void prepareKeyboardSound(settings.keyboardSound).catch(error => {
-      if (current) reportError(error instanceof Error ? error.message : "Could not load the keyboard sound.");
+    void prepareKeyboardSound(settings.keyboardSound).catch((error) => {
+      if (!current) return;
+      if (settings.keyboardSound.startsWith("custom:")) {
+        void handleSettingsChange({ ...useAppStore.getState().settings, keyboardSound: "off" });
+        return;
+      }
+      reportError(error instanceof Error ? error.message : "Could not load the keyboard sound.");
     });
     if (settings.keyboardSound === "off") return;
     window.addEventListener("pointerdown", wakeKeyboardAudio, true);
@@ -204,17 +224,63 @@ export default function App() {
     setDesktopReady(ready);
 
     if (!ready) {
-      setBooks([demoBook]);
-      setCurrentBook(demoBook);
-      setSelectedBookId(demoBook.id);
-      setSelectedChapterIndex(demoBook.currentChapter);
-      setSettings(demoSettings);
-      setAnalytics(demoAnalytics);
-      return;
+      let cancelled = false;
+      void import("./lib/demo").then(({ demoAnalytics, demoBook, demoSettings }) => {
+        if (cancelled) return;
+        setBooks([demoBook]);
+        setCurrentBook(demoBook);
+        setSelectedBookId(demoBook.id);
+        setSelectedChapterIndex(demoBook.currentChapter);
+        setSettings(demoSettings);
+        setAnalytics(demoAnalytics);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     void refreshAll();
   }, []);
+
+  useEffect(() => {
+    if (!desktopReady || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return;
+    }
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    let closing = false;
+
+    void import("@tauri-apps/api/window")
+      .then(async ({ getCurrentWindow }) => {
+        if (cancelled) return;
+        const win = getCurrentWindow();
+        const u = await win.onCloseRequested(async (event) => {
+          if (closing) return;
+          closing = true;
+          event.preventDefault();
+          await Promise.race([
+            runBeforeCloseFlushes(),
+            new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+          ]);
+          try {
+            await win.destroy();
+          } catch {
+            await win.close().catch(() => {});
+          }
+        });
+        if (cancelled) {
+          u();
+        } else {
+          unlisten = u;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [desktopReady]);
 
   useEffect(() => {
     if (settings) {
@@ -513,7 +579,11 @@ export default function App() {
       const bookToLoad = resolveBookToLoad(bookList, currentSelectedBookId, preferredBookId);
 
       if (bookToLoad !== null) {
-        await loadBook(bookToLoad, false);
+        if (useAppStore.getState().currentBook === null) {
+          void loadBook(bookToLoad, false);
+        } else {
+          await loadBook(bookToLoad, false);
+        }
       } else {
         loadBookRequestIdRef.current += 1;
         setLoadingBookId(null);
@@ -535,6 +605,10 @@ export default function App() {
     }
 
     if (!desktopReady) {
+      const { demoBook } = await import("./lib/demo");
+      if (loadBookRequestIdRef.current !== requestId) {
+        return;
+      }
       if (bookId === demoBook.id) {
         const state = useAppStore.getState();
         const liveBook = state.books.find((b) => b.id === bookId) ?? demoBook;
@@ -680,21 +754,37 @@ export default function App() {
   }
 
   /** Applies settings optimistically and persists them. Resolves false if saving failed. */
-  async function handleSettingsChange(nextSettings: AppSettings): Promise<boolean> {
-    setSettings(nextSettings);
-    if (!useAppStore.getState().desktopReady) {
-      return true;
-    }
+  const handleSettingsChange = useCallback(
+    async (nextSettings: AppSettings): Promise<boolean> => {
+      setSettings(nextSettings);
+      if (!useAppStore.getState().desktopReady) {
+        return true;
+      }
 
-    try {
-      const saved = await api.saveSettings(nextSettings);
-      setSettings(saved);
-      return true;
-    } catch (caught) {
-      reportError(caught instanceof Error ? caught.message : "Failed to save settings.");
-      return false;
-    }
-  }
+      try {
+        const saved = await api.saveSettings(nextSettings);
+        setSettings(saved);
+        return true;
+      } catch (caught) {
+        reportError(caught instanceof Error ? caught.message : "Failed to save settings.");
+        return false;
+      }
+    },
+    [reportError, setSettings],
+  );
+
+  const handleBackToLibrary = useCallback(() => setActiveTab("library"), [setActiveTab]);
+  const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
+  const handleOpenCommandPalette = useCallback(() => setCommandOpen(true), []);
+  const handleToggleMenu = useCallback(() => setMenuOpen((current) => !current), []);
+  const handleCloseMenu = useCallback(() => setMenuOpen(false), []);
+  const handleReaderOpenTab = useCallback(
+    (tab: ActiveTab) => {
+      setActiveTab(tab);
+      setMenuOpen(false);
+    },
+    [setActiveTab],
+  );
 
   async function syncSettingsWithCurrentUnlocks() {
     const latestState = useAppStore.getState();
@@ -741,11 +831,6 @@ export default function App() {
   const handleProgress = useCallback(
     async (bookId: number, currentIndex: number, currentChapter: number, progress?: number) => {
       const state = useAppStore.getState();
-      const chapterKey = `${bookId}-${Math.max(0, currentChapter)}`;
-      if (state.chapterProgress[chapterKey] !== Math.max(0, currentIndex)) {
-        setChapterProgress(bookId, currentChapter, currentIndex);
-      }
-
       const existingBook = state.books.find((b) => b.id === bookId);
       const nextBookProgress = progress ?? existingBook?.typeProgress ?? 0;
       if (
@@ -767,42 +852,7 @@ export default function App() {
           durationMs: 12000,
         });
       }
-      if (
-        existingBook &&
-        (existingBook.currentIndex !== currentIndex ||
-          existingBook.currentChapter !== currentChapter ||
-          Math.abs(existingBook.typeProgress - nextBookProgress) > 1e-6)
-      ) {
-        setBooks(
-          state.books.map((b) =>
-            b.id === bookId
-              ? {
-                  ...b,
-                  currentIndex,
-                  currentChapter,
-                  typeProgress: progress ?? b.typeProgress,
-                }
-              : b,
-          ),
-        );
-      }
-
-      const active = state.currentBook;
-      if (active && active.id === bookId) {
-        const nextActiveProgress = progress ?? active.typeProgress;
-        if (
-          active.currentIndex !== currentIndex ||
-          active.currentChapter !== currentChapter ||
-          Math.abs(active.typeProgress - nextActiveProgress) > 1e-6
-        ) {
-          setCurrentBook({
-            ...active,
-            currentIndex,
-            currentChapter,
-            typeProgress: nextActiveProgress,
-          });
-        }
-      }
+      updateBookTypingProgress(bookId, currentIndex, currentChapter, progress);
 
       if (!state.desktopReady) {
         return;
@@ -813,55 +863,13 @@ export default function App() {
         reportError(caught instanceof Error ? caught.message : "Failed to save progress.");
       }
     },
-    [openBookShare, pushToast, reportError, setBooks, setChapterProgress, setCurrentBook],
+    [openBookShare, pushToast, reportError, updateBookTypingProgress],
   );
 
   const handleReadProgress = useCallback(
     async (bookId: number, readIndex: number, readChapter: number, progress?: number) => {
       const state = useAppStore.getState();
-      const chapterKey = `${bookId}-${Math.max(0, readChapter)}`;
-      if (state.chapterReadProgress[chapterKey] !== Math.max(0, readIndex)) {
-        setChapterReadProgress(bookId, readChapter, readIndex);
-      }
-
-      const existingBook = state.books.find((b) => b.id === bookId);
-      const nextBookProgress = progress ?? existingBook?.readProgress ?? 0;
-      if (
-        existingBook &&
-        (existingBook.readIndex !== readIndex ||
-          existingBook.readChapter !== readChapter ||
-          Math.abs(existingBook.readProgress - nextBookProgress) > 1e-6)
-      ) {
-        setBooks(
-          state.books.map((b) =>
-            b.id === bookId
-              ? {
-                  ...b,
-                  readIndex,
-                  readChapter,
-                  readProgress: progress ?? b.readProgress,
-                }
-              : b,
-          ),
-        );
-      }
-
-      const active = state.currentBook;
-      if (active && active.id === bookId) {
-        const nextActiveProgress = progress ?? active.readProgress;
-        if (
-          active.readIndex !== readIndex ||
-          active.readChapter !== readChapter ||
-          Math.abs(active.readProgress - nextActiveProgress) > 1e-6
-        ) {
-          setCurrentBook({
-            ...active,
-            readIndex,
-            readChapter,
-            readProgress: nextActiveProgress,
-          });
-        }
-      }
+      updateBookReadingProgress(bookId, readIndex, readChapter, progress);
 
       if (!state.desktopReady) {
         return;
@@ -872,7 +880,7 @@ export default function App() {
         reportError(caught instanceof Error ? caught.message : "Failed to save reading progress.");
       }
     },
-    [reportError, setBooks, setChapterReadProgress, setCurrentBook],
+    [reportError, updateBookReadingProgress],
   );
 
   async function handleProcessBatch(payload: ProcessKeystrokeBatchInput): Promise<ProcessKeystrokeBatchResult> {
@@ -942,7 +950,7 @@ export default function App() {
 
     setConfirmation({
       title: "Delete Book",
-      message: `Are you sure you want to delete “${book.title}”? This will also remove all typing sessions and analytics for this book.`,
+      message: `Are you sure you want to remove “${book.title}” from your library? Your lifetime typing stats and achievements will be preserved.`,
       confirmLabel: "Delete Book",
       onConfirm: async () => {
         try {
@@ -1113,7 +1121,7 @@ export default function App() {
       {settings?.theme === "satin-heart" && <SatinHeartBackground density={shellBackgroundDensity} />}
       {settings?.theme === "everfrost-silence" && <EverfrostBackground density={shellBackgroundDensity} />}
 
-      {settings?.theme === "cat-cafe" && <CatCafeScene />}
+      {settings?.theme === "cat-cafe" && <CatCafeScene occluded={activeTab === "reader"} />}
       {settings?.theme === "lily-pond" && <LilyPondScene interactive={activeTab !== "reader"} />}
       <Titlebar />
 
@@ -1228,19 +1236,16 @@ export default function App() {
                 loadingBook={loadingBookId !== null}
                 chapterProgressMap={chapterProgressMap}
                 chapterReadProgressMap={chapterReadProgressMap}
-                onBackToLibrary={() => setActiveTab("library")}
+                onBackToLibrary={handleBackToLibrary}
                 onChapterChange={setSelectedChapterIndex}
                 onInteractionModeChange={setInteractionMode}
                 onSettingsChange={handleSettingsChange}
-                onOpenSettings={() => setSettingsOpen(true)}
-                onOpenCommandPalette={() => setCommandOpen(true)}
+                onOpenSettings={handleOpenSettings}
+                onOpenCommandPalette={handleOpenCommandPalette}
                 menuOpen={menuOpen}
-                onToggleMenu={() => setMenuOpen((current) => !current)}
-                onCloseMenu={() => setMenuOpen(false)}
-                onOpenTab={(tab) => {
-                  setActiveTab(tab);
-                  setMenuOpen(false);
-                }}
+                onToggleMenu={handleToggleMenu}
+                onCloseMenu={handleCloseMenu}
+                onOpenTab={handleReaderOpenTab}
                 onProgress={handleProgress}
                 onReadProgress={handleReadProgress}
                 onProcessBatch={handleProcessBatch}
@@ -1419,7 +1424,7 @@ function WindowShell({
               active={activeTab === "library"}
               onClick={() => onOpenTab("library")}
               icon={<BookOpenIcon size={15} />}
-              shortcut="⌘1"
+              shortcut={`${MOD_KEY}1`}
             >
               Library
             </NavPill>
@@ -1427,7 +1432,7 @@ function WindowShell({
               active={activeTab === "type-test"}
               onClick={() => onOpenTab("type-test")}
               icon={<KeyboardIcon size={15} />}
-              shortcut="⌘2"
+              shortcut={`${MOD_KEY}2`}
             >
               Practice
             </NavPill>
@@ -1435,7 +1440,7 @@ function WindowShell({
               active={activeTab === "analytics"}
               onClick={() => onOpenTab("analytics")}
               icon={<ChartIcon size={15} />}
-              shortcut="⌘3"
+              shortcut={`${MOD_KEY}3`}
             >
               Analytics
             </NavPill>
@@ -1443,7 +1448,7 @@ function WindowShell({
               active={activeTab === "achievements"}
               onClick={() => onOpenTab("achievements")}
               icon={<TrophyIcon size={15} />}
-              shortcut="⌘4"
+              shortcut={`${MOD_KEY}4`}
             >
               Achievements
             </NavPill>
@@ -1485,7 +1490,7 @@ function WindowShell({
                 </button>
               ) : (
                 <kbd className="hidden shrink-0 rounded-md border border-[var(--border)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] xl:inline-block">
-                  ⌘F
+                  {`${MOD_KEY}F`}
                 </kbd>
               )}
             </label>
@@ -1497,7 +1502,7 @@ function WindowShell({
               type="button"
               onClick={onOpenCommandPalette}
               aria-label="Command Palette"
-              title="Command Palette (Ctrl+K / ⌘K)"
+              title={`Command Palette (${MOD_KEY}K)`}
               className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_78%,transparent)] px-3 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent)] hover:text-[var(--text)]"
             >
               <CommandIcon size={13} />
@@ -1533,8 +1538,8 @@ function WindowShell({
               type="button"
               id="tutorial-menu-button"
               onClick={onOpenSettings}
-              aria-label="Open settings (⌘,)"
-              title="Settings (⌘,)"
+              aria-label={`Open settings (${MOD_KEY},)`}
+              title={`Settings (${MOD_KEY},)`}
               className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--panel-soft)_80%,transparent)] text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
             >
               <SettingsIcon size={16} />

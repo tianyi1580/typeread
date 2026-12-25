@@ -236,7 +236,7 @@ export function ShareCardModal({ payload, onClose }: ShareCardModalProps) {
             className="rounded-full border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             {availableThemes.map((name) => (
-              <option key={name} value={name}>
+              <option key={name} value={name} className="bg-[var(--bg)] text-[var(--text)]">
                 {themeMap[name]?.name ?? name}
               </option>
             ))}

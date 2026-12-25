@@ -36,6 +36,10 @@ export async function readCustomSound(id: CustomKeyboardSound): Promise<CustomCl
   return clip;
 }
 
+export async function deleteCustomSound(id: CustomKeyboardSound): Promise<void> {
+  await accessClips("readwrite", store => store.delete(id));
+}
+
 /**
  * Finds the first real keystroke transient (ignoring low-level mic/room noise),
  * preserves a ~1 ms attack pre-roll snapped to a near-zero crossing, and normalizes peak gain.

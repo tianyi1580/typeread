@@ -85,7 +85,7 @@ const ASCII_FRAMES: Record<AsciiPlateName, string[]> = {
     [
       "     .-~~~-.     ",
       "   .' * T * '.   ",
-      "  /  EX LIBR  \\  ",
+      "  / EX LIBRIS \\  ",
       "  \\  TYPEREAD /  ",
       "   '. * R * .'   ",
       "     '-~~~-'     ",
@@ -296,7 +296,17 @@ export function AsciiArtwork({
 }: AsciiArtworkProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inView = useInView(containerRef, { once: true, amount: 0.25 });
+  const isCurrentlyVisible = useInView(containerRef, { amount: 0.05 });
   const prefersReducedMotion = useReducedMotion() ?? false;
+  const [pageVisible, setPageVisible] = useState(
+    typeof document === "undefined" ? true : !document.hidden,
+  );
+
+  useEffect(() => {
+    const onVisibilityChange = () => setPageVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
 
   const frames = ASCII_FRAMES[plate];
   const [frameIdx, setFrameIdx] = useState(0);
@@ -332,17 +342,26 @@ export function AsciiArtwork({
     return () => window.clearInterval(timer);
   }, [inView, instant, prefersReducedMotion, frames, revealSpeed]);
 
-  // Ambient multi-frame animation once revealed
+  // Ambient multi-frame animation once revealed — paused when offscreen or tab is hidden
   useEffect(() => {
     if (prefersReducedMotion || frames.length <= 1) return;
     if (revealedCount < frames[0].length) return;
+    if (!isCurrentlyVisible || !pageVisible) return;
 
     const timer = window.setInterval(() => {
       setFrameIdx((prev) => (prev + 1) % frames.length);
     }, frameIntervalMs);
 
     return () => window.clearInterval(timer);
-  }, [prefersReducedMotion, frames.length, frameIntervalMs, revealedCount, frames]);
+  }, [
+    prefersReducedMotion,
+    frames.length,
+    frameIntervalMs,
+    revealedCount,
+    frames,
+    isCurrentlyVisible,
+    pageVisible,
+  ]);
 
   const activeText = frames[frameIdx] ?? frames[0];
   const isRevealing = revealedCount < activeText.length;

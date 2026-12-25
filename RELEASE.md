@@ -1,27 +1,101 @@
-# TypeRead U.S. desktop release
+# TypeRead Release & Verification Guide
 
-## Release decision, December 11, 2026
+This guide covers pre-release verification, code signing, version bumping, publication, and smoke testing for TypeRead desktop releases.
 
-Hold broad promotion. Version 0.1.16 already has public Mac and Windows downloads. The public v0.1.16 Homebrew cask currently removes the macOS quarantine attribute. Remove that post-install command from the live tap and deploy the corrected website guidance first. The desktop fixes in this checkout require a new release. Direct GitHub downloads and the catalog are publicly accessible internationally. A U.S. launch plan alone does not geographically restrict either service.
+## Pre-Release Verification
 
-## Before tagging
+Run the full verification suite on the candidate commit before bumping or tagging a release:
 
-1. Obtain an Apple Developer ID Application identity and configure signing and notarization for the universal macOS build. Configure a Windows Authenticode provider for both the NSIS installer and MSI. Store signing credentials in the release environment and scope them to the release jobs. The workflow verifies signatures and notarization before publication. Its current build step still needs the provider configuration. [macOS signing](https://v2.tauri.app/distribute/sign/macos/) · [Windows signing](https://v2.tauri.app/distribute/sign/windows/)
-2. Review the entries at the end of [native notices](src-tauri/licenses/native.txt) against the compiled dependencies for each platform. Recover copyright notices from the exact source revisions and review source-availability obligations, including MPL-licensed code. The cross-platform inventory also includes crates for other targets. Regenerate the inventory after Cargo updates. The current inventory was collected with cargo-bundle-licenses 5.0.0 and supplemented with upstream notices. Frontend builds regenerate the npm notices from each project's lockfile.
-3. For each bundled book and catalog edition, record the exact text, translation, illustration and cover sources, the U.S. redistribution basis, and the upstream revision. The catalog builder currently refers to moving branches. Original TypeRead artwork is credited in [asset credits](src-tauri/licenses/asset-credits.txt). Review the actual distribution territories and any planned paid offering before making claims about rights. [Standard Ebooks cover-source guidance](https://standardebooks.org/contribute/how-tos/how-to-choose-and-create-a-cover-image)
-4. Run the README test matrix, including the full catalog parser check. Review RustSec maintenance warnings and check the JavaScript and Rust advisories again on the proposed release commit. Assign an owner for the six packages flagged as unmaintained in this review.
-5. Test a draft candidate on a clean Windows x64 machine, Apple Silicon Mac and Intel Mac. Download through a browser so the operating system evaluates the actual installer. Verify the expected publisher and OS acceptance. Repeat from a copy of a v0.1.16 profile. Keep an independent copy of the whole application data directory with the application closed.
+```bash
+# TypeScript typecheck, unit tests, and frontend production build
+npm run lint
+npm test
+npm run build
 
-## Pilot acceptance
+# Rust backend, parser, DB, and golden snapshot tests
+cd src-tauri && cargo test --locked --no-default-features
 
-Ask first-time users to install the app, finish or skip the tour, open the welcome book, type a paragraph, quit, and reopen at the saved position. Repeat with keyboard-only navigation, a small display, increased text size, and reduced motion. Record where anyone needs help.
+# Curated catalog schema, checksum, and EPUB cleanliness check
+python3 scripts/build_catalog.py --verify-only
 
-Try each supported import type, one scanned PDF, and a catalog download. Disconnect the network and reopen an imported book. Export and restore a database in a disposable profile. Cancel both file pickers and verify no success message appears. A SQLite export records paths, settings, statistics and progress. Book content and covers live separately.
+# Download website build (and typecheck)
+npm --prefix website run lint
+npm --prefix website run build
+```
 
-## Publication and recovery
+Also run dependency advisory checks (`npm audit --audit-level=high`, `npm --prefix website audit --audit-level=high`, and `cargo audit --file src-tauri/Cargo.lock`), matching [`.github/workflows/release.yml`](.github/workflows/release.yml). If Cargo dependencies changed, regenerate or verify third-party notices in [`src-tauri/licenses/native.txt`](src-tauri/licenses/native.txt) and credit any new bundled media or fonts in [`src-tauri/licenses/asset-credits.txt`](src-tauri/licenses/asset-credits.txt).
 
-Use a new patch version for the tested changes. Build draft artifacts and smoke-test them before pushing the release tag. The tag workflow rebuilds both platforms and checks the installers before publishing. Verify the final assets, Homebrew checksum, tap update, and both website download links. Use a Vercel preview to check the release API fallback and the mobile downloads drawer. Update the website signing flags only after verifying the public artifacts.
+## Code Signing & Notarization
 
-Give pilot users a support route and enable private vulnerability reporting on the repository before promotion. Record the installer version, OS, observed behavior and reproduction steps. Ask users to omit their books and typing history from public reports.
+Signing credentials are stored as GitHub Actions secrets in the release environment and passed to [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
-If a release causes data loss or a signature failure, pause promotion, withdraw the affected download links, and point users to a verified build. Preserve their app data before any downgrade. Test database compatibility on a copy before advising users to reopen an older build. Avoid reusing a published tag or replacing its binaries silently.
+### macOS (universal build)
+
+Configure the following secrets to sign, notarize, and staple `TypeRead.app`:
+
+- `APPLE_CERTIFICATE`
+- `APPLE_CERTIFICATE_PASSWORD`
+- `APPLE_SIGNING_IDENTITY`
+- `APPLE_ID`
+- `APPLE_PASSWORD`
+- `APPLE_TEAM_ID`
+
+When `APPLE_SIGNING_IDENTITY` is set, the workflow runs `codesign --verify --deep --strict`, `spctl --assess --type execute --verbose`, and `xcrun stapler validate`, and omits the quarantine-removal `postflight` block from the generated Homebrew cask.
+
+### Windows (NSIS installer and MSI)
+
+Configure your Authenticode signing provider for Tauri bundling and set:
+
+- `WINDOWS_SIGNING_ENABLED=true`
+
+When enabled, the workflow checks `Get-AuthenticodeSignature` on both `nsis/*-setup.exe` and `msi/*.msi` before publishing.
+
+### Website Signing Flags
+
+Only update the public flags in [`website/src/config/releases.ts`](website/src/config/releases.ts) **after** signed artifacts have been published and verified on clean machines:
+
+- `macosNotarized`: set to `true` once Apple Developer signing and notarization are active.
+- `windowsSigned`: set to `true` once Windows Authenticode signing is active.
+- `appStore.enabled` / `appStore.url`: update once listed on the Mac App Store.
+
+Reference: [Tauri macOS signing](https://v2.tauri.app/distribute/sign/macos/) · [Tauri Windows signing](https://v2.tauri.app/distribute/sign/windows/)
+
+## Version Bumping & Publication
+
+1. Ensure the working tree is clean on `main` and all verification commands above pass.
+2. Bump the version with npm:
+
+   ```bash
+   npm version <patch|minor|major>
+   ```
+
+   This runs [`scripts/sync_version.cjs`](scripts/sync_version.cjs) to keep `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, and `fallbackVersion` in `website/src/config/releases.ts` in sync, then commits and creates the `vX.Y.Z` tag.
+3. Push the commit and tag:
+
+   ```bash
+   git push origin main --follow-tags
+   ```
+
+4. Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which verifies version consistency, runs tests and advisory checks, creates a draft GitHub Release, builds macOS (universal) and Windows (`x86_64-pc-windows-msvc`) installers, verifies signatures (when configured), publishes the release, and updates the Homebrew tap cask.
+5. After publication, confirm the GitHub Release assets, Homebrew cask SHA-256 checksum, and download links on the website (including the release API fallback).
+
+## Smoke-Test Checklist
+
+Test the packaged installers downloaded through a browser on clean Apple Silicon macOS, Intel macOS, and Windows x64 environments (and verify an upgrade from a copy of an existing user profile before broad promotion):
+
+- [ ] Installer launches with the expected publisher and OS trust status.
+- [ ] First-run tour completes and skips cleanly; welcome book opens and saves typing progress across quit/reopen.
+- [ ] Keyboard-only navigation, narrow viewport, larger text sizes, and reduced-motion preference work cleanly.
+- [ ] Import each supported book format, a scanned PDF (graceful error/handling), and a catalog edition.
+- [ ] Offline reopen of an imported book works without network access.
+- [ ] Database export and restore work in a disposable profile; canceling either file picker shows no success message.
+- [ ] Practice word banks, keyboard sound packs, themes, and font switching work without console or CSP errors.
+- [ ] External links open in the system browser; local app data directory remains intact after upgrade.
+
+## Recovery & Rollback
+
+If a published release introduces data loss, broken upgrades, or a signature failure:
+
+1. Pause promotion, withdraw affected download links, and point users to the last verified release.
+2. Advise users to back up their application data directory before downgrading and verify database compatibility on a copy first.
+3. Never reuse a published tag or silently replace released binaries; publish a new patch version with the fix.

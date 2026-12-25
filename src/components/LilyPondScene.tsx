@@ -237,7 +237,9 @@ export const LilyPondScene = memo(function LilyPondScene({ interactive = true }:
   const jarPopTimerRef = useRef<number | null>(null);
   const ensureLoopRunningRef = useRef<() => void>(() => {});
 
+  const holdingCrumbRef = useRef(false);
   const [holdingCrumb, setHoldingCrumb] = useState(false);
+  holdingCrumbRef.current = holdingCrumb;
   const [crumbs, setCrumbs] = useState<PondCrumb[]>([]);
   const [splashes, setSplashes] = useState<EatSplash[]>([]);
   const [jarPopping, setJarPopping] = useState(false);
@@ -367,7 +369,7 @@ export const LilyPondScene = memo(function LilyPondScene({ interactive = true }:
       !cancelled &&
       interactive &&
       !document.hidden &&
-      (readAmbientMotionMode() !== "off" || crumbsRef.current.length > 0);
+      (holdingCrumbRef.current || crumbsRef.current.length > 0 || (document.hasFocus() && readAmbientMotionMode() !== "off"));
 
     const tick = (now: number) => {
       rafId = 0;
@@ -486,8 +488,8 @@ export const LilyPondScene = memo(function LilyPondScene({ interactive = true }:
     ensureLoopRunningRef.current = ensureLoopRunning;
     ensureLoopRunning();
 
-    const onVisibilityChange = () => {
-      if (document.hidden && rafId !== 0) {
+    const syncAnimationState = () => {
+      if (!shouldRun() && rafId !== 0) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       } else {
@@ -509,7 +511,9 @@ export const LilyPondScene = memo(function LilyPondScene({ interactive = true }:
         ? window.matchMedia("(prefers-reduced-motion: reduce)")
         : null;
     motionQuery?.addEventListener?.("change", ensureLoopRunning);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    document.addEventListener("visibilitychange", syncAnimationState);
+    window.addEventListener("focus", syncAnimationState);
+    window.addEventListener("blur", syncAnimationState);
 
     return () => {
       cancelled = true;
@@ -520,13 +524,16 @@ export const LilyPondScene = memo(function LilyPondScene({ interactive = true }:
       }
       effectsObserver?.disconnect();
       motionQuery?.removeEventListener?.("change", ensureLoopRunning);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.removeEventListener("visibilitychange", syncAnimationState);
+      window.removeEventListener("focus", syncAnimationState);
+      window.removeEventListener("blur", syncAnimationState);
     };
   }, [interactive, spawnSplash, syncKoiDom]);
 
   // While holding a breadcrumb in interactive mode, track the cursor and drop it into the pond on click.
   useEffect(() => {
     if (!interactive || !holdingCrumb) return;
+    ensureLoopRunningRef.current();
 
     const updateCursorEl = (x: number, y: number) => {
       pointerPosRef.current = { x, y };

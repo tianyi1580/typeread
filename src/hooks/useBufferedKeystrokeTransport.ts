@@ -17,6 +17,7 @@ import type {
 } from "../types";
 
 const MAX_DEMO_BUFFERED_EVENTS = 10_000;
+const PERIODIC_FLUSH_MS = 5_000;
 
 /**
  * Options for the useBufferedKeystrokeTransport hook.
@@ -167,14 +168,17 @@ export function buildLocalSessionSummary(
     keyAccuracies,
   };
 
+  const isPractice = finalizeSession.source === "type-test";
   const accuracyMultiplier =
     finalizeSession.accuracy >= 98 ? 1.2 : finalizeSession.accuracy >= 95 ? 1.1 : 1;
   const cadenceMultiplier = rhythmScore >= 85 ? 1.15 : rhythmScore >= 70 ? 1.05 : 1;
   const enduranceMultiplier = finalizeSession.wordsTyped >= 100 ? 1.15 : 1;
-  const xpGained = Math.max(
-    10,
-    Math.round(finalizeSession.wordsTyped * 1.4 * accuracyMultiplier * cadenceMultiplier * enduranceMultiplier),
-  );
+  const xpGained = isPractice
+    ? 0
+    : Math.max(
+        10,
+        Math.round(finalizeSession.wordsTyped * 1.4 * accuracyMultiplier * cadenceMultiplier * enduranceMultiplier),
+      );
 
   const currentProfile = useAppStore.getState().analytics?.profile;
   const baseTotalXp = currentProfile?.totalXp ?? 0;
@@ -182,7 +186,9 @@ export function buildLocalSessionSummary(
   const nextProfile = buildProfileProgress(
     baseTotalXp + xpGained,
     currentProfile?.streakDays ?? 1,
-    Math.max(0, (currentProfile?.restedWordsAvailable ?? 0) - finalizeSession.wordsTyped),
+    isPractice
+      ? (currentProfile?.restedWordsAvailable ?? 0)
+      : Math.max(0, (currentProfile?.restedWordsAvailable ?? 0) - finalizeSession.wordsTyped),
   );
   const unlockedRewards = rewardMessagesForLevelRange(levelBefore, nextProfile.level);
   const sessionId = Date.now();
@@ -241,6 +247,14 @@ export function useBufferedKeystrokeTransport({
     }>
   >([]);
   const flushQueueRef = useRef(Promise.resolve<ProcessKeystrokeBatchResult | undefined>(undefined));
+  const periodicFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearPeriodicFlushTimer = useCallback(() => {
+    if (periodicFlushTimerRef.current !== null) {
+      clearTimeout(periodicFlushTimerRef.current);
+      periodicFlushTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     desktopReadyRef.current = desktopReady;
@@ -248,6 +262,8 @@ export function useBufferedKeystrokeTransport({
     processBatchRef.current = processBatch;
     onErrorRef.current = onError;
   }, [desktopReady, context, processBatch, onError]);
+
+  useEffect(() => () => clearPeriodicFlushTimer(), [clearPeriodicFlushTimer]);
 
   const ensureSessionKey = useCallback(() => {
     if (!sessionKeyRef.current) {
@@ -257,13 +273,14 @@ export function useBufferedKeystrokeTransport({
   }, []);
 
   const resetTransport = useCallback(() => {
+    clearPeriodicFlushTimer();
     const currentKey = sessionKeyRef.current;
     if (currentKey) {
       failedPrefixesRef.current.delete(currentKey);
     }
     sessionKeyRef.current = null;
     pendingEventsRef.current = [];
-  }, []);
+  }, [clearPeriodicFlushTimer]);
 
   // Keep these callbacks stable so Reader/Practice listeners do not rebind every render.
   const flushPending = useCallback(
@@ -314,6 +331,7 @@ export function useBufferedKeystrokeTransport({
       }
 
       if (shouldFlushCurrent) {
+        clearPeriodicFlushTimer();
         pendingEventsRef.current = [];
         if (finalizeSession) {
           sessionKeyRef.current = null;
@@ -409,7 +427,7 @@ export function useBufferedKeystrokeTransport({
       const result = await queued;
       return result?.savedSession;
     },
-    [ensureSessionKey],
+    [clearPeriodicFlushTimer, ensureSessionKey],
   );
 
   const pushEvent = useCallback(
@@ -427,10 +445,18 @@ export function useBufferedKeystrokeTransport({
       ensureSessionKey();
 
       if (pendingEventsRef.current.length >= 100) {
+        clearPeriodicFlushTimer();
         void flushPending();
+      } else if (periodicFlushTimerRef.current === null) {
+        periodicFlushTimerRef.current = setTimeout(() => {
+          periodicFlushTimerRef.current = null;
+          if (pendingEventsRef.current.length > 0 && desktopReadyRef.current) {
+            void flushPending();
+          }
+        }, PERIODIC_FLUSH_MS);
       }
     },
-    [ensureSessionKey, flushPending],
+    [clearPeriodicFlushTimer, ensureSessionKey, flushPending],
   );
 
   return useMemo(

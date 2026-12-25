@@ -11,9 +11,10 @@ use crate::models::{
 pub struct LiveSessionAnalytics {
     typing_timestamps: Vec<i64>,
     correct_char_samples: Vec<(i64, String)>,
+    credited_positions: HashSet<(i64, i64)>,
     confusions: HashMap<(String, String), i64>,
     transitions: HashMap<String, TransitionAccumulator>,
-    last_correct_char: Option<(String, i64)>,
+    last_correct_char: Option<(String, i64, Option<(i64, i64)>)>,
     total_events: usize,
     seen_accuracy_indices: HashSet<(i64, i64)>,
     accuracy_samples: Vec<(i64, bool)>,
@@ -77,6 +78,7 @@ impl TransitionAccumulator {
             } else {
                 self.error_count as f64 / self.total_attempts() as f64
             },
+            error_count: Some(self.error_count),
         }
     }
 }
@@ -86,6 +88,7 @@ impl LiveSessionAnalytics {
         Self {
             typing_timestamps: Vec::new(),
             correct_char_samples: Vec::new(),
+            credited_positions: HashSet::new(),
             confusions: HashMap::new(),
             transitions: HashMap::new(),
             last_correct_char: None,
@@ -104,28 +107,46 @@ impl LiveSessionAnalytics {
     }
 
     pub fn finalize(self, session: &TypingSessionInput) -> FinalizedAnalytics {
-        let duration_ms = session.duration_seconds.max(1) * 1000;
-        let end_time_ms =
-            self.typing_timestamps.last().copied().unwrap_or_else(|| {
-                self.typing_timestamps.first().copied().unwrap_or(0) + duration_ms
-            });
-
         let intervals = build_intervals(&self.typing_timestamps);
-        let (filtered_intervals, inactive_ms) = filter_inactive_intervals(&intervals);
-        let active_typing_seconds =
-            ((duration_ms - inactive_ms).max(0) as f64 / 1000.0).round() as i64;
+        let (filtered_intervals, _inactive_ms) = filter_inactive_intervals(&intervals);
+        let active_typing_seconds = if self.typing_timestamps.is_empty() {
+            0
+        } else if filtered_intervals.is_empty() {
+            1
+        } else {
+            let lead_in = median(&filtered_intervals).clamp(120.0, 500.0);
+            let active_ms_from_keys = filtered_intervals.iter().sum::<f64>() + lead_in;
+            ((active_ms_from_keys / 1000.0).round() as i64).clamp(1, session.duration_seconds.max(1))
+        };
         let cadence_cv = coefficient_of_variation(&filtered_intervals);
-        let rhythm_score = rhythm_score_from_cv(cadence_cv);
-
-        let focus_score = if duration_ms <= 0 {
+        let rhythm_score = if filtered_intervals.len() < 2 {
             0.0
         } else {
-            (active_typing_seconds as f64 * 100.0 / session.duration_seconds.max(1) as f64)
-                .clamp(0.0, 100.0)
+            rhythm_score_from_cv(cadence_cv)
+        };
+
+        let focus_score = if self.typing_timestamps.is_empty() {
+            0.0
+        } else if filtered_intervals.is_empty() {
+            100.0
+        } else {
+            let lead_in = median(&filtered_intervals).clamp(120.0, 500.0);
+            let active_ms_from_keys = filtered_intervals.iter().sum::<f64>() + lead_in;
+            let sub_10s_total_ms = intervals
+                .iter()
+                .copied()
+                .filter(|&dt| dt < 10_000.0)
+                .sum::<f64>()
+                + lead_in;
+            if sub_10s_total_ms <= f64::EPSILON {
+                100.0
+            } else {
+                (active_ms_from_keys * 100.0 / sub_10s_total_ms).clamp(0.0, 100.0)
+            }
         };
 
         let endurance_segments = continuous_endurance_segments(&intervals);
-        let wpm_points = rolling_wpm_points(&self.correct_char_samples, 60_000);
+        let wpm_points = rolling_wpm_points(&self.correct_char_samples, 10_000);
         let accuracy_points = compute_rolling_accuracy(&self.accuracy_samples, 10_000);
 
         let transition_stats = self
@@ -138,11 +159,7 @@ impl LiveSessionAnalytics {
             deep_analytics: DeepAnalytics {
                 macro_wpm: downsample_wpm_points(&wpm_points, 500),
                 macro_accuracy: downsample_wpm_points(&accuracy_points, 500),
-                recent_wpm: wpm_points
-                    .iter()
-                    .filter(|point| point.at >= end_time_ms - 30_000)
-                    .cloned()
-                    .collect(),
+                recent_wpm: Vec::new(),
                 confusion_pairs: summarize_confusions(&self.confusions),
                 transitions: group_transition_stats(&transition_stats),
                 rhythm_score,
@@ -188,7 +205,12 @@ impl LiveSessionAnalytics {
         }
 
         if !is_typed_event {
-            if event.r#type.as_str() == "meta" {
+            if matches!(event.r#type.as_str(), "backspace" | "meta") {
+                if let Some(cursor_index) = event.cursor_index {
+                    let chapter = event.chapter_index.unwrap_or(0);
+                    self.credited_positions
+                        .retain(|&(ch, idx)| !(ch == chapter && idx >= cursor_index));
+                }
                 self.last_correct_char = None;
             }
             return;
@@ -211,10 +233,25 @@ impl LiveSessionAnalytics {
 
 
         if is_correct {
-            self.correct_char_samples
-                .push((event.at, expected_char.clone()));
-            if let Some((previous_char, previous_at)) = &self.last_correct_char {
-                if is_transition_candidate(previous_char, &expected_char) {
+            let current_pos = event
+                .cursor_index
+                .map(|cursor_index| (event.chapter_index.unwrap_or(0), cursor_index));
+            let is_new_credit = match current_pos {
+                Some(pos) => self.credited_positions.insert(pos),
+                None => true,
+            };
+            if is_new_credit {
+                self.correct_char_samples
+                    .push((event.at, expected_char.clone()));
+            }
+            if let Some((previous_char, previous_at, previous_pos)) = &self.last_correct_char {
+                let contiguous = match (previous_pos, current_pos) {
+                    (Some((prev_ch, prev_idx)), Some((cur_ch, cur_idx))) => {
+                        *prev_ch == cur_ch && cur_idx == *prev_idx + 1
+                    }
+                    _ => true,
+                };
+                if contiguous && is_transition_candidate(previous_char, &expected_char) {
                     let delta_ms = (event.at - *previous_at) as f64;
                     if delta_ms.is_sign_positive() && delta_ms <= 5_000.0 {
                         self.transitions
@@ -224,7 +261,7 @@ impl LiveSessionAnalytics {
                     }
                 }
             }
-            self.last_correct_char = Some((expected_char, event.at));
+            self.last_correct_char = Some((expected_char, event.at, current_pos));
             return;
         }
 
@@ -237,8 +274,17 @@ impl LiveSessionAnalytics {
             }
         }
 
-        if let Some((previous_char, _)) = &self.last_correct_char {
-            if is_transition_candidate(previous_char, &expected_char) {
+        if let Some((previous_char, _, previous_pos)) = &self.last_correct_char {
+            let current_pos = event
+                .cursor_index
+                .map(|cursor_index| (event.chapter_index.unwrap_or(0), cursor_index));
+            let contiguous = match (previous_pos, current_pos) {
+                (Some((prev_ch, prev_idx)), Some((cur_ch, cur_idx))) => {
+                    *prev_ch == cur_ch && cur_idx == *prev_idx + 1
+                }
+                _ => true,
+            };
+            if contiguous && is_transition_candidate(previous_char, &expected_char) {
                 self.transitions
                     .entry(format!("{previous_char}{expected_char}"))
                     .or_default()
@@ -284,7 +330,20 @@ pub fn group_transition_stats(stats: &[TransitionStat]) -> TransitionGroups {
 
     let mut error_prone = ranked
         .iter()
-        .filter(|item| item.samples >= 2)
+        .filter(|item| {
+            let errors = item.error_count.unwrap_or_else(|| {
+                if item.error_rate >= 1.0 - f64::EPSILON {
+                    1
+                } else if item.error_rate <= 0.0 || item.samples == 0 {
+                    0
+                } else {
+                    ((item.samples as f64 * item.error_rate) / (1.0 - item.error_rate)).round()
+                        as i64
+                }
+            });
+            let total_attempts = item.samples + errors;
+            total_attempts >= 2 && errors > 0
+        })
         .cloned()
         .collect::<Vec<_>>();
     error_prone.sort_by(|left, right| {
@@ -292,6 +351,11 @@ pub fn group_transition_stats(stats: &[TransitionStat]) -> TransitionGroups {
             .error_rate
             .partial_cmp(&left.error_rate)
             .unwrap_or(Ordering::Equal)
+            .then_with(|| {
+                let right_err = right.error_count.unwrap_or(0);
+                let left_err = left.error_count.unwrap_or(0);
+                right_err.cmp(&left_err)
+            })
             .then_with(|| right.samples.cmp(&left.samples))
     });
     error_prone.truncate(12);
@@ -424,7 +488,7 @@ fn rolling_wpm_points(correct_samples: &[(i64, String)], window_ms: i64) -> Vec<
             .map(|front| (*timestamp - *front).max(1_000))
             .unwrap_or(1_000) as f64;
         let minutes = span_ms / 60_000.0;
-        let wpm = queue.len() as f64 / 5.0 / minutes;
+        let wpm = (queue.len() as f64 / 5.0 / minutes).min(350.0);
         points.push(WpmSample {
             at: *timestamp,
             value: wpm,
@@ -488,11 +552,15 @@ fn downsample_wpm_points(points: &[WpmSample], max_points: usize) -> Vec<WpmSamp
         return reduced;
     }
 
-    let step = (reduced.len() as f64 / max_points as f64).ceil() as usize;
-    reduced
-        .into_iter()
-        .step_by(step.max(1))
-        .take(max_points)
+    if max_points <= 1 {
+        return reduced.into_iter().take(max_points).collect();
+    }
+    let last_idx = reduced.len() - 1;
+    (0..max_points)
+        .map(|i| {
+            let idx = (i * last_idx) / (max_points - 1);
+            reduced[idx].clone()
+        })
         .collect()
 }
 
@@ -758,6 +826,7 @@ mod tests {
                 average_ms: 80.0,
                 deviation_ms: 5.0,
                 error_rate: 0.0,
+                error_count: None,
             },
             TransitionStat {
                 combo: "'t".to_string(),
@@ -765,6 +834,7 @@ mod tests {
                 average_ms: 110.0,
                 deviation_ms: 5.0,
                 error_rate: 0.25,
+                error_count: None,
             },
             TransitionStat {
                 combo: "th".to_string(),
@@ -772,6 +842,7 @@ mod tests {
                 average_ms: 70.0,
                 deviation_ms: 3.0,
                 error_rate: 0.5,
+                error_count: None,
             },
         ];
 
@@ -822,6 +893,49 @@ mod tests {
         assert_eq!(normalized_single_char(Some("\n")), Some("\n".to_string()));
         assert_eq!(normalized_single_char(Some("ab")), None);
         assert_eq!(normalized_single_char(Some("   ")), None);
+    }
+
+    #[test]
+    fn finalize_does_not_double_subtract_long_idle_pauses() {
+        let mut live = LiveSessionAnalytics::new(sample_context());
+        let mut events = Vec::new();
+        // 30s typing (150 chars at 200ms), 120s idle pause, 30s typing -> session.duration_seconds = 60
+        for i in 0..150_i64 {
+            events.push(typed_event(i * 200, "char", "a", "a", true, i));
+        }
+        for i in 0..150_i64 {
+            events.push(typed_event(150_000 + i * 200, "char", "a", "a", true, 150 + i));
+        }
+        live.push_events(&events);
+        let finalized = live.finalize(&sample_session(60, 100.0));
+        assert!(
+            finalized.deep_analytics.active_typing_seconds >= 50,
+            "expected active_typing_seconds >= 50, got {}",
+            finalized.deep_analytics.active_typing_seconds
+        );
+        assert!(
+            finalized.deep_analytics.focus_score >= 90.0,
+            "expected focus_score >= 90, got {}",
+            finalized.deep_analytics.focus_score
+        );
+    }
+
+    #[test]
+    fn group_transition_stats_retains_zero_sample_error_only_bigrams() {
+        use super::group_transition_stats;
+        use crate::models::TransitionStat;
+        let stats = vec![TransitionStat {
+            combo: "qz".to_string(),
+            samples: 0,
+            average_ms: 0.0,
+            deviation_ms: 0.0,
+            error_rate: 1.0,
+            error_count: Some(3),
+        }];
+        let grouped = group_transition_stats(&stats);
+        assert_eq!(grouped.error_prone.len(), 1);
+        assert_eq!(grouped.error_prone[0].combo, "qz");
+        assert_eq!(grouped.error_prone[0].error_count, Some(3));
     }
 
     fn typed_event(

@@ -24,18 +24,18 @@ export function AchievementsView({ earnedAwards, analytics, onShare }: Achieveme
     const sessions = (analytics?.sessionPoints ?? []).filter(
       (s) => (s.source as string) !== "reader" && (s.source as string) !== "read" && s.wordsTyped >= 5,
     );
-    let bestWpm = 0;
-    let longestMinutes = 0;
-    let bestAccuracy = 0;
+    let bestWpm = analytics?.bestWpm ?? 0;
+    let longestSeconds = analytics?.longestSessionSeconds ?? 0;
+    let bestAccuracy = analytics?.bestAccuracy ?? 0;
     for (const s of sessions) {
       if (s.wpm > bestWpm) bestWpm = s.wpm;
-      if (s.durationSeconds / 60 > longestMinutes) longestMinutes = s.durationSeconds / 60;
+      if (s.durationSeconds > longestSeconds) longestSeconds = s.durationSeconds;
       if (s.accuracy > bestAccuracy) bestAccuracy = s.accuracy;
     }
     return {
-      totalWords: sessions.length > 0 ? (analytics?.totalWordsTyped ?? 0) : 0,
+      totalWords: analytics?.totalWordsTyped ?? 0,
       bestWpm,
-      longestMinutes,
+      longestMinutes: longestSeconds / 60,
       bestAccuracy,
     };
   }, [analytics]);
@@ -102,7 +102,7 @@ export function AchievementsView({ earnedAwards, analytics, onShare }: Achieveme
             </div>
             <h1 className="mt-3 text-4xl font-bold tracking-tight">Milestones</h1>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--text-muted)]">
-              Track your typing milestones across books and timed runs.
+              Track your typing milestones across books and practice sessions.
             </p>
           </div>
 
@@ -148,6 +148,7 @@ export function AchievementsView({ earnedAwards, analytics, onShare }: Achieveme
           <button
             key={key}
             type="button"
+            aria-pressed={category === key}
             onClick={() => setCategory(key)}
             className={cn(
               "rounded-full border px-4 py-1.5 text-xs font-semibold transition",

@@ -31,7 +31,7 @@ const SECTION_DESCRIPTIONS = {
 };
 
 const METRIC_DESCRIPTIONS: Record<string, string> = {
-  "Total XP": "Experience earned through reading/typing sessions and practice runs.",
+  "Total XP": "Experience earned by typing books and racing the pace bot. Practice tracks speed and key accuracy without awarding XP.",
   Streak: "Consecutive days with at least one completed session.",
   "Rested Buffer": "Your first 100 words each day grant 2x XP.",
   Sessions: "Total typing sessions completed.",
@@ -41,7 +41,7 @@ const METRIC_DESCRIPTIONS: Record<string, string> = {
   "Active Typing": "Actual time spent with fingers actively pressing keys.",
   "Average WPM": "Mean Words Per Minute across all completed sessions.",
   "Average Accuracy": "Lifetime percentage of correct first-attempt characters.",
-  "Words Typed": "Total words typed across books and tests.",
+  "Words Typed": "Total words typed across books and practice sessions.",
   "Time Typed": "Cumulative active typing time.",
 };
 
@@ -194,12 +194,15 @@ export function AnalyticsView({
 
   const lifetimePoints = useMemo<ChartPointInput[]>(() => {
     if (!analytics) return [];
-    const now = Date.now();
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
     const parseLocalDay = (dayStr: string): Date | null => {
       const local = new Date(`${dayStr}T00:00:00`);
       if (!Number.isNaN(local.getTime())) return local;
       const fallback = new Date(dayStr);
-      return Number.isNaN(fallback.getTime()) ? null : fallback;
+      if (Number.isNaN(fallback.getTime())) return null;
+      fallback.setHours(0, 0, 0, 0);
+      return fallback;
     };
 
     const withDates = analytics.history
@@ -207,8 +210,8 @@ export function AnalyticsView({
       .filter((item): item is { entry: (typeof analytics.history)[number]; date: Date } => {
         if (!item.date) return false;
         if (timeRange === "all") return true;
-        const diffDays = (now - item.date.getTime()) / (1000 * 3600 * 24);
-        return diffDays <= Number(timeRange);
+        const diffDays = Math.round((todayStart.getTime() - item.date.getTime()) / (1000 * 3600 * 24));
+        return diffDays >= 0 && diffDays < Number(timeRange);
       });
 
     if (withDates.length === 0) return [];
@@ -290,7 +293,12 @@ export function AnalyticsView({
                   <button
                     type="button"
                     onClick={onSharePassport}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)] transition hover:brightness-105"
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition",
+                      displaySessionCount === 0
+                        ? "border border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)]"
+                        : "bg-[var(--accent)] text-[var(--accent-fg)] hover:brightness-105",
+                    )}
                   >
                     <ShareIcon size={12} />
                     Share Passport
@@ -319,7 +327,7 @@ export function AnalyticsView({
             </blockquote>
           ) : (
             <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--text-muted)]">
-              Earn XP across books and practice tests. Your first 100 words every day receive a 2× Rested XP multiplier.
+              Earn XP by typing books and racing the pace bot (Practice tracks stats without XP). Your first 100 book words each day receive a 2× Rested XP multiplier.
               {onEditProfile && (
                 <>
                   {" "}
@@ -368,21 +376,21 @@ export function AnalyticsView({
         {profileCard}
         <Card className="flex flex-col items-center justify-center p-12 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
-            <KeyboardIcon size={22} />
+            <BookOpenIcon size={22} />
           </div>
-          <h2 className="mt-4 text-2xl font-semibold">No Typing Sessions Yet</h2>
+          <h2 className="mt-4 text-2xl font-semibold">No Typing Data Yet</h2>
           <p className="mt-2 max-w-md text-sm leading-relaxed text-[var(--text-muted)]">
-            Complete at least 5 words in a book chapter or take a quick timed practice test to unlock rolling speed curves, key accuracy heatmaps, and bigram transition insights.
+            Open a book in your library and type at least 5 words—or warm up in Practice—to unlock rolling speed curves, key accuracy heatmaps, and bigram transition insights.
           </p>
           {onOpenTab && (
             <div className="mt-6 flex flex-wrap justify-center gap-3">
-              <Button onClick={() => onOpenTab("type-test")} className="gap-2">
-                <KeyboardIcon size={15} />
-                Take a Practice Test
-              </Button>
-              <Button variant="secondary" onClick={() => onOpenTab("library")} className="gap-2">
+              <Button onClick={() => onOpenTab("library")} className="gap-2">
                 <BookOpenIcon size={15} />
                 Open Library
+              </Button>
+              <Button variant="secondary" onClick={() => onOpenTab("type-test")} className="gap-2">
+                <KeyboardIcon size={15} />
+                Open Practice
               </Button>
             </div>
           )}
@@ -796,6 +804,7 @@ export function AnalyticsView({
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
+                  aria-pressed={excludeSpaceTransitions}
                   onClick={() => setExcludeSpaceTransitions((v) => !v)}
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition",
@@ -895,8 +904,13 @@ export function AnalyticsView({
                       <td className="whitespace-nowrap px-5 py-3.5 tabular-nums text-[var(--text-muted)]">
                         {session.accuracy.toFixed(1)}%
                       </td>
-                      <td className="whitespace-nowrap px-5 py-3.5 font-semibold tabular-nums text-[var(--success)]">
-                        +{session.xpGained.toLocaleString()}
+                      <td
+                        className={cn(
+                          "whitespace-nowrap px-5 py-3.5 font-semibold tabular-nums",
+                          session.xpGained > 0 ? "text-[var(--success)]" : "text-[var(--text-muted)]",
+                        )}
+                      >
+                        {session.xpGained > 0 ? `+${session.xpGained.toLocaleString()}` : "—"}
                       </td>
                     </tr>
                   );
@@ -922,6 +936,7 @@ function TabButton({ active, onClick, label }: { active: boolean; onClick: () =>
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={cn(
         "rounded-full px-5 py-2 text-xs font-semibold transition-all duration-200",
@@ -1411,8 +1426,8 @@ function TransitionTable({
             </div>
           ))
         ) : (
-          <div className="flex h-28 items-center justify-center text-xs text-[var(--text-muted)]">
-            Awaiting more non-space bigram samples…
+          <div className="flex h-28 items-center justify-center px-4 text-center text-xs text-[var(--text-muted)]">
+            Type a few more passages to unlock transition stats.
           </div>
         )}
       </div>

@@ -578,7 +578,7 @@ function sessionEyebrow(payload: SessionSharePayload): string {
   if (payload.versus) {
     return payload.versus.won ? "Versus · Victory" : payload.versus.tied ? "Versus · Dead Heat" : "Versus · Race Report";
   }
-  if (payload.source === "type-test") return "Typing Test";
+  if (payload.source === "type-test") return "Practice Session";
   return payload.levelUp ? `Level ${payload.levelUp} Reached` : "Session Complete";
 }
 
@@ -599,7 +599,7 @@ function layoutSession(ctx: Ctx, w: number, h: number, pad: number, payload: Ses
     const delta = payload.versus.wordDelta;
     title = `vs. ${payload.versus.botWpm} WPM pace bot · ${delta >= 0 ? `+${delta}` : delta} words`;
   } else if (payload.source === "type-test") {
-    title = `${formatClock(payload.seconds)} speed run`;
+    title = `${formatClock(payload.seconds)} timed session`;
   } else {
     title = !rc.options.hideTitle && payload.title ? payload.title : "Typing through a book";
   }

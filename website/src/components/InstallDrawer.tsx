@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Copy, Download, ExternalLink, Terminal, X } from "lucide-react";
 import { RELEASE_CONFIG, type ReleaseAssetInfo } from "../config/releases";
@@ -11,6 +11,9 @@ interface InstallDrawerProps {
   onClose: () => void;
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function InstallDrawer({
   open,
   initialPlatform,
@@ -20,6 +23,9 @@ export function InstallDrawer({
   const [tab, setTab] = useState<"macos" | "windows">(initialPlatform);
   const [copiedBrew, setCopiedBrew] = useState(false);
   const [copiedUpgrade, setCopiedUpgrade] = useState(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setTab(initialPlatform);
@@ -27,11 +33,48 @@ export function InstallDrawer({
 
   useEffect(() => {
     if (!open) return;
+
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const focusTimer = window.setTimeout(() => {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    }, 10);
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === "Tab" && panelRef.current) {
+        const focusables = Array.from(
+          panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first || !panelRef.current.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !panelRef.current.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+      previousFocusRef.current?.focus({ preventScroll: true });
+    };
   }, [open, onClose]);
 
   const copyText = (text: string, setter: (v: boolean) => void) => {
@@ -47,7 +90,7 @@ export function InstallDrawer({
           className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
           role="dialog"
           aria-modal="true"
-          aria-label="Download TypeRead"
+          aria-labelledby="install-drawer-title"
         >
           <motion.div
             initial={{ opacity: 0 }}
@@ -59,6 +102,7 @@ export function InstallDrawer({
           />
 
           <motion.div
+            ref={panelRef}
             initial={{ opacity: 0, scale: 0.96, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
@@ -67,26 +111,38 @@ export function InstallDrawer({
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h3 className="font-serif text-2xl font-normal tracking-tight text-ink">
+                <h3
+                  id="install-drawer-title"
+                  className="font-serif text-2xl font-normal tracking-tight text-ink"
+                >
                   {tab === "macos" ? "Download for macOS" : "Download for Windows"}
                 </h3>
-                <p className="mt-0.5 font-mono text-xs text-ink-muted">v{release.version}</p>
+                <p className="mt-0.5 font-mono text-xs text-ink-muted">
+                  v{release.version} ·{" "}
+                  {tab === "macos" ? "macOS 13+ (Apple Silicon & Intel)" : "Windows 10+ (x64)"}
+                </p>
               </div>
               <button
+                ref={closeButtonRef}
                 type="button"
                 onClick={onClose}
                 aria-label="Close"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rule bg-desk/50 text-ink-muted transition-colors hover:border-accent hover:text-ink"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rule bg-desk/50 text-ink-muted transition-colors hover:border-accent hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-leaf"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl border border-rule bg-desk/60 p-1">
+            <div
+              className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl border border-rule bg-desk/60 p-1"
+              role="group"
+              aria-label="Choose operating system"
+            >
               <button
                 type="button"
+                aria-pressed={tab === "macos"}
                 onClick={() => setTab("macos")}
-                className={`inline-flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-medium transition-all ${
+                className={`inline-flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   tab === "macos"
                     ? "bg-accent text-accent-fg shadow-sm"
                     : "text-ink-muted hover:text-ink"
@@ -97,8 +153,9 @@ export function InstallDrawer({
               </button>
               <button
                 type="button"
+                aria-pressed={tab === "windows"}
                 onClick={() => setTab("windows")}
-                className={`inline-flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-medium transition-all ${
+                className={`inline-flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   tab === "windows"
                     ? "bg-accent text-accent-fg shadow-sm"
                     : "text-ink-muted hover:text-ink"
@@ -233,7 +290,7 @@ export function InstallDrawer({
               <div className="mt-5 space-y-4">
                 <div className="rounded-2xl border border-rule bg-desk/45 p-5">
                   <div className="flex items-center justify-between text-xs text-ink-muted">
-                    <span>Windows 10 &amp; 11</span>
+                    <span>Windows 10+ (x64)</span>
                     <span className="font-mono text-success">Free</span>
                   </div>
                   <a

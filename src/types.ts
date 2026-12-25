@@ -109,6 +109,9 @@ export interface BookRecord {
   totalChars: number;
   pinned: boolean;
   averageWpm: number;
+  typedWords?: number;
+  typedSeconds?: number;
+  sessionCount?: number;
   addedAt: string;
 }
 
@@ -131,7 +134,7 @@ export interface BookChapter {
   start: number;
   end: number;
   text: string;
-  chunks: BookChunk[];
+  chunks?: BookChunk[];
 }
 
 /**
@@ -199,6 +202,9 @@ export interface AnalyticsSummary {
   averageWpm: number;
   averageAccuracy: number;
   sessions: number;
+  bestWpm?: number;
+  bestAccuracy?: number;
+  longestSessionSeconds?: number;
   history: DailyMetric[];
   sessionPoints: SessionPoint[];
   profile: ProfileProgress;
@@ -327,6 +333,7 @@ export interface KeystrokeEvent {
   layout?: string;
   chapterIndex?: number;
   cursorIndex?: number;
+  wordIndex?: number;
   skippedWord?: boolean;
   correctChars?: number;
   typedChars?: number;
@@ -385,6 +392,7 @@ export interface TransitionStat {
   averageMs: number;
   deviationMs: number;
   errorRate: number;
+  errorCount?: number | null;
 }
 
 /**

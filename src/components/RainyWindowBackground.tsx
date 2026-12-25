@@ -395,7 +395,7 @@ export const RainParticles = memo(function RainParticles({
     };
 
     const updateMetrics = () => {
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const parent = canvas.parentElement;
       const w = parent?.clientWidth ?? window.innerWidth;
       const h = parent?.clientHeight ?? window.innerHeight;
@@ -451,8 +451,10 @@ export const RainParticles = memo(function RainParticles({
       }
     }
 
+    const isActive = () => !document.hidden && document.hasFocus();
+
     const render = (time: number) => {
-      if (document.hidden) {
+      if (!isActive()) {
         animId = 0;
         return;
       }
@@ -573,15 +575,15 @@ export const RainParticles = memo(function RainParticles({
     };
 
     const ensureRunning = () => {
-      if (!animId && !document.hidden) {
+      if (!animId && isActive()) {
         lastTime = 0;
         animId = requestAnimationFrame(render);
       }
     };
     startLoopRef.current = ensureRunning;
 
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
+    const syncAnimationState = () => {
+      if (!isActive()) {
         if (animId) {
           cancelAnimationFrame(animId);
           animId = 0;
@@ -591,7 +593,9 @@ export const RainParticles = memo(function RainParticles({
       }
     };
 
-    document.addEventListener("visibilitychange", handleVisibilityChange);
+    document.addEventListener("visibilitychange", syncAnimationState);
+    window.addEventListener("focus", syncAnimationState);
+    window.addEventListener("blur", syncAnimationState);
     if (dropsRef.current.length === 0 && splatsRef.current.length === 0 && !(showSplats && propsRef.current.activeSplatDensity > 0)) {
       drawBackdropOnly();
     } else {
@@ -601,7 +605,9 @@ export const RainParticles = memo(function RainParticles({
     return () => {
       startLoopRef.current = null;
       window.removeEventListener("resize", resize);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      document.removeEventListener("visibilitychange", syncAnimationState);
+      window.removeEventListener("focus", syncAnimationState);
+      window.removeEventListener("blur", syncAnimationState);
       if (animId) cancelAnimationFrame(animId);
     };
   }, [splatSize, showSplats, showAtmospherics]);
@@ -639,17 +645,61 @@ export const RainParticles = memo(function RainParticles({
 const LightningTrigger = memo(function LightningTrigger() {
   const [active, setActive] = useState(false);
   useEffect(() => {
-    let timeout: ReturnType<typeof setTimeout>;
-    let flashResetTimeout: ReturnType<typeof setTimeout>;
-    const trigger = () => {
-      setActive(true);
-      flashResetTimeout = setTimeout(() => setActive(false), 700);
-      timeout = setTimeout(trigger, 15000 + Math.random() * 25000);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let flashResetTimeout: ReturnType<typeof setTimeout> | undefined;
+    const isActive = () => !document.hidden && document.hasFocus();
+
+    const clearTimers = () => {
+      if (timeout !== undefined) {
+        clearTimeout(timeout);
+        timeout = undefined;
+      }
+      if (flashResetTimeout !== undefined) {
+        clearTimeout(flashResetTimeout);
+        flashResetTimeout = undefined;
+      }
     };
-    timeout = setTimeout(trigger, 8000);
+
+    const scheduleNext = (delayMs: number) => {
+      if (timeout !== undefined) clearTimeout(timeout);
+      timeout = setTimeout(trigger, delayMs);
+    };
+
+    const trigger = () => {
+      timeout = undefined;
+      if (!isActive()) {
+        setActive(false);
+        return;
+      }
+      setActive(true);
+      if (flashResetTimeout !== undefined) clearTimeout(flashResetTimeout);
+      flashResetTimeout = setTimeout(() => {
+        flashResetTimeout = undefined;
+        setActive(false);
+      }, 700);
+      scheduleNext(15000 + Math.random() * 25000);
+    };
+
+    const syncState = () => {
+      if (!isActive()) {
+        clearTimers();
+        setActive(false);
+      } else if (timeout === undefined) {
+        scheduleNext(8000 + Math.random() * 10000);
+      }
+    };
+
+    document.addEventListener("visibilitychange", syncState);
+    window.addEventListener("focus", syncState);
+    window.addEventListener("blur", syncState);
+    if (isActive()) {
+      scheduleNext(8000);
+    }
     return () => {
-      clearTimeout(timeout);
-      clearTimeout(flashResetTimeout);
+      clearTimers();
+      document.removeEventListener("visibilitychange", syncState);
+      window.removeEventListener("focus", syncState);
+      window.removeEventListener("blur", syncState);
     };
   }, []);
   return <div className={cn("lightning-overlay", active && "flash-active")} />;

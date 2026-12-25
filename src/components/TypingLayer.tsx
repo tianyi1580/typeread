@@ -54,7 +54,7 @@ interface TypingLayerProps {
 }
 
 
-export function TypingLayer({
+export const TypingLayer = memo(function TypingLayer({
   tokens,
   snapshot,
   chapterText,
@@ -87,11 +87,22 @@ export function TypingLayer({
   const currentWordRef = useRef<HTMLSpanElement | null>(null);
   const WINDOW_SIZE = 300;
   const BUFFER = 80;
-  const [windowStart, setWindowStart] = useState(() => {
-    if (visibleRange || noScroll) return 0;
+  const windowStartRef = useRef<number>(
+    visibleRange || noScroll ? 0 : Math.max(0, snapshot.currentWordIndex - Math.floor(WINDOW_SIZE / 2)),
+  );
+  if (!visibleRange && !noScroll && interactionMode !== "read") {
     const current = snapshot.currentWordIndex;
-    return Math.max(0, current - Math.floor(WINDOW_SIZE / 2));
-  });
+    const ws = windowStartRef.current;
+    if (current < ws + BUFFER || current > ws + WINDOW_SIZE - BUFFER) {
+      const newStart = Math.max(0, current - Math.floor(WINDOW_SIZE / 2));
+      if (Math.abs(newStart - ws) > 15 || current < ws || current >= ws + WINDOW_SIZE) {
+        windowStartRef.current = newStart;
+      }
+    }
+  } else {
+    windowStartRef.current = 0;
+  }
+  const windowStart = windowStartRef.current;
   const prevWindowStartRef = useRef(windowStart);
   const lastWordIndex = useRef<number>(-1);
   const snapshotRef = useRef(snapshot);
@@ -108,18 +119,6 @@ export function TypingLayer({
 
   // We use this to detect manual jumps (index change > 1) to disable sliding animations.
   const prevIdxRef = useRef(snapshot.currentWordIndex);
-
-  // Buffered windowing to prevent shifting the DOM on every single word.
-  useLayoutEffect(() => {
-    if (visibleRange || noScroll || interactionMode === "read") return;
-    const current = snapshot.currentWordIndex;
-    if (current < windowStart + BUFFER || current > windowStart + WINDOW_SIZE - BUFFER) {
-      const newStart = Math.max(0, current - Math.floor(WINDOW_SIZE / 2));
-      if (Math.abs(newStart - windowStart) > 15) {
-        setWindowStart(newStart);
-      }
-    }
-  }, [snapshot.currentWordIndex, windowStart, visibleRange, noScroll, interactionMode]);
 
   // Premium Typewriter Transform State
   const typewriterOffsetRef = useRef(0);
@@ -193,6 +192,11 @@ export function TypingLayer({
 
   // Atomic update for caret position and particle emission
   useLayoutEffect(() => {
+    const needsTypewriterScroll = !noScroll && !visibleRange && interactionMode !== "read";
+    const needsFloatingCaret = effectiveSmoothCaret && interactionMode !== "read";
+    if (!needsTypewriterScroll && !needsFloatingCaret) {
+      return;
+    }
     const updateCaretAndEmit = () => {
       if (!containerRef.current || !currentWordRef.current) {
         if (caretPosRef.current.opacity !== 0) {
@@ -234,7 +238,7 @@ export function TypingLayer({
       prevWindowStartRef.current = windowStart;
 
       // Compute Typewriter Layout Transform without triggering reflows
-      if (!noScroll && !visibleRange && interactionMode !== "read" && parentHeightRef.current > 0) {
+      if (!noScroll && !visibleRange && parentHeightRef.current > 0) {
         const rawTargetY = (parentHeightRef.current / 2) - newTop - (newHeight / 2);
         const targetY = Math.min(0, rawTargetY);
 
@@ -317,7 +321,7 @@ export function TypingLayer({
               if (caretRef.current) {
                 const p = caretPosRef.current;
                 caretRef.current.style.transform = `translate3d(${p.left - 0.5}px, ${p.top + (p.height * 0.1)}px, 0) scaleY(1) scaleX(1)`;
-                caretRef.current.style.transition = isJumpingRef.current ? "none" : "all 75ms ease-out";
+                caretRef.current.style.transition = isJumpingRef.current ? "none" : "transform 75ms ease-out, opacity 100ms";
               }
               stompTimeoutRef.current = null;
             }, 75);
@@ -386,7 +390,7 @@ export function TypingLayer({
                 // Use the latest ref coordinates to avoid snapping back to old position
                 const p = caretPosRef.current;
                 caretRef.current.style.transform = `translate3d(${p.left - 0.5}px, ${p.top + (p.height * 0.1)}px, 0) scaleY(1) scaleX(1)`;
-                caretRef.current.style.transition = isJumpingRef.current ? "none" : "all 80ms ease-out";
+                caretRef.current.style.transition = isJumpingRef.current ? "none" : "transform 80ms ease-out, opacity 100ms";
               }
               stompTimeoutRef.current = null;
             }, 80);
@@ -491,10 +495,48 @@ export function TypingLayer({
   }
 
 
+  const handleContainerClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!onWordClick) return;
+      const target = (event.target as HTMLElement | null)?.closest<HTMLSpanElement>("[data-word-index]");
+      if (!target) return;
+      const rawIndex = target.getAttribute("data-word-index");
+      if (!rawIndex) return;
+      const wordIndex = Number(rawIndex);
+      if (Number.isInteger(wordIndex) && wordIndex >= 0) {
+        onWordClick(wordIndex, event as unknown as React.MouseEvent<HTMLSpanElement>);
+      }
+    },
+    [onWordClick],
+  );
+
+  const readScrollBlocks = useMemo(() => {
+    if (interactionMode !== "read" || visibleRange || visibleTokens.length <= 250) {
+      return null;
+    }
+    const blocks: Array<typeof visibleTokens> = [];
+    let current: typeof visibleTokens = [];
+    for (const item of visibleTokens) {
+      current.push(item);
+      if (item.token.separator.includes("\n") && current.length >= 120) {
+        blocks.push(current);
+        current = [];
+      } else if (current.length >= 250) {
+        blocks.push(current);
+        current = [];
+      }
+    }
+    if (current.length > 0) {
+      blocks.push(current);
+    }
+    return blocks;
+  }, [interactionMode, visibleRange, visibleTokens]);
+
   return (
     <>
       <div
         ref={containerRef}
+        onClick={onWordClick ? handleContainerClick : undefined}
         style={{
           fontFamily,
           overflowWrap: wrapLongWords ? "anywhere" : undefined,
@@ -503,6 +545,7 @@ export function TypingLayer({
         }}
         className={cn(
           "font-reader relative overflow-hidden whitespace-pre-wrap text-[var(--text)] will-change-transform",
+          interactionMode !== "read" && "select-none",
           className,
         )}
       >
@@ -536,31 +579,54 @@ export function TypingLayer({
             {chapterText.substring(visibleRange?.start ?? 0, tokens[visibleTokens[0].index].start)}
           </span>
         )}
-        {visibleTokens.map(({ token, index }) => (
-          <Word
-            key={token.id}
-            ref={index === snapshot.currentWordIndex ? currentWordRef : null}
-            index={index}
-            token={token}
-            state={snapshot.words[index]}
-            isCurrent={index === snapshot.currentWordIndex}
-            isCompleted={index < snapshot.currentWordIndex}
-            isUpcoming={index > snapshot.currentWordIndex}
-            opacity={resolveWordOpacity(index, snapshot.currentWordIndex, !isEPaper && faded && !visibleRange)}
-            compareOptions={compareOptions}
-            onClick={onWordClick}
-            interactionMode={interactionMode}
-            smoothCaret={effectiveSmoothCaret}
-            botCursorIndex={
-              botCursorIndex !== null &&
-              botCursorIndex !== undefined &&
-              botCursorIndex >= token.start &&
-              (index === tokens.length - 1 ? botCursorIndex <= token.end : botCursorIndex < tokens[index + 1].start)
-                ? botCursorIndex
-                : null
-            }
-          />
-        ))}
+        {readScrollBlocks
+          ? readScrollBlocks.map((block, blockIdx) => (
+              <span key={blockIdx} className="scroll-read-block">
+                {block.map(({ token, index }) => (
+                  <Word
+                    key={token.id}
+                    ref={index === snapshot.currentWordIndex ? currentWordRef : null}
+                    index={index}
+                    token={token}
+                    state={snapshot.words[index]}
+                    isCurrent={false}
+                    isCompleted={false}
+                    isUpcoming={false}
+                    opacity={1}
+                    compareOptions={compareOptions}
+                    hasClickHandler={Boolean(onWordClick)}
+                    interactionMode={interactionMode}
+                    smoothCaret={false}
+                    botCursorIndex={null}
+                  />
+                ))}
+              </span>
+            ))
+          : visibleTokens.map(({ token, index }) => (
+              <Word
+                key={token.id}
+                ref={index === snapshot.currentWordIndex ? currentWordRef : null}
+                index={index}
+                token={token}
+                state={snapshot.words[index]}
+                isCurrent={index === snapshot.currentWordIndex}
+                isCompleted={index < snapshot.currentWordIndex}
+                isUpcoming={index > snapshot.currentWordIndex}
+                opacity={resolveWordOpacity(index, snapshot.currentWordIndex, !isEPaper && faded && !visibleRange)}
+                compareOptions={compareOptions}
+                hasClickHandler={Boolean(onWordClick)}
+                interactionMode={interactionMode}
+                smoothCaret={effectiveSmoothCaret}
+                botCursorIndex={
+                  botCursorIndex !== null &&
+                  botCursorIndex !== undefined &&
+                  botCursorIndex >= token.start &&
+                  (index === tokens.length - 1 ? botCursorIndex <= token.end : botCursorIndex < tokens[index + 1].start)
+                    ? botCursorIndex
+                    : null
+                }
+              />
+            ))}
         {interactionMode === "read" && visibleTokens.length > 0 && tokens[visibleTokens[visibleTokens.length - 1].index].end < (visibleRange?.end ?? chapterText.length) && (
           <span style={{ visibility: "hidden", whiteSpace: "pre-wrap", wordBreak: "break-word" }} aria-hidden="true">
             {chapterText.substring(tokens[visibleTokens[visibleTokens.length - 1].index].end, visibleRange?.end ?? chapterText.length)}
@@ -572,7 +638,7 @@ export function TypingLayer({
       )}
     </>
   );
-}
+});
 
 function resolveWordOpacity(wordIndex: number, currentWordIndex: number, shouldFade: boolean) {
   if (!shouldFade) return 1;
@@ -611,12 +677,12 @@ const Word = memo(
       isUpcoming: boolean;
       opacity: number;
       compareOptions?: { ignoredCharacters?: ReadonlySet<string> };
-      onClick?: (index: number, event: React.MouseEvent<HTMLSpanElement>) => void;
+      hasClickHandler?: boolean;
       interactionMode?: InteractionMode;
       smoothCaret?: boolean;
       botCursorIndex?: number | null;
     }
-  >(({ index, token, state, isCurrent, isCompleted, isUpcoming, opacity, compareOptions, onClick, interactionMode, smoothCaret, botCursorIndex }, ref) => {
+  >(({ index, token, state, isCurrent, isCompleted, isUpcoming, opacity, compareOptions, hasClickHandler, interactionMode, smoothCaret, botCursorIndex }, ref) => {
     const botInThisWord = botCursorIndex !== null && botCursorIndex !== undefined && botCursorIndex >= token.start && botCursorIndex <= token.end;
     const hasNewline = token.separator.includes("\n");
 
@@ -624,28 +690,34 @@ const Word = memo(
       return (
         <span
           data-word-index={index}
-          className={cn("text-[var(--text-read)] transition", onClick && "hover:text-[var(--text)]")}
-          onClick={onClick ? (e) => onClick(index, e) : undefined}
+          className={hasClickHandler ? "text-[var(--text-read)] transition hover:text-[var(--text)]" : "text-[var(--text-read)] transition"}
         >
           {token.word + token.separator}
         </span>
       );
     }
 
-    if (isUpcoming && !botInThisWord && !hasNewline) {
+    if (isUpcoming && !botInThisWord) {
       return (
         <span
           data-word-index={index}
-          className={cn("text-[var(--text-muted)] transition hover:text-[var(--text)]", onClick && "cursor-text")}
+          className={hasClickHandler ? "text-[var(--text-muted)] transition hover:text-[var(--text)] cursor-text" : "text-[var(--text-muted)] transition hover:text-[var(--text)]"}
           style={{ opacity }}
-          onClick={onClick ? (e) => onClick(index, e) : undefined}
         >
-          {token.word + token.separator}
+          {hasNewline ? (
+            <>
+              {token.word}
+              <span className="typing-newline text-[var(--text-muted)]/60">↵</span>
+              {token.separator}
+            </>
+          ) : (
+            token.word + token.separator
+          )}
         </span>
       );
     }
 
-    if (isCompleted && !botInThisWord && !hasNewline) {
+    if (isCompleted && !botInThisWord) {
       const isPerfect = state
         ? normalizeForCompare(state.typed, compareOptions?.ignoredCharacters) ===
         normalizeForCompare(token.word + token.separator, compareOptions?.ignoredCharacters)
@@ -655,11 +727,18 @@ const Word = memo(
         return (
           <span
             data-word-index={index}
-            className={cn("text-[var(--success)] transition hover:opacity-70", onClick && "cursor-text")}
+            className={hasClickHandler ? "text-[var(--success)] transition hover:opacity-70 cursor-text" : "text-[var(--success)] transition hover:opacity-70"}
             style={{ opacity }}
-            onClick={onClick ? (e) => onClick(index, e) : undefined}
           >
-            {token.word + token.separator}
+            {hasNewline ? (
+              <>
+                {token.word}
+                <span className="typing-newline text-[var(--success)]">↵</span>
+                {token.separator}
+              </>
+            ) : (
+              token.word + token.separator
+            )}
           </span>
         );
       }
@@ -669,9 +748,8 @@ const Word = memo(
       <span
         ref={ref}
         data-word-index={index}
-        className={cn("transition duration-300", onClick && "cursor-text")}
+        className={hasClickHandler ? "transition duration-300 cursor-text" : "transition duration-300"}
         style={{ opacity }}
-        onClick={onClick ? (e) => onClick(index, e) : undefined}
       >
         {renderWordParts(
           token.word + token.separator,
@@ -697,7 +775,8 @@ const CaretTrail = memo(forwardRef(({ particles, textContainerRef }: { particles
   const lastFrameTime = useRef(0);
   const hasEllipse = useRef<boolean | null>(null);
   const heartSpritesRef = useRef<HTMLCanvasElement[]>([]);
-  const dprRef = useRef(window.devicePixelRatio || 1);
+  const snowSpritesRef = useRef<HTMLCanvasElement[]>([]);
+  const dprRef = useRef(Math.min(window.devicePixelRatio || 1, 2));
 
 
 
@@ -723,6 +802,35 @@ const CaretTrail = memo(forwardRef(({ particles, textContainerRef }: { particles
         ctx.bezierCurveTo(x, y + size * 0.8, x + size / 2, y + size / 2, x + size / 2, y + size / 4);
         ctx.bezierCurveTo(x + size / 2, y, x, y, x, y + size / 4);
         ctx.fill();
+      }
+      return c;
+    });
+
+    const snowColors = ["#f8fafc", "#bae6fd"];
+    snowSpritesRef.current = snowColors.map((color) => {
+      const baseSize = 32;
+      const c = document.createElement("canvas");
+      c.width = baseSize * dpr;
+      c.height = baseSize * dpr;
+      const ctx = c.getContext("2d");
+      if (ctx) {
+        ctx.scale(dpr, dpr);
+        ctx.translate(baseSize / 2, baseSize / 2);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.0;
+        ctx.lineCap = "round";
+        const r = baseSize * 0.42;
+        ctx.beginPath();
+        for (let branch = 0; branch < 6; branch++) {
+          ctx.moveTo(0, 0);
+          ctx.lineTo(0, -r);
+          ctx.moveTo(0, -r * 0.5);
+          ctx.lineTo(-r * 0.25, -r * 0.65);
+          ctx.moveTo(0, -r * 0.5);
+          ctx.lineTo(r * 0.25, -r * 0.65);
+          ctx.rotate(Math.PI / 3);
+        }
+        ctx.stroke();
       }
       return c;
     });
@@ -848,34 +956,23 @@ const CaretTrail = memo(forwardRef(({ particles, textContainerRef }: { particles
         ctx.arc(drawX - p.size * 0.15, drawY - p.size * 0.15, highlightSize, 0, Math.PI * 2);
         ctx.fill();
       } else if (p.isSnow) {
-        // Draw falling crystal star/flakes
+        // Draw pre-rendered crystal star/flakes
         if (lastMode !== "source-over") {
           ctx.globalCompositeOperation = "source-over";
           lastMode = "source-over";
         }
-        
-        ctx.globalAlpha = Math.max(0, p.life * 0.85);
-        ctx.save();
-        ctx.translate(drawX, drawY);
-        ctx.rotate((p.rotation * Math.PI) / 180);
-        
-        ctx.strokeStyle = p.color;
-        ctx.lineWidth = 1.0;
-        const size = p.size * 2;
-        
-        ctx.beginPath();
-        for (let c = 0; c < 6; c++) {
-          ctx.moveTo(0, 0);
-          ctx.lineTo(0, -size);
-          // Tiny barbs
-          ctx.moveTo(0, -size * 0.5);
-          ctx.lineTo(-size * 0.25, -size * 0.65);
-          ctx.moveTo(0, -size * 0.5);
-          ctx.lineTo(size * 0.25, -size * 0.65);
-          ctx.rotate(Math.PI / 3);
+
+        const spriteIdx = p.color === "#f8fafc" ? 0 : 1;
+        const sprite = snowSpritesRef.current[spriteIdx];
+        if (sprite) {
+          const drawSize = p.size * 4.2;
+          ctx.globalAlpha = Math.max(0, p.life * 0.85);
+          ctx.save();
+          ctx.translate(drawX, drawY);
+          ctx.rotate((p.rotation * Math.PI) / 180);
+          ctx.drawImage(sprite, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+          ctx.restore();
         }
-        ctx.stroke();
-        ctx.restore();
       } else if (p.isHeart) {
         if (lastMode !== "source-over") {
           ctx.globalCompositeOperation = "source-over";
@@ -945,7 +1042,7 @@ const CaretTrail = memo(forwardRef(({ particles, textContainerRef }: { particles
     if (!canvas) return;
 
     const resize = () => {
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       dprRef.current = dpr;
       canvas.width = window.innerWidth * dpr;
       canvas.height = window.innerHeight * dpr;

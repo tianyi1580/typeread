@@ -154,7 +154,7 @@ pub fn check_redirect_allowed(target: &Url, previous: &[Url]) -> Result<(), Stri
     Ok(())
 }
 
-fn build_http_client() -> Result<Client, String> {
+pub(crate) fn build_http_client() -> Result<Client, String> {
     let redirect_policy = Policy::custom(|attempt| {
         match check_redirect_allowed(attempt.url(), attempt.previous()) {
             Ok(()) => attempt.follow(),
@@ -166,12 +166,35 @@ fn build_http_client() -> Result<Client, String> {
     });
 
     Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(120))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(90))
         .user_agent(concat!("TypeRead/", env!("CARGO_PKG_VERSION")))
         .redirect(redirect_policy)
         .build()
         .map_err(|e| format!("Failed to construct HTTP client: {e}"))
+}
+
+fn format_catalog_network_error(err: &reqwest::Error) -> String {
+    if err.is_timeout() {
+        "Request timed out.".to_string()
+    } else if err.is_connect() {
+        "Could not connect. Check your internet connection.".to_string()
+    } else {
+        "Network request failed.".to_string()
+    }
+}
+
+fn load_disk_catalog_cache(app_data_dir: &std::path::Path) -> Option<CatalogManifest> {
+    let path = app_data_dir.join("catalog-cache.json");
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str::<CatalogManifest>(&raw).ok()
+}
+
+fn save_disk_catalog_cache(app_data_dir: &std::path::Path, manifest: &CatalogManifest) {
+    let path = app_data_dir.join("catalog-cache.json");
+    if let Ok(json) = serde_json::to_string(manifest) {
+        let _ = fs::write(path, json);
+    }
 }
 
 pub fn validate_catalog_book(book: &CatalogBook) -> Result<(), String> {
@@ -298,7 +321,10 @@ pub(crate) async fn fetch_catalog_from_urls(
         }
     }
 
-    let client = build_http_client()?;
+    let client = match state.http_client.clone() {
+        Some(c) => c,
+        None => build_http_client()?,
+    };
     let mut errors = Vec::new();
 
     for candidate in urls {
@@ -309,18 +335,36 @@ pub(crate) async fn fetch_catalog_from_urls(
                     .lock()
                     .map_err(|_| "Failed to lock catalog cache.".to_string())?;
                 *cache = Some((cache_key.to_string(), Instant::now(), manifest.clone()));
+                if cache_key == "__default__" {
+                    save_disk_catalog_cache(&state.app_data_dir, &manifest);
+                }
                 return Ok(manifest);
             }
             Err(err) => {
-                errors.push(format!("{candidate}: {err}"));
+                errors.push(err);
             }
         }
     }
 
-    Err(format!(
-        "Unable to fetch classics catalog ({}).",
-        errors.join("; ")
-    ))
+    // Fall back to stale in-memory or disk cache when offline.
+    if let Ok(cache) = state.catalog_cache.lock() {
+        if let Some((cached_key, _, manifest)) = cache.as_ref() {
+            if cached_key == cache_key {
+                return Ok(manifest.clone());
+            }
+        }
+    }
+    if cache_key == "__default__" {
+        if let Some(manifest) = load_disk_catalog_cache(&state.app_data_dir) {
+            return Ok(manifest);
+        }
+    }
+
+    Err(errors
+        .into_iter()
+        .next()
+        .map(|msg| format!("Unable to load the classics catalog. {msg}"))
+        .unwrap_or_else(|| "Unable to load the classics catalog. Check your internet connection.".to_string()))
 }
 
 async fn fetch_single_manifest(client: &Client, raw_url: &str) -> Result<CatalogManifest, String> {
@@ -329,9 +373,10 @@ async fn fetch_single_manifest(client: &Client, raw_url: &str) -> Result<Catalog
 
     let mut response = client
         .get(url)
+        .timeout(Duration::from_secs(8))
         .send()
         .await
-        .map_err(|e| format!("Network request failed: {e}"))?;
+        .map_err(|e| format_catalog_network_error(&e))?;
 
     if !response.status().is_success() {
         return Err(format!("HTTP status {}", response.status()));
@@ -472,12 +517,16 @@ pub(crate) async fn download_and_import_catalog_book(
     let tmp_path = extracted_dir.join(format!(".tmp-catalog-{book_id}-{nanos}-{seq}.epub"));
     let mut temp_guard = TempFileGuard::new(tmp_path.clone());
 
-    let client = build_http_client()?;
+    let client = match state.http_client.clone() {
+        Some(c) => c,
+        None => build_http_client()?,
+    };
     let mut response = client
         .get(epub_url)
+        .timeout(Duration::from_secs(90))
         .send()
         .await
-        .map_err(|e| format!("Failed to download '{}': {e}", book.title))?;
+        .map_err(|e| format!("Failed to download '{}': {}", book.title, format_catalog_network_error(&e)))?;
 
     if !response.status().is_success() {
         return Err(format!(
@@ -600,6 +649,7 @@ mod tests {
             parsed_cache: Arc::new(Mutex::new(HashMap::new())),
             catalog_cache: Arc::new(Mutex::new(None)),
             in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
+            http_client: None,
         };
         (base, state)
     }

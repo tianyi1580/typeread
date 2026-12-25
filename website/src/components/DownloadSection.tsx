@@ -7,13 +7,9 @@ import { AppleIcon, WindowsIcon } from "./Icons";
 
 interface DownloadSectionProps {
   release: ReleaseAssetInfo;
-  onTriggerWindowsDownload: () => void;
 }
 
-export function DownloadSection({
-  release,
-  onTriggerWindowsDownload,
-}: DownloadSectionProps) {
+export function DownloadSection({ release }: DownloadSectionProps) {
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [copiedUpgrade, setCopiedUpgrade] = useState(false);
   const [showMacDmg, setShowMacDmg] = useState(false);
@@ -63,7 +59,7 @@ export function DownloadSection({
                   </div>
                   <div>
                     <h3 className="font-serif text-xl font-medium text-ink">macOS</h3>
-                    <p className="text-xs text-ink-muted">Apple Silicon &amp; Intel</p>
+                    <p className="text-xs text-ink-muted">macOS 13+ · Apple Silicon &amp; Intel</p>
                   </div>
                 </div>
                 <span className="font-mono text-xs text-ink-muted">v{release.version}</span>
@@ -231,7 +227,7 @@ export function DownloadSection({
                   </div>
                   <div>
                     <h3 className="font-serif text-xl font-medium text-ink">Windows</h3>
-                    <p className="text-xs text-ink-muted">Windows 10 &amp; 11 (x64)</p>
+                    <p className="text-xs text-ink-muted">Windows 10+ (x64)</p>
                   </div>
                 </div>
                 <span
@@ -258,7 +254,6 @@ export function DownloadSection({
                       ? undefined
                       : "noreferrer"
                   }
-                  onClick={onTriggerWindowsDownload}
                   className="flex w-full items-center justify-center gap-2.5 rounded-full bg-accent px-6 py-3 text-sm font-medium text-accent-fg shadow-md transition-transform hover:opacity-90 active:scale-[0.99]"
                 >
                   <Download className="h-4 w-4" />

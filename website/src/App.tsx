@@ -42,11 +42,6 @@ export default function App() {
     setDrawerOpen(true);
   }, [platform]);
 
-  const handleTriggerWindowsDownload = useCallback(() => {
-    setDrawerPlatform("windows");
-    setDrawerOpen(true);
-  }, []);
-
   return (
     <MotionConfig reducedMotion="user">
       <div className="relative min-h-screen bg-desk text-ink transition-colors duration-500">
@@ -78,10 +73,7 @@ export default function App() {
               activeTheme={activeTheme}
               onSelectTheme={setActiveTheme}
             />
-            <DownloadSection
-              release={release}
-              onTriggerWindowsDownload={handleTriggerWindowsDownload}
-            />
+            <DownloadSection release={release} />
             <FaqSection />
           </main>
 

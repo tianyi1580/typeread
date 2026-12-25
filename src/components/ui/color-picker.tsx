@@ -376,6 +376,7 @@ export function ColorPicker({
         <div className="relative flex-1">
           <input
             type="text"
+            aria-label={`${label} hex value`}
             value={localState.hex}
             disabled={disabled}
             onKeyDown={stopProp}
@@ -388,6 +389,7 @@ export function ColorPicker({
           {typeof window !== "undefined" && window.EyeDropper && !disabled && (
             <button
               type="button"
+              aria-label="Pick color from screen"
               onClick={handleEyeDropper}
               className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-[var(--text-muted)] hover:text-[var(--text)] transition"
               title="Eye Dropper"
@@ -476,6 +478,7 @@ export function ColorPicker({
                       <span className="text-[10px] uppercase tracking-widest text-[var(--text-muted)]">Hex</span>
                       <input
                         type="text"
+                        aria-label={`${label} popover hex value`}
                         value={localState.hex}
                         onKeyDown={stopProp}
                         onChange={(e) => handleHexChange(e.target.value)}

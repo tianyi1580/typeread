@@ -35,25 +35,25 @@ export const demoSettings: AppSettings = {
 
 const demoText = `Chapter One
 
-TypeRead exists to turn passive reading into measurable, repeatable practice. The point is not to gamify every keystroke. The point is to make long-form text usable again for deliberate work.
+When I wrote the following pages, or rather the bulk of them, I lived alone, in the woods, a mile from any neighbor, in a house which I had built myself, on the shore of Walden Pond, in Concord, Massachusetts, and earned my living by the labor of my hands only. I lived there two years and two months. At present I am a sojourner in civilized life again.
 
-You import a real book. You choose a chapter. You either read it cleanly or type through it with loose anchors that let you recover from mistakes without stopping cold. That matters because friction ruins consistency.
+I went to the woods because I wished to live deliberately, to front only the essential facts of life, and see if I could not learn what it had to teach, and not, when I came to die, discover that I had not lived.
 
 Chapter Two
 
-Accuracy is important, but fake accuracy is worthless. If the user skips words, those skips should not pollute the session metrics. If the user vanishes for thirty seconds, the stale tail of that session should be discarded instead of flattering them with bad data.
+Morning is when I am awake and there is a dawn in me. Moral reform is the effort to throw off sleep. To be awake is to be alive. I have never yet met a man who was quite awake. How could I have looked him in the face?
 
 Chapter Three
 
-Themes, typography, chapter chunking, and progress persistence are not decorative details. They determine whether the application feels stable enough to live in every day.`;
+In the midst of this chopping sea of civilized life, such are the clouds and storms and quicksands and thousand-and-one items to be allowed for, that a man has to live, if he would not founder and go to the bottom and not make his port at all, by dead reckoning, and he must be a great calculator indeed who succeeds.`;
 
 const chapterRanges = demoText.split(/\n\n(?=Chapter )/);
 
 export const demoBook: ParsedBook = {
   id: 1,
-  title: "TypeRead Spec Demo",
-  author: "Local Preview",
-  path: "/demo/sample.md",
+  title: "Walden (Excerpt)",
+  author: "Henry David Thoreau",
+  path: "/demo/walden-excerpt.md",
   format: "md",
   coverPath: null,
   currentIndex: 0,
@@ -103,7 +103,7 @@ export const demoAnalytics: AnalyticsSummary = {
     {
       id: 1,
       bookId: 1,
-      title: "TypeRead Spec Demo",
+      title: "Walden (Excerpt)",
       source: "book",
       startTime: "2026-04-24T13:15:00.000Z",
       endTime: "2026-04-24T13:42:00.000Z",
@@ -119,7 +119,7 @@ export const demoAnalytics: AnalyticsSummary = {
     {
       id: 2,
       bookId: 1,
-      title: "TypeRead Spec Demo",
+      title: "Walden (Excerpt)",
       source: "book",
       startTime: "2026-04-23T20:04:00.000Z",
       endTime: "2026-04-23T20:26:00.000Z",
@@ -135,7 +135,7 @@ export const demoAnalytics: AnalyticsSummary = {
     {
       id: 3,
       bookId: 1,
-      title: "TypeRead Spec Demo",
+      title: "Walden (Excerpt)",
       source: "book",
       startTime: "2026-04-22T17:20:00.000Z",
       endTime: "2026-04-22T17:40:00.000Z",
@@ -151,7 +151,7 @@ export const demoAnalytics: AnalyticsSummary = {
     {
       id: 4,
       bookId: 1,
-      title: "TypeRead Spec Demo",
+      title: "Walden (Excerpt)",
       source: "book",
       startTime: "2026-04-21T11:00:00.000Z",
       endTime: "2026-04-21T11:23:00.000Z",
@@ -167,7 +167,7 @@ export const demoAnalytics: AnalyticsSummary = {
     {
       id: 5,
       bookId: 1,
-      title: "TypeRead Spec Demo",
+      title: "Walden (Excerpt)",
       source: "book",
       startTime: "2026-04-20T09:28:00.000Z",
       endTime: "2026-04-20T09:47:00.000Z",

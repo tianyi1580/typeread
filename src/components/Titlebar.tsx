@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../lib/tauri";
 import { cn } from "../lib/utils";
@@ -9,7 +10,7 @@ function getDesktopWindow() {
   return api.isDesktop() ? getCurrentWindow() : null;
 }
 
-export function Titlebar() {
+export const Titlebar = memo(function Titlebar() {
   const theme = useAppStore((state) => state.settings.theme);
   const isFrostedGlass = theme === "frosted-glass";
 
@@ -52,42 +53,9 @@ export function Titlebar() {
           "cursor-default group"
         )}
       >
-        {/* Left side: Controls Area */}
-        <div className="relative z-10 flex h-full items-center no-drag">
-          {!isMac ? (
-            <div className="flex items-center gap-0.5">
-              <button
-                type="button"
-                aria-label="Close window"
-                onClick={handleClose}
-                className="group/btn inline-flex items-center justify-center rounded-full p-1.5 transition-transform active:scale-90"
-                title="Close"
-              >
-                <span className="h-3 w-3 rounded-full bg-[#ed8796] transition group-hover/btn:brightness-110" />
-              </button>
-              <button
-                type="button"
-                aria-label="Minimize window"
-                onClick={handleMinimize}
-                className="group/btn inline-flex items-center justify-center rounded-full p-1.5 transition-transform active:scale-90"
-                title="Minimize"
-              >
-                <span className="h-3 w-3 rounded-full bg-[#eed49f] transition group-hover/btn:brightness-110" />
-              </button>
-              <button
-                type="button"
-                aria-label="Maximize window"
-                onClick={handleMaximize}
-                className="group/btn inline-flex items-center justify-center rounded-full p-1.5 transition-transform active:scale-90"
-                title="Maximize"
-              >
-                <span className="h-3 w-3 rounded-full bg-[#a6da95] transition group-hover/btn:brightness-110" />
-              </button>
-            </div>
-          ) : (
-            /* Spacer for macOS traffic lights */
-            <div className="w-[88px]" />
-          )}
+        {/* Left side: macOS traffic lights spacer */}
+        <div className="relative z-10 flex h-full w-[120px] items-center no-drag">
+          {isMac && <div className="w-[88px]" />}
         </div>
 
         {/* App Title - Now also a drag target */}
@@ -100,9 +68,47 @@ export function Titlebar() {
           </span>
         </div>
 
-        {/* Right side spacer to balance layout */}
-        <div data-tauri-drag-region className="w-[88px] h-full flex items-center justify-end" />
+        {/* Right side: Windows/Linux caption controls */}
+        <div data-tauri-drag-region className="w-[120px] h-full flex items-center justify-end">
+          {!isMac && (
+            <div className="flex h-full items-center -mr-4 no-drag">
+              <button
+                type="button"
+                aria-label="Minimize window"
+                onClick={handleMinimize}
+                className="keep-round inline-flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
+                title="Minimize"
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                  <path d="M1 5H9" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                aria-label="Maximize window"
+                onClick={handleMaximize}
+                className="keep-round inline-flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
+                title="Maximize"
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                  <rect x="1.5" y="1.5" width="7" height="7" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                aria-label="Close window"
+                onClick={handleClose}
+                className="keep-round inline-flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-[#e81123] hover:text-white"
+                title="Close"
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                  <path d="M1.5 1.5L8.5 8.5M8.5 1.5L1.5 8.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+                </svg>
+              </button>
+            </div>
+          )}
+        </div>
       </header>
     </>
   );
-}
+});

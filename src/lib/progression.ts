@@ -14,7 +14,7 @@ export const LEVEL_REWARDS = [
   { level: 10, label: "Dracula and Rosewood themes unlocked" },
   { level: 10, label: "Custom error colors unlocked" },
   { level: 15, label: "Nord and Mocha Blush themes unlocked" },
-  { level: 15, label: "Premium typography unlocked" },
+  { level: 15, label: "Fira Code font unlocked" },
 ] as const;
 
 /**

@@ -716,7 +716,6 @@ textarea {
   border-radius: 99px;
   width: 4px !important;
   animation: liquid-bead-shimmer 2.5s ease-in-out infinite !important;
-  backdrop-filter: blur(2px);
   border: 0.5px solid rgba(255, 255, 255, 0.1);
 }
 
@@ -743,21 +742,22 @@ textarea {
 .caret-silk-glint::after {
   content: "";
   position: absolute;
-  top: -20px;
+  top: 0;
   left: 0;
   width: 100%;
   height: 15px;
   background: linear-gradient(to bottom, transparent, rgba(255, 255, 255, 0.95), transparent);
   animation: silk-glint-slide 2.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   border-radius: 99px;
+  will-change: transform;
 }
 
 @keyframes silk-glint-slide {
   0%, 15% {
-    top: -20px;
+    transform: translate3d(0, -20px, 0);
   }
   85%, 100% {
-    top: 100%;
+    transform: translate3d(0, 32px, 0);
   }
 }
 
@@ -801,7 +801,7 @@ textarea {
 .caret-frost-trail::after {
   content: "";
   position: absolute;
-  top: -20px;
+  top: 0;
   left: 0;
   width: 100%;
   height: 20px;
@@ -814,15 +814,15 @@ textarea {
   );
   animation: frost-shimmer-slide 2.8s cubic-bezier(0.25, 1, 0.5, 1) infinite;
   border-radius: 99px;
-  will-change: top;
+  will-change: transform;
 }
 
 @keyframes frost-shimmer-slide {
   0%, 20% {
-    top: -25px;
+    transform: translate3d(0, -25px, 0);
   }
   80%, 100% {
-    top: 105%;
+    transform: translate3d(0, 34px, 0);
   }
 }
 
@@ -868,6 +868,22 @@ html[data-effects="off"] .satin-wisp {
   animation: none !important;
 }
 
+html[data-window-focused="false"] .caret-cosmic-pulse,
+html[data-window-focused="false"] .caret-liquid-bead,
+html[data-window-focused="false"] .caret-silk-glint::after,
+html[data-window-focused="false"] .caret-frost-trail::after,
+html[data-window-focused="false"] .nebula-blob,
+html[data-window-focused="false"] .satin-wisp,
+html[data-window-focused="false"] .cafe-scene *,
+html[data-window-focused="false"] .pond-scene * {
+  animation-play-state: paused !important;
+}
+
+.scroll-read-block {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+
 /* Pixel-art theme family (Pixel Cat Café, Pixel Lily Pond, …).
    Theme scope includes body portals (dialogs, tooltips and transient notices).
    Keep the original boxes and overflow so menus, focus rings and reader
@@ -896,7 +912,7 @@ html[data-effects="off"] .satin-wisp {
   --pixel-focus: #c8f59d;
   --pixel-scroll-thumb: #4b89a8;
 }
-:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) :is([class*="rounded"], button, input, textarea, select) {
+:is([data-theme="cat-cafe"], [data-theme="lily-pond"]) :is([class*="rounded"], button, input, textarea, select):not(.keep-round) {
   border-radius: 0;
 }
 :is([data-theme="cat-cafe"], [data-theme="lily-pond"]) [class*="backdrop-blur"] {

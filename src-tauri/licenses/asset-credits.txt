@@ -1,10 +1,12 @@
 TypeRead asset credits
 
-Tianyi Ma confirmed authorship of the cat-café artwork, application icon,
-starter-book covers and practice word banks on December 11, 2026.
+Tianyi Ma confirmed authorship of the cat-café artwork, lily-pond artwork
+(public/lily-pond/), paper-grain texture (public/paper-grain.png), application
+icon, starter-book covers and practice word banks.
 
 The separate word list used to reconstruct words during PDF import matches
 the macOS web2 dictionary. Its upstream documentation is in web2-README.txt.
 
 Keyboard recording credits and licenses are in keyboard-sounds/. Font
-notices are in frontend.txt, OpenDyslexic/ and OpenDyslexicMono/.
+notices are in frontend.txt, AtkinsonHyperlegibleMono/OFL.txt, OpenDyslexic/
+and OpenDyslexicMono/.

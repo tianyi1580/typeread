@@ -13,7 +13,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Where is my data stored?",
-    a: "On your machine. Your books, typing history, and stats stay local. The only network request happens if you browse or download from the classics catalog.",
+    a: "On your machine. Your books, progress, analytics, and settings live in a portable local SQLite database—no account or cloud sync. 4 classics are bundled offline; the only network request happens if you browse or download from the remaining 96 catalog books.",
   },
 ];
 

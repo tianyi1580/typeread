@@ -152,18 +152,29 @@ export function bookPayload(
   analytics: AnalyticsSummary | null,
   coverUrl: string | null = null,
 ): BookSharePayload {
-  const sessions = (analytics?.sessionPoints ?? []).filter(
-    (s) => s.bookId === book.id && s.source !== "type-test",
-  );
   let words = 0;
   let seconds = 0;
-  let weightedWpm = 0;
-  for (const s of sessions) {
-    words += finite(s.wordsTyped);
-    seconds += finite(s.durationSeconds);
-    weightedWpm += finite(s.wpm) * finite(s.durationSeconds);
+  let sessionCount = 0;
+  let avgWpm = finite(book.averageWpm);
+
+  if (typeof book.typedWords === "number" && book.typedWords > 0) {
+    words = finite(book.typedWords);
+    seconds = finite(book.typedSeconds);
+    sessionCount = finite(book.sessionCount);
+  } else {
+    const sessions = (analytics?.sessionPoints ?? []).filter(
+      (s) => s.bookId === book.id && s.source !== "type-test",
+    );
+    let weightedWpm = 0;
+    for (const s of sessions) {
+      words += finite(s.wordsTyped);
+      seconds += finite(s.durationSeconds);
+      weightedWpm += finite(s.wpm) * finite(s.durationSeconds);
+    }
+    sessionCount = sessions.length;
+    avgWpm = seconds > 0 ? weightedWpm / seconds : finite(book.averageWpm);
   }
-  const avgWpm = seconds > 0 ? weightedWpm / seconds : finite(book.averageWpm);
+
   if (words === 0 && book.totalChars > 0) {
     // Fall back to an estimate (5 chars per word) when history was cleared.
     words = Math.round(book.totalChars / 5);
@@ -175,7 +186,7 @@ export function bookPayload(
     words,
     avgWpm,
     totalSeconds: seconds,
-    sessions: sessions.length,
+    sessions: sessionCount,
     coverUrl,
     date: new Date().toISOString(),
   };
@@ -231,14 +242,16 @@ export function passportPayload(
   layout: KeyboardLayoutDefinition | null,
 ): PassportSharePayload {
   const counted = (analytics?.sessionPoints ?? []).filter((s) => finite(s.wordsTyped) >= MIN_COUNTED_WORDS);
-  const bestWpm = counted.reduce((best, s) => Math.max(best, finite(s.wpm)), 0);
+  const countedBest = counted.reduce((best, s) => Math.max(best, finite(s.wpm)), 0);
+  const bestWpm =
+    typeof analytics?.bestWpm === "number" ? Math.max(finite(analytics.bestWpm), countedBest) : countedBest;
   const profile = analytics?.profile;
   return {
     kind: "passport",
     username: settings.username?.trim() ?? "",
     bio: settings.profileBio?.trim() ?? "",
     level: profile?.level ?? 1,
-    title: profile?.title ?? "Novice",
+    title: profile?.title ?? "Initiate",
     streakDays: profile?.streakDays ?? 0,
     totalWords: finite(analytics?.totalWordsTyped),
     avgWpm: finite(analytics?.averageWpm),
@@ -272,7 +285,7 @@ export function shareText(payload: ShareCardPayload, opts: Pick<ShareOptions, "h
         return `${outcome} the ${payload.versus.botWpm} WPM pace bot with ${stats}${suffix}`;
       }
       if (payload.source === "type-test") {
-        return `Typing test: ${stats}${suffix}`;
+        return `Practice session: ${stats}${suffix}`;
       }
       const title = !opts.hideTitle && payload.title ? ` "${payload.title}"` : " a book";
       return `Typed${title} at ${stats} (${payload.words.toLocaleString("en-US")} words)${suffix}`;

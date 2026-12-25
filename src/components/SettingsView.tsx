@@ -325,7 +325,7 @@ export function SettingsView({
                   <div>
                     <p className="text-sm font-semibold text-[var(--text)]">Visual & Particle Effects</p>
                     <p className="mt-1 text-xs text-[var(--text-muted)]">
-                      Controls animated theme backdrops, lightning, keystroke particle trails, and confetti. Automatically turns off when macOS Reduce Motion is enabled.
+                      Controls animated theme backdrops, lightning, keystroke particle trails, and confetti. Automatically turns off when system Reduced Motion is enabled.
                     </p>
                   </div>
                   <div role="group" aria-label="Visual & Particle Effects" className="inline-flex shrink-0 flex-wrap gap-0.5 self-start rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-1 sm:self-center">
@@ -441,7 +441,7 @@ export function SettingsView({
             <div className="liquid-glass-soft space-y-6 rounded-[28px] p-6 sm:p-7">
               <ToggleRow
                 label="Focus Mode (Auto-Hide Reader HUD)"
-                description="Gently fades the top and side navigation bars once you start typing, bringing them back whenever you move the mouse or press Esc."
+                description="Gently fades the top and side navigation bars once you start typing, bringing them back whenever you move the mouse or pause."
                 checked={settings.focusMode}
                 onChange={(checked) => onChange({ ...settings, focusMode: checked })}
               />
@@ -482,7 +482,7 @@ export function SettingsView({
                     value={settings.customKeyboardLayout || ""}
                     onChange={(event) => onChange({ ...settings, customKeyboardLayout: event.target.value })}
                     rows={4}
-                    placeholder={"1234567890-=\nqwertyuiop[]\\\nasdfghjkl;'\nzxcvbnm,./"}
+                    placeholder={"`1234567890-=\nqwertyuiop[]\\\nasdfghjkl;'\nzxcvbnm,./"}
                     className="w-full rounded-2xl border border-[var(--border)] bg-[var(--panel-soft)] px-4 py-3 font-mono text-sm outline-none transition focus:border-[var(--accent)]"
                   />
                 </label>

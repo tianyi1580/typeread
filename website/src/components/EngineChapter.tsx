@@ -7,6 +7,7 @@ import {
   useSpring,
 } from "framer-motion";
 import { BookOpen, Ghost, Keyboard } from "lucide-react";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { AsciiArtwork } from "./AsciiArtwork";
 
 const BEATS = [
@@ -25,8 +26,8 @@ const BEATS = [
     badge: "Read & Type modes",
     meta: "Dual bookmarks",
     title: "Switch between typing and reading.",
-    body: "Don't feel like typing? Flip to Read mode with book serif typography or a 2-page spread. Your reading spot and typing spot stay saved separately.",
-    highlights: ["2-page book spread", "Independent bookmarks"],
+    body: "Don't feel like typing? Flip to Read mode with book serif typography, a 2-page spread, Infinite Scroll, or Focus Mode. Press Cmd/Ctrl + K anytime for the Command Palette—your reading and typing spots stay saved separately.",
+    highlights: ["2-page & Infinite Scroll", "Focus Mode", "Cmd/Ctrl + K"],
   },
   {
     id: "versus",
@@ -40,14 +41,14 @@ const BEATS = [
 ] as const;
 
 const FORGIVING_TEXT =
-  "“Whenever you feel like crticizing any one”—he told me—“just remember that all the people in this world haven’t had the advantages.”";
-const TYPO_START = FORGIVING_TEXT.indexOf("crticizing");
-const TYPO_END = TYPO_START + "crticizing".length;
+  "“Peculiar—that is the very word,” said Holmes. “It is not an Englsh paper at all. Hold it up to the light.”";
 const DASH_INDEX = FORGIVING_TEXT.indexOf("—");
-const SKIP_WORD_START = FORGIVING_TEXT.indexOf("advantages");
+const TYPO_START = FORGIVING_TEXT.indexOf("Englsh");
+const TYPO_END = TYPO_START + "Englsh".length;
+const SKIP_WORD_START = FORGIVING_TEXT.indexOf("light");
 
 const VERSUS_TEXT =
-  "Whenever you feel like criticizing any one, he told me, just remember that all the people in this world haven't had the advantages that you've had.";
+  "Whenever you feel like criticizing anyone, he told me, just remember that all the people in this world haven’t had the advantages that you’ve had.";
 
 function ForgivingDemo({
   active,
@@ -82,9 +83,9 @@ function ForgivingDemo({
     return () => window.clearInterval(timer);
   }, [active, prefersReducedMotion]);
 
-  const quoteActive = cursor >= 1 && cursor < TYPO_START;
-  const typoActive = cursor >= TYPO_START && cursor < DASH_INDEX;
-  const dashActive = cursor >= DASH_INDEX && cursor < SKIP_WORD_START;
+  const quoteActive = cursor >= 1 && cursor < DASH_INDEX;
+  const dashActive = cursor >= DASH_INDEX && cursor < TYPO_START;
+  const typoActive = cursor >= TYPO_START && cursor < SKIP_WORD_START;
   const skipActive = cursor >= SKIP_WORD_START;
 
   return (
@@ -202,13 +203,12 @@ function ModesDemo({ prefersReducedMotion }: { prefersReducedMotion: boolean }) 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           className="inline-flex items-center gap-1 rounded-full border border-rule bg-desk/55 p-1 font-mono text-[11px]"
-          role="tablist"
+          role="group"
           aria-label="Preview reading or typing mode"
         >
           <button
             type="button"
-            role="tab"
-            aria-selected={viewMode === "read"}
+            aria-pressed={viewMode === "read"}
             onClick={() => setViewMode("read")}
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 transition-colors ${
               viewMode === "read"
@@ -221,8 +221,7 @@ function ModesDemo({ prefersReducedMotion }: { prefersReducedMotion: boolean }) 
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={viewMode === "type"}
+            aria-pressed={viewMode === "type"}
             onClick={() => setViewMode("type")}
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 transition-colors ${
               viewMode === "type"
@@ -253,13 +252,13 @@ function ModesDemo({ prefersReducedMotion }: { prefersReducedMotion: boolean }) 
           >
             <div className="book-gutter-left border-b border-rule p-4 sm:border-b-0 sm:border-r sm:p-4">
               <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
-                Chapter IV
+                Chapter I
               </div>
               <p className="mt-1.5 font-serif text-[14.5px] leading-[1.68] text-ink">
-                “Whenever you feel like criticizing any one,” he told me, “just remember that all
+                “Whenever you feel like criticizing anyone,” he told me, “just remember that all
                 the people in this world…”
               </p>
-              <div className="mt-2.5 font-mono text-[10px] text-ink-muted">42</div>
+              <div className="mt-2.5 font-mono text-[10px] text-ink-muted">1</div>
             </div>
             <div className="book-gutter-right p-4 sm:p-4">
               <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted">
@@ -267,9 +266,9 @@ function ModesDemo({ prefersReducedMotion }: { prefersReducedMotion: boolean }) 
               </div>
               <p className="mt-1.5 font-serif text-[14.5px] leading-[1.68] text-ink">
                 “…haven’t had the advantages that you’ve had.” He didn’t say any more, but we’ve
-                always been unusually communicative.
+                always been unusually communicative in a reserved way.
               </p>
-              <div className="mt-2.5 text-right font-mono text-[10px] text-ink-muted">43</div>
+              <div className="mt-2.5 text-right font-mono text-[10px] text-ink-muted">2</div>
             </div>
           </motion.div>
         ) : (
@@ -316,7 +315,7 @@ function ModesDemo({ prefersReducedMotion }: { prefersReducedMotion: boolean }) 
               <span className="h-1.5 w-1.5 rounded-full bg-accent" />
             )}
           </div>
-          <div className="mt-1 font-semibold text-ink">Ch. IV · Page 42</div>
+          <div className="mt-1 font-semibold text-ink">Ch. I · Page 1</div>
         </button>
 
         <button
@@ -406,7 +405,7 @@ function VersusDemo({
 
         <div
           className="inline-flex items-center gap-1 rounded-full border border-rule bg-desk/55 p-1 font-mono text-[11px]"
-          role="tablist"
+          role="group"
           aria-label="Ghost speed preset"
         >
           {PACE_OPTIONS.map((wpm) => {
@@ -415,8 +414,7 @@ function VersusDemo({
               <button
                 key={wpm}
                 type="button"
-                role="tab"
-                aria-selected={selected}
+                aria-pressed={selected}
                 onClick={() => {
                   setGhostWpm(wpm);
                   setRaceState({ user: 18, ghost: 18 });
@@ -507,13 +505,41 @@ function VersusDemo({
 }
 
 export function EngineChapter() {
+  const sectionRef = useRef<HTMLElement | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
   const beatRefs = useRef<(HTMLDivElement | null)[]>([]);
   const activeBeatRef = useRef(0);
   const scrollLockUntilRef = useRef(0);
 
   const prefersReducedMotion = useReducedMotion() ?? false;
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [activeBeat, setActiveBeat] = useState(0);
+  const [sectionInView, setSectionInView] = useState(false);
+  const [pageVisible, setPageVisible] = useState(
+    typeof document === "undefined" ? true : !document.hidden,
+  );
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setSectionInView(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      ([entry]) => setSectionInView(Boolean(entry?.isIntersecting)),
+      { rootMargin: "120px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const onVisibilityChange = () => setPageVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
+
+  const animationsRunning = sectionInView && pageVisible;
 
   useEffect(() => {
     activeBeatRef.current = activeBeat;
@@ -614,7 +640,7 @@ export function EngineChapter() {
   const current = BEATS[activeBeat];
 
   return (
-    <section id="engine" className="relative border-t border-rule py-24 sm:py-32">
+    <section ref={sectionRef} id="engine" className="relative border-t border-rule py-24 sm:py-32">
       <div className="mx-auto max-w-6xl px-5 sm:px-8">
         <div className="grid grid-cols-1 items-start gap-12 lg:grid-cols-12 lg:gap-16">
           {/* Left Scrolling Narrative Triplet */}
@@ -662,7 +688,7 @@ export function EngineChapter() {
                       type="button"
                       onClick={() => handleSelectBeat(idx)}
                       aria-current={isActive ? "step" : undefined}
-                      className={`group block w-full text-left transition-opacity duration-300 focus:outline-none ${
+                      className={`group block w-full rounded-xl text-left transition-opacity duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-4 focus-visible:ring-offset-desk ${
                         isActive
                           ? "opacity-100"
                           : "opacity-100 lg:opacity-30 lg:hover:opacity-65"
@@ -688,148 +714,151 @@ export function EngineChapter() {
                       </div>
                     </button>
 
-                    {/* Mobile / Tablet Inline Interactive Stage */}
-                    <div className="mt-6 lg:hidden">
-                      <div className="book-leaf-stack relative overflow-hidden rounded-[22px] border border-rule bg-leaf p-6 backdrop-blur-xl transition-colors duration-500">
-                        <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3.5 font-mono text-xs">
-                          <span className="rounded-full bg-accent px-3 py-1 font-medium text-accent-fg">
-                            {beat.badge}
-                          </span>
-                          <span className="text-ink-muted">{beat.meta}</span>
+                    {/* Mobile / Tablet Inline Interactive Stage — only mounted below lg */}
+                    {!isDesktop && (
+                      <div className="mt-6 lg:hidden">
+                        <div className="book-leaf-stack relative overflow-hidden rounded-[22px] border border-rule bg-leaf p-6 backdrop-blur-xl transition-colors duration-500">
+                          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3.5 font-mono text-xs">
+                            <span className="rounded-full bg-accent px-3 py-1 font-medium text-accent-fg">
+                              {beat.badge}
+                            </span>
+                            <span className="text-ink-muted">{beat.meta}</span>
+                          </div>
+                          {idx === 0 && (
+                            <ForgivingDemo
+                              active={animationsRunning}
+                              prefersReducedMotion={prefersReducedMotion}
+                            />
+                          )}
+                          {idx === 1 && (
+                            <ModesDemo prefersReducedMotion={prefersReducedMotion} />
+                          )}
+                          {idx === 2 && (
+                            <VersusDemo
+                              active={animationsRunning}
+                              prefersReducedMotion={prefersReducedMotion}
+                            />
+                          )}
                         </div>
-                        {idx === 0 && (
-                          <ForgivingDemo
-                            active
-                            prefersReducedMotion={prefersReducedMotion}
-                          />
-                        )}
-                        {idx === 1 && (
-                          <ModesDemo prefersReducedMotion={prefersReducedMotion} />
-                        )}
-                        {idx === 2 && (
-                          <VersusDemo
-                            active
-                            prefersReducedMotion={prefersReducedMotion}
-                          />
-                        )}
                       </div>
-                    </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           </div>
 
-          {/* Right Sticky Morphing Book Leaf (Desktop) */}
-          <div className="hidden lg:sticky lg:top-[max(5.5rem,calc(48vh-280px))] lg:col-span-7 lg:block">
-            <div className="book-leaf-stack relative flex w-full flex-col justify-between overflow-hidden rounded-[22px] border border-rule bg-leaf p-7 backdrop-blur-xl transition-colors duration-500 lg:h-[560px] xl:p-8">
-              {/* Leaf Header with Single-Row Clickable Triplet Tabs */}
-              <div className="flex items-center justify-between gap-3 border-b border-rule pb-4 font-mono text-xs">
-                <div className="flex items-center gap-1" role="tablist" aria-label="Engine features">
-                  {BEATS.map((b, idx) => {
-                    const selected = idx === activeBeat;
-                    return (
+          {/* Right Sticky Morphing Book Leaf — only mounted at lg+ */}
+          {isDesktop && (
+            <div className="hidden lg:sticky lg:top-[max(5.5rem,calc(48vh-280px))] lg:col-span-7 lg:block">
+              <div className="book-leaf-stack relative flex w-full flex-col justify-between overflow-hidden rounded-[22px] border border-rule bg-leaf p-7 backdrop-blur-xl transition-colors duration-500 lg:h-[560px] xl:p-8">
+                {/* Leaf Header with Single-Row Clickable Triplet Buttons */}
+                <div className="flex items-center justify-between gap-3 border-b border-rule pb-4 font-mono text-xs">
+                  <div className="flex items-center gap-1" role="group" aria-label="Engine features">
+                    {BEATS.map((b, idx) => {
+                      const selected = idx === activeBeat;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => handleSelectBeat(idx)}
+                          className={`whitespace-nowrap rounded-full px-3 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-leaf ${
+                            selected
+                              ? "bg-accent font-medium text-accent-fg"
+                              : "text-ink-muted hover:bg-desk/60 hover:text-ink"
+                          }`}
+                        >
+                          {b.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <span className="hidden shrink-0 text-[11px] text-ink-muted xl:inline">
+                    {current.meta}
+                  </span>
+                </div>
+
+                {/* Fixed-Height Morphing Stage */}
+                <div className="flex flex-1 flex-col py-6">
+                  <AnimatePresence mode="wait">
+                    {activeBeat === 0 && (
+                      <motion.div
+                        key="beat-forgiving"
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? undefined : { opacity: 0, y: -10 }}
+                        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                        className="flex flex-1 flex-col"
+                      >
+                        <ForgivingDemo
+                          active={animationsRunning && activeBeat === 0}
+                          prefersReducedMotion={prefersReducedMotion}
+                        />
+                      </motion.div>
+                    )}
+
+                    {activeBeat === 1 && (
+                      <motion.div
+                        key="beat-modes"
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? undefined : { opacity: 0, y: -10 }}
+                        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                        className="flex flex-1 flex-col"
+                      >
+                        <ModesDemo prefersReducedMotion={prefersReducedMotion} />
+                      </motion.div>
+                    )}
+
+                    {activeBeat === 2 && (
+                      <motion.div
+                        key="beat-versus"
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? undefined : { opacity: 0, y: -10 }}
+                        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                        className="flex flex-1 flex-col"
+                      >
+                        <VersusDemo
+                          active={animationsRunning && activeBeat === 2}
+                          prefersReducedMotion={prefersReducedMotion}
+                        />
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                {/* Leaf Footer with Step Pills & Living ASCII Typewriter Carriage */}
+                <div className="flex items-end justify-between gap-4 border-t border-rule pt-4">
+                  <div className="flex items-center gap-2">
+                    {BEATS.map((b, idx) => (
                       <button
                         key={b.id}
                         type="button"
-                        role="tab"
-                        aria-selected={selected}
                         onClick={() => handleSelectBeat(idx)}
-                        className={`whitespace-nowrap rounded-full px-3 py-1 transition-colors ${
-                          selected
-                            ? "bg-accent font-medium text-accent-fg"
-                            : "text-ink-muted hover:bg-desk/60 hover:text-ink"
-                        }`}
-                      >
-                        {b.shortLabel}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <span className="hidden shrink-0 text-[11px] text-ink-muted xl:inline">
-                  {current.meta}
-                </span>
-              </div>
-
-              {/* Fixed-Height Morphing Stage */}
-              <div className="flex flex-1 flex-col py-6">
-                <AnimatePresence mode="wait">
-                  {activeBeat === 0 && (
-                    <motion.div
-                      key="beat-forgiving"
-                      initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={prefersReducedMotion ? undefined : { opacity: 0, y: -10 }}
-                      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                      className="flex flex-1 flex-col"
-                    >
-                      <ForgivingDemo
-                        active={activeBeat === 0}
-                        prefersReducedMotion={prefersReducedMotion}
+                        aria-label={`Jump to ${b.badge}`}
+                        className="h-2 rounded-full transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-leaf"
+                        style={{
+                          width: idx === activeBeat ? 28 : 8,
+                          backgroundColor: "var(--tr-accent)",
+                          opacity: idx === activeBeat ? 1 : 0.25,
+                        }}
                       />
-                    </motion.div>
-                  )}
+                    ))}
+                  </div>
 
-                  {activeBeat === 1 && (
-                    <motion.div
-                      key="beat-modes"
-                      initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={prefersReducedMotion ? undefined : { opacity: 0, y: -10 }}
-                      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                      className="flex flex-1 flex-col"
-                    >
-                      <ModesDemo prefersReducedMotion={prefersReducedMotion} />
-                    </motion.div>
-                  )}
-
-                  {activeBeat === 2 && (
-                    <motion.div
-                      key="beat-versus"
-                      initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={prefersReducedMotion ? undefined : { opacity: 0, y: -10 }}
-                      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                      className="flex flex-1 flex-col"
-                    >
-                      <VersusDemo
-                        active={activeBeat === 2}
-                        prefersReducedMotion={prefersReducedMotion}
-                      />
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-
-              {/* Leaf Footer with Step Pills & Living ASCII Typewriter Carriage */}
-              <div className="flex items-end justify-between gap-4 border-t border-rule pt-4">
-                <div className="flex items-center gap-2">
-                  {BEATS.map((b, idx) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => handleSelectBeat(idx)}
-                      aria-label={`Jump to ${b.badge}`}
-                      className="h-2 rounded-full transition-all duration-300"
-                      style={{
-                        width: idx === activeBeat ? 28 : 8,
-                        backgroundColor: "var(--tr-accent)",
-                        opacity: idx === activeBeat ? 1 : 0.25,
-                      }}
-                    />
-                  ))}
+                  <AsciiArtwork
+                    plate="typewriter-carriage"
+                    revealSpeed={7}
+                    frameIntervalMs={1100}
+                    className="text-[7px] opacity-65 sm:text-[8px]"
+                  />
                 </div>
-
-                <AsciiArtwork
-                  plate="typewriter-carriage"
-                  revealSpeed={7}
-                  frameIntervalMs={1100}
-                  className="text-[7px] opacity-65 sm:text-[8px]"
-                />
               </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </section>

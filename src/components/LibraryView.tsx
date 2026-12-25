@@ -738,6 +738,15 @@ export function LibraryView({
               event.target.value = "";
               return;
             }
+            if (file.size > 10 * 1024 * 1024) {
+              useAppStore.getState().pushToast({
+                variant: "error",
+                title: "Image too large",
+                description: "Please choose a cover image under 10 MB.",
+              });
+              event.target.value = "";
+              return;
+            }
             const reader = new FileReader();
             reader.onload = () => {
               setImageToCrop(reader.result as string);
@@ -833,6 +842,7 @@ function FilterChip({
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={cn(
         "inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition",
@@ -1290,6 +1300,15 @@ function EmptySearchState({
   filter: LibraryFilter;
   onReset: () => void;
 }) {
+  const filterSubtitle =
+    filter === "pinned"
+      ? "Pin a favorite title from its menu to keep it at the top of your library."
+      : filter === "in-progress"
+        ? "Open any book and start reading or typing to see it here."
+        : filter === "completed"
+          ? "Finish reading or typing a book to collect it here."
+          : "Try switching back to All Books.";
+
   return (
     <Card className="flex min-h-[38vh] flex-col items-center justify-center p-10 text-center">
       <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--text-muted)]">No Matches</p>
@@ -1297,9 +1316,7 @@ function EmptySearchState({
         {query ? `Nothing matched “${query}”` : `No ${filter.replace("-", " ")} books yet`}
       </h2>
       <p className="mt-2 text-sm text-[var(--text-muted)]">
-        {query
-          ? "Check your spelling or clear your current search filter."
-          : "Try switching back to All Books or pinning a favorite title."}
+        {query ? "Check your spelling or clear your current search filter." : filterSubtitle}
       </p>
       <Button variant="secondary" onClick={onReset} className="mt-5">
         {query ? "Clear Search" : "Show All Books"}
@@ -1466,6 +1483,26 @@ function CoverManagementModal({
   );
 }
 
+const MAX_COVER_CACHE_SIZE = 250;
+const coverCache = new Map<string, Promise<string>>();
+
+function getCachedBookCover(path: string): Promise<string> {
+  const existing = coverCache.get(path);
+  if (existing) {
+    return existing;
+  }
+  const promise = api.getBookCover(path).catch((err) => {
+    coverCache.delete(path);
+    throw err;
+  });
+  if (coverCache.size >= MAX_COVER_CACHE_SIZE) {
+    const oldest = coverCache.keys().next().value;
+    if (oldest !== undefined) coverCache.delete(oldest);
+  }
+  coverCache.set(path, promise);
+  return promise;
+}
+
 function CoverImage({ path, title, fallback }: { path: string; title?: string; fallback?: ReactNode }) {
   const [url, setUrl] = useState<string | null>(null);
   const [hasError, setHasError] = useState(false);
@@ -1478,13 +1515,13 @@ function CoverImage({ path, title, fallback }: { path: string; title?: string; f
     if (path.startsWith("http") || path.startsWith("data:")) {
       setUrl(path);
     } else {
-      api
-        .getBookCover(path)
+      getCachedBookCover(path)
         .then((result) => {
           if (active) {
             if (result) {
               setUrl(result);
             } else {
+              coverCache.delete(path);
               setHasError(true);
             }
           }
@@ -1508,6 +1545,8 @@ function CoverImage({ path, title, fallback }: { path: string; title?: string; f
     <img
       src={url}
       alt={title ? `Cover of ${title}` : ""}
+      loading="lazy"
+      decoding="async"
       onError={() => setHasError(true)}
       className="h-full w-full object-cover"
     />
@@ -1670,8 +1709,14 @@ async function getCroppedImg(imageSrc: string, pixelCrop: Area): Promise<string>
     return "";
   }
 
-  canvas.width = pixelCrop.width;
-  canvas.height = pixelCrop.height;
+  const maxW = 600;
+  const maxH = 900;
+  const scale = Math.min(1, maxW / Math.max(1, pixelCrop.width), maxH / Math.max(1, pixelCrop.height));
+  const outW = Math.max(1, Math.round(pixelCrop.width * scale));
+  const outH = Math.max(1, Math.round(pixelCrop.height * scale));
+
+  canvas.width = outW;
+  canvas.height = outH;
 
   ctx.drawImage(
     image,
@@ -1681,11 +1726,11 @@ async function getCroppedImg(imageSrc: string, pixelCrop: Area): Promise<string>
     pixelCrop.height,
     0,
     0,
-    pixelCrop.width,
-    pixelCrop.height,
+    outW,
+    outH,
   );
 
-  return canvas.toDataURL("image/png");
+  return canvas.toDataURL("image/jpeg", 0.9);
 }
 
 function createImage(url: string): Promise<HTMLImageElement> {

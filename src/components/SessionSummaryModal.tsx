@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { cn, formatDuration } from "../lib/utils";
+import { cn, formatDuration, MOD_KEY, MOD_SHIFT_KEY } from "../lib/utils";
 import { achievementDefinitions } from "../lib/achievements";
 import { useEffectiveEffects } from "../hooks/useEffectiveEffects";
 import type { SessionSummaryResponse, VersusRaceResult, WpmSample } from "../types";
@@ -293,12 +293,20 @@ export function SessionSummaryModal({
           description={METRIC_DESCRIPTIONS.Accuracy}
           highlight={(summary.sessionPoint?.accuracy || 0) >= 98}
         />
-        <HeroMetric
-          label="Experience Earned"
-          value={<CountUp value={summary.xpGained || 0} suffix=" XP" instant={effectiveEffects === "off"} />}
-          description="Total experience points earned in this session."
-          highlight={leveledUp}
-        />
+        {isTypeTest ? (
+          <HeroMetric
+            label="Words Typed"
+            value={<CountUp value={summary.sessionPoint?.wordsTyped || 0} instant={effectiveEffects === "off"} />}
+            description={METRIC_DESCRIPTIONS.Words}
+          />
+        ) : (
+          <HeroMetric
+            label="Experience Earned"
+            value={<CountUp value={summary.xpGained || 0} suffix=" XP" instant={effectiveEffects === "off"} />}
+            description="Total experience points earned in this session."
+            highlight={leveledUp}
+          />
+        )}
       </div>
 
       {/* Secondary Metrics */}
@@ -405,11 +413,12 @@ export function SessionSummaryModal({
           {onRestart && (
             <>
               {" · "}
-              <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">⌘R</kbd> for new test
+              <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">{`${MOD_KEY}R`}</kbd>{" "}
+              {isTypeTest ? "to practice again" : "to restart"}
             </>
           )}
           {" · "}
-          <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">⌘⇧S</kbd> to share
+          <kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px]">{`${MOD_SHIFT_KEY}S`}</kbd> to share
         </p>
 
         <div className="flex w-full items-center justify-end gap-3 sm:w-auto">
@@ -431,7 +440,7 @@ export function SessionSummaryModal({
               className="h-11 gap-2 px-5 font-semibold"
             >
               <RotateCcwIcon size={15} />
-              New Test
+              {isTypeTest ? "Practice Again" : "Restart Session"}
             </Button>
           )}
           <Button data-autofocus onClick={onClose} className="h-11 min-w-[140px] px-6 font-semibold">

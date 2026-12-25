@@ -6,6 +6,7 @@ export default {
     extend: {
       fontFamily: {
         serif: ['"Newsreader Variable"', '"Newsreader"', "Georgia", '"Times New Roman"', "serif"],
+        georgia: ["Georgia", '"Times New Roman"', "serif"],
         sans: ['"Inter Variable"', '"Inter"', "system-ui", "-apple-system", "sans-serif"],
         mono: ['"JetBrains Mono Variable"', '"JetBrains Mono"', "ui-monospace", "monospace"],
         fira: ['"Fira Code Variable"', '"Fira Code"', "ui-monospace", "monospace"],

@@ -15684,17 +15684,198 @@ freely, subject to the following restrictions:
    misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
 
-Entries requiring license-text review
+Additional upstream license notices recovered from Cargo registry sources
+
 adobe-cmap-parser 0.4.1
+License: MIT (declared in Cargo.toml; no standalone LICENSE file in crate archive)
+Author: Jeff Muizelaar <jmuizelaar@mozilla.com>
+Source: https://github.com/jrmuizel/adobe-cmap-parser
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 cesu8 1.1.0
+License: Apache-2.0 OR MIT (from src/lib.rs and COPYRIGHT-RUST.txt)
+Copyright 2012-2014 The Rust Project Developers and Eric Kidd <git@randomhacks.net>
+Source: https://github.com/emk/cesu8-rs
+
+Licensed under the Apache License, Version 2.0
+<https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<https://opensource.org/licenses/MIT>, at your option. All files in the project
+carrying such notice may not be copied, modified, or distributed except
+according to those terms. Full Apache-2.0 and MIT license texts appear above.
+
 fxhash 0.2.1
+License: Apache-2.0 OR MIT (from lib.rs and Cargo.toml)
+Copyright 2015 The Rust Project Developers
+Crate author: cbreeden <github@u.breeden.cc>
+Source: https://github.com/cbreeden/fxhash
+
+Licensed under the Apache License, Version 2.0
+<https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<https://opensource.org/licenses/MIT>, at your option. All files in the project
+carrying such notice may not be copied, modified, or distributed except
+according to those terms. Full Apache-2.0 and MIT license texts appear above.
+
 libappindicator-sys 0.10.0
+License: Apache-2.0 OR MIT (declared in Cargo.toml; no standalone LICENSE file or authors field in crate archive)
+Description: Rust sys bindings for libappindicator
+Source: https://crates.io/crates/libappindicator-sys
+
+Licensed under the Apache License, Version 2.0
+<https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<https://opensource.org/licenses/MIT>, at your option. Full Apache-2.0 and MIT
+license texts appear above.
+
 mac 0.1.1
+License: MIT OR Apache-2.0 (declared in Cargo.toml and README.md)
+Author: Jonathan Reem <jonathan.reem@gmail.com>
+Source: https://github.com/reem/rust-mac.git
+
+MIT/Apache-2.0, like Rust itself. Full MIT and Apache-2.0 license texts appear
+above.
+
 pdf-extract 0.12.1
-r-efi 5.3.0
-r-efi 7.2.0
-selectors 0.26.0
-selectors 0.41.0
+License: MIT (declared in Cargo.toml; no standalone LICENSE file in crate archive)
+Author: Jeff Muizelaar <jmuizelaar@mozilla.com>
+Source: https://github.com/jrmuizel/pdf-extract
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+r-efi 5.3.0, r-efi 7.2.0
+License: MIT OR Apache-2.0 OR LGPL-2.1-or-later (from AUTHORS and Cargo.toml)
+Source: https://github.com/r-efi/r-efi
+Note: TypeRead elects the MIT or Apache-2.0 license options.
+
+COPYRIGHT: (ordered alphabetically)
+        Copyright (C) 2017-2023 Red Hat, Inc.
+        Copyright (C) 2019-2023 Microsoft Corporation
+        Copyright (C) 2022-2023 David Rheinsberg
+
+AUTHORS-MIT:
+        Permission is hereby granted, free of charge, to any person obtaining a
+        copy of this software and associated documentation files (the
+        "Software"), to deal in the Software without restriction, including
+        without limitation the rights to use, copy, modify, merge, publish,
+        distribute, sublicense, and/or sell copies of the Software, and to
+        permit persons to whom the Software is furnished to do so, subject to
+        the following conditions:
+
+        The above copyright notice and this permission notice shall be included
+        in all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+        OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+        MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+        IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+        CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+        TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+        SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+AUTHORS-ASL:
+        Licensed under the Apache License, Version 2.0 (the "License");
+        you may not use this file except in compliance with the License.
+        You may obtain a copy of the License at
+
+                http://www.apache.org/licenses/LICENSE-2.0
+
+        Unless required by applicable law or agreed to in writing, software
+        distributed under the License is distributed on an "AS IS" BASIS,
+        WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+        See the License for the specific language governing permissions and
+        limitations under the License.
+
+AUTHORS-LGPL:
+        This program is free software; you can redistribute it and/or modify it
+        under the terms of the GNU Lesser General Public License as published
+        by the Free Software Foundation; either version 2.1 of the License, or
+        (at your option) any later version.
+
+        This program is distributed in the hope that it will be useful, but
+        WITHOUT ANY WARRANTY; without even the implied warranty of
+        MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+        Lesser General Public License for more details.
+
+        You should have received a copy of the GNU Lesser General Public License
+        along with this program; If not, see <http://www.gnu.org/licenses/>.
+
+selectors 0.26.0, selectors 0.41.0
+License: MPL-2.0 (from lib.rs and Cargo.toml)
+Authors: The Servo Project Developers
+Source: https://github.com/servo/stylo
+Crates: https://crates.io/crates/selectors/0.26.0 | https://crates.io/crates/selectors/0.41.0
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+The full text of the Mozilla Public License Version 2.0 appears above in this
+file (under cssparser 0.34.0 and option-ext 0.2.0). Source code for the
+unmodified upstream revisions is available at the upstream repository and
+crates.io URLs listed above.
+
 type1-encoding-parser 0.1.1
-winapi-i686-pc-windows-gnu 0.4.0
-winapi-x86_64-pc-windows-gnu 0.4.0
+License: MIT (declared in Cargo.toml; no standalone LICENSE file in crate archive)
+Author: Jeff Muizelaar <jmuizelaar@mozilla.com>
+Source: https://github.com/jrmuizel/type1-encoding-parser
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
+License: MIT OR Apache-2.0 (from src/lib.rs and Cargo.toml)
+Copyright (c) 2016 winapi-rs developers
+Author: Peter Atashian <retep998@gmail.com>
+Source: https://github.com/retep998/winapi-rs
+
+Licensed under the Apache License, Version 2.0
+<https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<https://opensource.org/licenses/MIT>, at your option. All files in the project
+carrying such notice may not be copied, modified, or distributed except
+according to those terms. Full Apache-2.0 and MIT license texts appear above.

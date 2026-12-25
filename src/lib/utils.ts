@@ -52,6 +52,12 @@ export function formatPercent(value: number) {
  * @param max - The maximum allowed value.
  * @returns The clamped value.
  */
+export const IS_MAC =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
+export const MOD_KEY = IS_MAC ? "⌘" : "Ctrl+";
+export const MOD_SHIFT_KEY = IS_MAC ? "⌘⇧" : "Ctrl+Shift+";
+export const ALT_KEY_LABEL = IS_MAC ? "Option" : "Alt";
+
 export function clamp(value: number, min: number, max: number) {
   if (Number.isNaN(value)) {
     return min;

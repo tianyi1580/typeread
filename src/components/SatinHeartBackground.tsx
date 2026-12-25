@@ -134,9 +134,10 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
     const count = isSubtle ? SUBTLE_HEARTS : Math.max(0, Math.floor(MAX_HEARTS * density));
 
     const resize = () => {
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = window.innerWidth;
       const h = window.innerHeight;
+      const dprChanged = dpr !== metricsRef.current.dpr || spritesRef.current.length === 0;
       metricsRef.current = { w, h, dpr };
       emptyDrawnRef.current = false;
       canvas.width = w * dpr;
@@ -151,32 +152,41 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
         return;
       }
 
-      spritesRef.current = createHeartSprites(dpr);
-      spriteMetricsRef.current = spritesRef.current.map((s) => ({
-        sw: s.width / dpr,
-        sh: s.height / dpr,
-      }));
-
-      const pool: FloatingHeart[] = [];
-
-      for (let i = 0; i < count; i++) {
-        pool.push({
-          x: Math.random() * w,
-          y: Math.random() * h,
-          vx: 0.2 + Math.random() * 0.8,
-          vy: 20 + Math.random() * 50,
-          currentVx: 0,
-          currentVy: -(20 + Math.random() * 50),
-          size: 0.4 + Math.random() * 1.0,
-          spriteIdx: Math.floor(Math.random() * 5),
-          phase: Math.random() * Math.PI * 2,
-          rot: (Math.random() - 0.5) * 0.5,
-          rotV: (Math.random() - 0.5) * 0.02,
-          baseOpacity: 0.4 + Math.random() * 0.6,
-          depth: 0.3 + Math.random() * 0.7,
-        });
+      if (dprChanged) {
+        spritesRef.current = createHeartSprites(dpr);
+        spriteMetricsRef.current = spritesRef.current.map((s) => ({
+          sw: s.width / dpr,
+          sh: s.height / dpr,
+        }));
       }
-      heartsRef.current = pool;
+
+      const pool = heartsRef.current;
+      if (pool.length < count) {
+        const toAdd = count - pool.length;
+        for (let i = 0; i < toAdd; i++) {
+          pool.push({
+            x: Math.random() * w,
+            y: Math.random() * h,
+            vx: 0.2 + Math.random() * 0.8,
+            vy: 20 + Math.random() * 50,
+            currentVx: 0,
+            currentVy: -(20 + Math.random() * 50),
+            size: 0.4 + Math.random() * 1.0,
+            spriteIdx: Math.floor(Math.random() * 5),
+            phase: Math.random() * Math.PI * 2,
+            rot: (Math.random() - 0.5) * 0.5,
+            rotV: (Math.random() - 0.5) * 0.02,
+            baseOpacity: 0.4 + Math.random() * 0.6,
+            depth: 0.3 + Math.random() * 0.7,
+          });
+        }
+      } else if (pool.length > count) {
+        pool.length = count;
+      }
+      for (let i = 0; i < pool.length; i++) {
+        if (pool[i].x > w + 120) pool[i].x = Math.random() * w;
+        if (pool[i].y > h + 120) pool[i].y = Math.random() * h;
+      }
     };
 
     window.addEventListener("resize", resize);
@@ -191,8 +201,10 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
     window.addEventListener("mousemove", handleMouseMove, { passive: true });
     document.addEventListener("mouseleave", handleMouseLeave);
 
+    const isActive = () => !document.hidden && document.hasFocus();
+
     const render = (time: number) => {
-      if (document.hidden || heartsRef.current.length === 0) {
+      if (!isActive() || heartsRef.current.length === 0) {
         animId = 0;
         return;
       }
@@ -297,8 +309,8 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
       animId = requestAnimationFrame(render);
     };
 
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
+    const syncAnimationState = () => {
+      if (!isActive()) {
         if (animId) {
           cancelAnimationFrame(animId);
           animId = 0;
@@ -309,8 +321,10 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
       }
     };
 
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    if (!document.hidden) {
+    document.addEventListener("visibilitychange", syncAnimationState);
+    window.addEventListener("focus", syncAnimationState);
+    window.addEventListener("blur", syncAnimationState);
+    if (isActive()) {
       animId = requestAnimationFrame(render);
     }
 
@@ -318,7 +332,9 @@ export const SatinHeartParticles = memo(function SatinHeartParticles({
       window.removeEventListener("resize", resize);
       window.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("mouseleave", handleMouseLeave);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      document.removeEventListener("visibilitychange", syncAnimationState);
+      window.removeEventListener("focus", syncAnimationState);
+      window.removeEventListener("blur", syncAnimationState);
       if (animId) cancelAnimationFrame(animId);
     };
   }, [density, isSubtle]);
@@ -398,6 +414,7 @@ const NoiseOverlay = memo(function NoiseOverlay() {
       className="absolute inset-0 opacity-[0.025] pointer-events-none mix-blend-overlay"
       style={{
         backgroundImage: `url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E")`,
+        backgroundSize: "180px 180px",
       }}
     />
   );
@@ -418,7 +435,7 @@ export const SatinHeartBackground = memo(function SatinHeartBackground({
       {/* Soft radial centre glow */}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(255,255,255,0.85)_0%,transparent_70%)]" />
 
-      <SatinHeartWisps animated={animated} />
+      <SatinHeartWisps animated={animated && density > 0} />
       {animated && density > 0 && <SatinHeartParticles density={density} />}
 
       {/* Subtle pink edge vignette */}

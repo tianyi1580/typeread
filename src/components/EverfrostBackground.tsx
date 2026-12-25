@@ -331,8 +331,10 @@ export const EverfrostParticles = memo(function EverfrostParticles({
       };
     }
 
+    const isActive = () => !document.hidden && document.hasFocus();
+
     const render = (time: number) => {
-      if (document.hidden || flakesRef.current.length === 0) {
+      if (!isActive() || flakesRef.current.length === 0) {
         animId = 0;
         return;
       }
@@ -402,8 +404,8 @@ export const EverfrostParticles = memo(function EverfrostParticles({
       animId = requestAnimationFrame(render);
     };
 
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
+    const syncAnimationState = () => {
+      if (!isActive()) {
         if (animId) {
           cancelAnimationFrame(animId);
           animId = 0;
@@ -414,14 +416,18 @@ export const EverfrostParticles = memo(function EverfrostParticles({
       }
     };
 
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    if (!document.hidden) {
+    document.addEventListener("visibilitychange", syncAnimationState);
+    window.addEventListener("focus", syncAnimationState);
+    window.addEventListener("blur", syncAnimationState);
+    if (isActive()) {
       animId = requestAnimationFrame(render);
     }
 
     return () => {
       window.removeEventListener("resize", resize);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      document.removeEventListener("visibilitychange", syncAnimationState);
+      window.removeEventListener("focus", syncAnimationState);
+      window.removeEventListener("blur", syncAnimationState);
       if (animId) cancelAnimationFrame(animId);
       lastTimeRef.current = 0;
     };

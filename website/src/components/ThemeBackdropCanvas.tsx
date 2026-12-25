@@ -10,11 +10,10 @@ interface ThemeBackdropCanvasProps {
 }
 
 /**
- * Renders lightweight, authentic adaptations of TypeRead's 4 animated themes:
- * - Rainy Window: 3-depth teal raindrop stems + soft glass droplet splats
- * - Winter Night: 6-point crystal dendrites, hex plates, and soft bokeh snow
- * - Nebula Drift: drifting violet/indigo nebula clouds + twinkling starfield
- * - Satin Heart: rising parametric blush/rose heart sprites with gentle sway
+ * Lightweight, authentic adaptations of TypeRead's 4 animated themes.
+ * - Stops scheduling requestAnimationFrame completely when offscreen, hidden, or zero-sized.
+ * - Pre-renders rain, splat, crystal, nebula cloud, and heart sprites onto offscreen canvases
+ *   to avoid per-frame gradient allocations.
  */
 export function ThemeBackdropCanvas({
   mode,
@@ -35,16 +34,60 @@ export function ThemeBackdropCanvas({
     let width = 0;
     let height = 0;
     let isVisible = true;
+    let running = false;
+    let last = performance.now();
+    let stepFrame: (now: number) => void = () => {};
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const canRun = () => !document.hidden && isVisible && width > 0 && height > 0;
+
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      running = false;
+    };
+
+    const tick = (now: number) => {
+      rafId = 0;
+      if (!canRun()) {
+        running = false;
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      last = now;
+      stepFrame(dt);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const startLoop = () => {
+      if (running || !canRun()) return;
+      running = true;
+      last = performance.now();
+      rafId = window.requestAnimationFrame(tick);
+    };
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
       width = rect.width;
       height = rect.height;
-      if (width <= 0 || height <= 0) return;
+      if (width <= 0 || height <= 0) {
+        stopLoop();
+        return;
+      }
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      startLoop();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopLoop();
+      } else {
+        startLoop();
+      }
     };
 
     resize();
@@ -56,33 +99,70 @@ export function ThemeBackdropCanvas({
         ? new IntersectionObserver(
             ([entry]) => {
               isVisible = Boolean(entry?.isIntersecting);
+              if (isVisible) startLoop();
+              else stopLoop();
             },
             { rootMargin: "120px" },
           )
         : null;
     io?.observe(canvas);
-
-    const shouldSkipFrame = () => document.hidden || !isVisible || width <= 0 || height <= 0;
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     const density = subtle ? 0.42 : 1;
 
     // -------------------------------------------------------------------------
-    // 1. Rainy Window
+    // 1. Rainy Window (pre-rendered drop stems & glass splat sprite)
     // -------------------------------------------------------------------------
     if (mode === "rain") {
-      const layers = [
+      const makeRainStemSprite = (w: number, h: number, opacity: number) => {
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.ceil(w * dpr));
+        c.height = Math.max(1, Math.ceil(h * dpr));
+        const sctx = c.getContext("2d");
+        if (!sctx) return c;
+        sctx.scale(dpr, dpr);
+        const grad = sctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, "rgba(255,255,255,0)");
+        grad.addColorStop(1, `rgba(125,180,182,${opacity})`);
+        sctx.fillStyle = grad;
+        sctx.fillRect(0, 0, w, h);
+        return c;
+      };
+
+      const makeSplatSprite = () => {
+        const size = 24;
+        const c = document.createElement("canvas");
+        c.width = size * dpr;
+        c.height = size * dpr;
+        const sctx = c.getContext("2d");
+        if (!sctx) return c;
+        sctx.scale(dpr, dpr);
+        const r = size / 2;
+        const grad = sctx.createRadialGradient(r * 0.75, r * 0.75, 0, r, r, r);
+        grad.addColorStop(0, "rgba(255,255,255,0.32)");
+        grad.addColorStop(1, "rgba(102,153,155,0.06)");
+        sctx.fillStyle = grad;
+        sctx.beginPath();
+        sctx.arc(r, r, r, 0, Math.PI * 2);
+        sctx.fill();
+        return c;
+      };
+
+      const splatSprite = makeSplatSprite();
+      const layerSpecs = [
         { count: Math.max(8, Math.floor(34 * density)), w: 1, h: subtle ? 26 : 48, opacity: 0.45, speedMin: 95, speedMax: 150 },
         { count: Math.max(5, Math.floor(18 * density)), w: 1.4, h: subtle ? 38 : 78, opacity: 0.55, speedMin: 170, speedMax: 250 },
         { count: Math.max(3, Math.floor(7 * density)), w: 2, h: subtle ? 52 : 115, opacity: 0.42, speedMin: 280, speedMax: 390 },
       ];
+      const stemSprites = layerSpecs.map((l) => makeRainStemSprite(l.w, l.h, l.opacity));
 
-      const drops = layers.flatMap((l) =>
+      const drops = layerSpecs.flatMap((l, layerIdx) =>
         Array.from({ length: l.count }, () => ({
           x: Math.random() * Math.max(width, 300),
           y: Math.random() * Math.max(height, 160),
           w: l.w,
           h: l.h,
-          opacity: l.opacity,
+          layerIdx,
           speed: l.speedMin + Math.random() * (l.speedMax - l.speedMin),
         })),
       );
@@ -96,18 +176,9 @@ export function ThemeBackdropCanvas({
         life: 3.5 + Math.random() * 3.5,
       }));
 
-      let last = performance.now();
-      const renderRain = (now: number) => {
-        if (shouldSkipFrame()) {
-          last = now;
-          rafId = window.requestAnimationFrame(renderRain);
-          return;
-        }
-        const dt = Math.min(0.05, (now - last) / 1000);
-        last = now;
+      stepFrame = (dt) => {
         ctx.clearRect(0, 0, width, height);
 
-        // Glass splats
         for (const s of splats) {
           s.age += dt;
           if (s.age >= s.life) {
@@ -117,49 +188,33 @@ export function ThemeBackdropCanvas({
           }
           const t = s.age / s.life;
           const alpha = t < 0.15 ? t / 0.15 : t > 0.7 ? (1 - t) / 0.3 : 1;
-          const grad = ctx.createRadialGradient(
-            s.x - s.r * 0.25,
-            s.y - s.r * 0.25,
-            0,
-            s.x,
-            s.y,
-            s.r,
-          );
-          grad.addColorStop(0, `rgba(255,255,255,${0.3 * alpha})`);
-          grad.addColorStop(1, `rgba(102,153,155,${0.08 * alpha})`);
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.globalAlpha = alpha;
+          const size = s.r * 2;
+          ctx.drawImage(splatSprite, s.x - s.r, s.y - s.r, size, size);
         }
 
-        // Falling raindrops
+        ctx.globalAlpha = 1;
         for (const d of drops) {
           d.y += d.speed * dt;
           if (d.y > height + d.h) {
             d.y = -d.h;
             d.x = Math.random() * width;
           }
-          const grad = ctx.createLinearGradient(d.x, d.y, d.x, d.y + d.h);
-          grad.addColorStop(0, "rgba(255,255,255,0)");
-          grad.addColorStop(1, `rgba(125,180,182,${d.opacity})`);
-          ctx.fillStyle = grad;
-          ctx.fillRect(d.x, d.y, d.w, d.h);
+          ctx.drawImage(stemSprites[d.layerIdx], d.x, d.y, d.w, d.h);
         }
-
-        rafId = window.requestAnimationFrame(renderRain);
       };
 
-      rafId = window.requestAnimationFrame(renderRain);
+      startLoop();
       return () => {
-        window.cancelAnimationFrame(rafId);
+        stopLoop();
+        document.removeEventListener("visibilitychange", onVisibilityChange);
         ro?.disconnect();
         io?.disconnect();
       };
     }
 
     // -------------------------------------------------------------------------
-    // 2. Winter Night (Dendrite crystals, hex plates & soft snow dots)
+    // 2. Winter Night (Dendrite crystals, bokeh & soft snow dots)
     // -------------------------------------------------------------------------
     if (mode === "snow") {
       const makeCrystalSprite = (kind: "dendrite" | "bokeh" | "dot") => {
@@ -235,15 +290,7 @@ export function ThemeBackdropCanvas({
         };
       });
 
-      let last = performance.now();
-      const renderSnow = (now: number) => {
-        if (shouldSkipFrame()) {
-          last = now;
-          rafId = window.requestAnimationFrame(renderSnow);
-          return;
-        }
-        const dt = Math.min(0.05, (now - last) / 1000);
-        last = now;
+      stepFrame = (dt) => {
         ctx.clearRect(0, 0, width, height);
 
         for (const f of flakes) {
@@ -268,22 +315,37 @@ export function ThemeBackdropCanvas({
           ctx.drawImage(sp.canvas, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
           ctx.restore();
         }
-
-        rafId = window.requestAnimationFrame(renderSnow);
       };
 
-      rafId = window.requestAnimationFrame(renderSnow);
+      startLoop();
       return () => {
-        window.cancelAnimationFrame(rafId);
+        stopLoop();
+        document.removeEventListener("visibilitychange", onVisibilityChange);
         ro?.disconnect();
         io?.disconnect();
       };
     }
 
     // -------------------------------------------------------------------------
-    // 3. Nebula Drift (Glowing nebula clouds + twinkling stars)
+    // 3. Nebula Drift (pre-rendered cloud sprites + twinkling stars)
     // -------------------------------------------------------------------------
     if (mode === "nebula") {
+      const makeCloudSprite = (color: string) => {
+        const size = 256;
+        const c = document.createElement("canvas");
+        c.width = size;
+        c.height = size;
+        const sctx = c.getContext("2d");
+        if (!sctx) return c;
+        const r = size / 2;
+        const grad = sctx.createRadialGradient(r, r, 0, r, r, r);
+        grad.addColorStop(0, color);
+        grad.addColorStop(1, "rgba(10, 11, 30, 0)");
+        sctx.fillStyle = grad;
+        sctx.fillRect(0, 0, size, size);
+        return c;
+      };
+
       const starCount = Math.max(18, Math.floor(72 * density));
       const stars = Array.from({ length: starCount }, () => ({
         x: Math.random() * Math.max(width, 300),
@@ -296,36 +358,24 @@ export function ThemeBackdropCanvas({
       }));
 
       const clouds = [
-        { cx: 0.22, cy: 0.3, r: 0.55, color: "rgba(147, 51, 234, 0.24)", speed: 0.22, phase: 0 },
-        { cx: 0.78, cy: 0.68, r: 0.6, color: "rgba(37, 99, 235, 0.20)", speed: 0.18, phase: 2.1 },
-        { cx: 0.52, cy: 0.5, r: 0.45, color: "rgba(219, 39, 119, 0.14)", speed: 0.26, phase: 4.2 },
+        { cx: 0.22, cy: 0.3, r: 0.55, sprite: makeCloudSprite("rgba(147, 51, 234, 0.24)"), speed: 0.22, phase: 0 },
+        { cx: 0.78, cy: 0.68, r: 0.6, sprite: makeCloudSprite("rgba(37, 99, 235, 0.20)"), speed: 0.18, phase: 2.1 },
+        { cx: 0.52, cy: 0.5, r: 0.45, sprite: makeCloudSprite("rgba(219, 39, 119, 0.14)"), speed: 0.26, phase: 4.2 },
       ];
 
-      let last = performance.now();
-      const renderNebula = (now: number) => {
-        if (shouldSkipFrame()) {
-          last = now;
-          rafId = window.requestAnimationFrame(renderNebula);
-          return;
-        }
-        const dt = Math.min(0.05, (now - last) / 1000);
-        const t = now / 1000;
-        last = now;
+      let elapsed = 0;
+      stepFrame = (dt) => {
+        elapsed += dt;
         ctx.clearRect(0, 0, width, height);
 
-        // Soft drifting nebula clouds
         for (const c of clouds) {
-          const x = width * (c.cx + Math.sin(t * c.speed + c.phase) * 0.08);
-          const y = height * (c.cy + Math.cos(t * c.speed * 0.8 + c.phase) * 0.08);
+          const x = width * (c.cx + Math.sin(elapsed * c.speed + c.phase) * 0.08);
+          const y = height * (c.cy + Math.cos(elapsed * c.speed * 0.8 + c.phase) * 0.08);
           const rad = Math.max(width, height) * c.r;
-          const grad = ctx.createRadialGradient(x, y, 0, x, y, rad);
-          grad.addColorStop(0, c.color);
-          grad.addColorStop(1, "rgba(10, 11, 30, 0)");
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(c.sprite, x - rad, y - rad, rad * 2, rad * 2);
         }
 
-        // Twinkling starfield
+        ctx.fillStyle = "rgb(232, 224, 255)";
         for (const s of stars) {
           s.phase += s.twinkleSpeed * dt;
           s.y += s.vy * dt;
@@ -333,19 +383,18 @@ export function ThemeBackdropCanvas({
             s.y = height + 4;
             s.x = Math.random() * width;
           }
-          const twinkle = 0.45 + 0.55 * Math.sin(s.phase);
-          ctx.fillStyle = `rgba(232, 224, 255, ${s.alpha * twinkle})`;
+          ctx.globalAlpha = s.alpha * (0.45 + 0.55 * Math.sin(s.phase));
           ctx.beginPath();
           ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
           ctx.fill();
         }
-
-        rafId = window.requestAnimationFrame(renderNebula);
+        ctx.globalAlpha = 1;
       };
 
-      rafId = window.requestAnimationFrame(renderNebula);
+      startLoop();
       return () => {
-        window.cancelAnimationFrame(rafId);
+        stopLoop();
+        document.removeEventListener("visibilitychange", onVisibilityChange);
         ro?.disconnect();
         io?.disconnect();
       };
@@ -400,15 +449,7 @@ export function ThemeBackdropCanvas({
       spriteIdx: Math.floor(Math.random() * heartSprites.length),
     }));
 
-    let last = performance.now();
-    const renderHearts = (now: number) => {
-      if (shouldSkipFrame()) {
-        last = now;
-        rafId = window.requestAnimationFrame(renderHearts);
-        return;
-      }
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
+    stepFrame = (dt) => {
       ctx.clearRect(0, 0, width, height);
 
       for (const h of hearts) {
@@ -431,13 +472,12 @@ export function ThemeBackdropCanvas({
         ctx.drawImage(sp, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
         ctx.restore();
       }
-
-      rafId = window.requestAnimationFrame(renderHearts);
     };
 
-    rafId = window.requestAnimationFrame(renderHearts);
+    startLoop();
     return () => {
-      window.cancelAnimationFrame(rafId);
+      stopLoop();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       ro?.disconnect();
       io?.disconnect();
     };

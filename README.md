@@ -139,14 +139,14 @@ See [`tests/books/README.md`](tests/books/README.md) for the Typing Lab manual a
 
 ## Versioning
 
-Complete the [U.S. launch checklist](RELEASE.md) before tagging a public release. Once the candidate has passed those checks:
+Complete the [release checklist](RELEASE.md) before tagging a public release. Once the candidate has passed those checks:
 
 ```bash
 npm version <patch|minor|major>
 git push origin main --follow-tags
 ```
 
-The `version` script runs `scripts/sync_version.cjs` to keep `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json` in sync before committing and tagging. Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build macOS and Windows installers, publish the GitHub Release, and update the Homebrew tap cask.
+The `version` script runs `scripts/sync_version.cjs` to keep `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, and `website/src/config/releases.ts` in sync before committing and tagging. Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build macOS and Windows installers, publish the GitHub Release, and update the Homebrew tap cask.
 
 ## License
 

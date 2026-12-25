@@ -100,6 +100,8 @@ export const api = {
   },
   playKeyboardSoundNative: (code: string) =>
     invoke<void>("play_keyboard_sound_native", { code }),
+  wakeKeyboardSoundNative: () =>
+    isDesktop() ? invoke<void>("wake_keyboard_sound_native").catch(() => {}) : Promise.resolve(),
   stopKeyboardSoundNative: () =>
     isDesktop() ? call<void>("stop_keyboard_sound_native") : Promise.resolve(),
   openUrl: async (url: string) => {
@@ -155,4 +157,21 @@ export function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
   }
   return btoa(binary);
+}
+
+type BeforeCloseFlush = () => Promise<unknown> | void;
+const beforeCloseFlushes = new Set<BeforeCloseFlush>();
+
+/** Registers an async flush handler invoked before the desktop window closes. */
+export function registerBeforeCloseFlush(fn: BeforeCloseFlush): () => void {
+  beforeCloseFlushes.add(fn);
+  return () => {
+    beforeCloseFlushes.delete(fn);
+  };
+}
+
+/** Runs all registered before-close flush handlers concurrently. */
+export async function runBeforeCloseFlushes(): Promise<void> {
+  const tasks = Array.from(beforeCloseFlushes, (fn) => Promise.resolve().then(fn).catch(() => {}));
+  await Promise.allSettled(tasks);
 }

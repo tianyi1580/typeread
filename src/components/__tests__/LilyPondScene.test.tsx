@@ -11,6 +11,7 @@ describe("LilyPondScene clay jar & koi feeding", () => {
     rafQueue = [];
     now = 1000;
     document.documentElement.setAttribute("data-effects", "full");
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
     vi.spyOn(performance, "now").mockImplementation(() => now);
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
       rafQueue.push(cb);

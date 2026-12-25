@@ -115,6 +115,12 @@
   animation: caretPulse 1.05s ease-in-out infinite;
 }
 
+/* E‑Paper matches desktop's calm, steady, non-pulsing ink caret */
+[data-theme="e-paper"] .caret-pulse {
+  animation: none;
+  opacity: 1;
+}
+
 /* Tactile mechanical keycap */
 .tactile-key {
   box-shadow: 0 3px 0 var(--tr-border);
