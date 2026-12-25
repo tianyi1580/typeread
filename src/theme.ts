@@ -414,12 +414,25 @@ export function resolveReaderFontStack(settings: AppSettings, mode = settings.in
   return mode === "read" ? resolveReadFontStack(settings.readFont) : resolveMonoFontStack(settings.font);
 }
 
+const WINDOWS_MICA_BACKDROP_TINT = "rgba(12, 12, 13, 0.06)";
+
+function isWindowsPlatform(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    /Win/i.test(navigator.platform || navigator.userAgent || "")
+  );
+}
+
 export function applyTheme(settings: AppSettings) {
   const theme = themeMap[settings.theme] ?? themeMap[DEFAULT_THEME_NAME];
   const root = document.documentElement;
+  const windowBackdrop =
+    settings.theme === "frosted-glass" && isWindowsPlatform()
+      ? WINDOWS_MICA_BACKDROP_TINT
+      : (theme.windowBackdrop ?? theme.background);
 
   root.style.setProperty("--bg", theme.background);
-  root.style.setProperty("--window-bg", theme.windowBackdrop ?? theme.background);
+  root.style.setProperty("--window-bg", windowBackdrop);
   root.style.setProperty("--panel", theme.panel);
   root.style.setProperty("--panel-soft", theme.panelSoft);
   root.style.setProperty("--panel-popout", theme.panelPopout);

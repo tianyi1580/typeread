@@ -24,6 +24,62 @@ pub struct Database {
     path: PathBuf,
 }
 
+#[cfg(target_os = "windows")]
+pub(crate) fn is_windows_11_or_newer() -> bool {
+    #[repr(C)]
+    struct OsVersionInfoW {
+        dw_os_version_info_size: u32,
+        dw_major_version: u32,
+        dw_minor_version: u32,
+        dw_build_number: u32,
+        dw_platform_id: u32,
+        sz_csd_version: [u16; 128],
+    }
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(lp_version_information: *mut OsVersionInfoW) -> i32;
+    }
+
+    let mut info = OsVersionInfoW {
+        dw_os_version_info_size: std::mem::size_of::<OsVersionInfoW>() as u32,
+        dw_major_version: 0,
+        dw_minor_version: 0,
+        dw_build_number: 0,
+        dw_platform_id: 0,
+        sz_csd_version: [0; 128],
+    };
+    let status = unsafe { RtlGetVersion(&mut info) };
+    status == 0 && info.dw_major_version >= 10 && info.dw_build_number >= 22000
+}
+
+pub(crate) fn os_supports_native_vibrancy() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        true
+    }
+    #[cfg(target_os = "windows")]
+    {
+        is_windows_11_or_newer()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        false
+    }
+}
+
+pub(crate) const fn default_theme_for_vibrancy_support(supports_vibrancy: bool) -> &'static str {
+    if supports_vibrancy {
+        "frosted-glass"
+    } else {
+        "e-paper"
+    }
+}
+
+pub(crate) fn default_theme_for_current_os() -> &'static str {
+    default_theme_for_vibrancy_support(os_supports_native_vibrancy())
+}
+
 
 #[derive(Default)]
 struct StoredProfile {
@@ -131,6 +187,10 @@ impl Database {
     }
 
     fn init(&self) -> Result<()> {
+        self.init_with_default_theme(default_theme_for_current_os())
+    }
+
+    pub(crate) fn init_with_default_theme(&self, default_theme: &str) -> Result<()> {
         let mut conn = self.connection()?;
         conn.execute_batch(
             r#"
@@ -295,7 +355,7 @@ impl Database {
             )
             VALUES (
                 1,
-                'frosted-glass',
+                ?1,
                 'jetbrains-mono',
                 'inter',
                 'spread',
@@ -319,20 +379,20 @@ impl Database {
             )
             ON CONFLICT(id) DO NOTHING;
             "#,
-            [],
+            params![default_theme],
         )
         .context("failed to insert default settings")?;
 
         conn.execute(
             r#"
             UPDATE settings
-            SET theme = CASE WHEN theme = 'catppuccin-macchiato' THEN 'frosted-glass' ELSE theme END,
+            SET theme = CASE WHEN theme = 'catppuccin-macchiato' THEN ?1 ELSE theme END,
                 frosted_default_migrated = 1
             WHERE id = 1 AND frosted_default_migrated = 0;
             "#,
-            [],
+            params![default_theme],
         )
-        .context("failed to migrate default theme to frosted-glass")?;
+        .context("failed to migrate default theme")?;
 
         conn.execute(
             r#"
@@ -3081,10 +3141,11 @@ mod tests {
     fn default_settings_use_frosted_glass_and_migrate_legacy_default_once() -> Result<()> {
         let temp = TestDir::new("frosted-default-migration")?;
         let db_path = temp.db_path("typeread.sqlite");
+        let expected_default = default_theme_for_current_os();
 
-        // 1. Fresh install defaults to frosted-glass
+        // 1. Fresh install defaults to OS-appropriate default theme
         let fresh_db = Database::new(&db_path)?;
-        assert_eq!(fresh_db.get_settings()?.theme, "frosted-glass");
+        assert_eq!(fresh_db.get_settings()?.theme, expected_default);
 
         // 2. Explicit user selection of catppuccin-macchiato persists across restarts
         let mut explicit_catppuccin = fresh_db.get_settings()?;
@@ -3099,7 +3160,7 @@ mod tests {
             [],
         )?;
         let migrated_db = Database::new(&db_path)?;
-        assert_eq!(migrated_db.get_settings()?.theme, "frosted-glass");
+        assert_eq!(migrated_db.get_settings()?.theme, expected_default);
 
         // 4. Simulate legacy database where user had already picked another theme
         migrated_db.connection()?.execute(
@@ -3108,6 +3169,34 @@ mod tests {
         )?;
         let preserved_db = Database::new(&db_path)?;
         assert_eq!(preserved_db.get_settings()?.theme, "dracula");
+
+        Ok(())
+    }
+
+    #[test]
+    fn default_theme_uses_e_paper_without_vibrancy_and_preserves_existing_frosted_choice() -> Result<()> {
+        let temp = TestDir::new("default-theme-vibrancy-matrix")?;
+
+        // Fresh install without native vibrancy (Windows 10 / Linux) defaults to e-paper
+        let no_vib_path = temp.db_path("win10.sqlite");
+        let no_vib_db = Database {
+            path: no_vib_path.clone(),
+        };
+        no_vib_db.init_with_default_theme(default_theme_for_vibrancy_support(false))?;
+        assert_eq!(no_vib_db.get_settings()?.theme, "e-paper");
+
+        // Fresh install with native vibrancy (macOS / Windows 11) defaults to frosted-glass
+        let vib_path = temp.db_path("win11.sqlite");
+        let vib_db = Database {
+            path: vib_path.clone(),
+        };
+        vib_db.init_with_default_theme(default_theme_for_vibrancy_support(true))?;
+        assert_eq!(vib_db.get_settings()?.theme, "frosted-glass");
+
+        // Reopening an existing frosted-glass install with default "e-paper" preserves user's saved theme
+        let existing_db = Database { path: vib_path };
+        existing_db.init_with_default_theme(default_theme_for_vibrancy_support(false))?;
+        assert_eq!(existing_db.get_settings()?.theme, "frosted-glass");
 
         Ok(())
     }
@@ -3248,7 +3337,7 @@ mod tests {
         assert!((books[0].type_progress - 0.25).abs() < 1e-6);
 
         let settings = db.get_settings()?;
-        assert_eq!(settings.theme, "frosted-glass");
+        assert_eq!(settings.theme, default_theme_for_current_os());
         assert_eq!(settings.font, "fira-code");
         assert_eq!(settings.read_font, "inter");
         assert!(!settings.tab_to_skip);
@@ -3303,7 +3392,7 @@ mod tests {
         {
             let db = Database::new(&path)?;
             let mut settings = db.get_settings()?;
-            assert_eq!(settings.theme, "frosted-glass");
+            assert_eq!(settings.theme, default_theme_for_current_os());
             settings.theme = "e-paper".to_string();
             settings.read_font = "georgia".to_string();
             assert_eq!(settings.keyboard_sound, "off");

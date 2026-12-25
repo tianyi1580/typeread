@@ -905,13 +905,31 @@ fn apply_window_vibrancy_on_main_thread(
     {
         let _ = window_vibrancy::clear_acrylic(window);
         let _ = window_vibrancy::clear_mica(window);
+        let _ = window_vibrancy::clear_tabbed(window);
         let _ = window_vibrancy::clear_blur(window);
 
-        if enabled {
-            window_vibrancy::apply_acrylic(window, Some((12, 12, 13, 155)))
-                .map_err(|e| format!("Failed to apply Windows Acrylic vibrancy: {e}"))?;
+        if !db::os_supports_native_vibrancy() {
+            let _ = window.set_theme(None);
+            return Ok(false);
         }
-        Ok(true)
+
+        let _ = window.set_theme(if enabled {
+            Some(tauri::Theme::Dark)
+        } else {
+            None
+        });
+
+        if enabled {
+            match window_vibrancy::apply_mica(window, Some(true)) {
+                Ok(()) => return Ok(true),
+                Err(window_vibrancy::Error::UnsupportedPlatformVersion(_)) => {
+                    let _ = window.set_theme(None);
+                    return Ok(false);
+                }
+                Err(e) => return Err(format!("Failed to apply Windows 11 Mica backdrop: {e}")),
+            }
+        }
+        Ok(false)
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -1031,14 +1049,27 @@ fn main() {
                 .db
                 .get_settings()
                 .map(|s| s.theme == "frosted-glass")
-                .unwrap_or(true);
+                .unwrap_or_else(|_| db::os_supports_native_vibrancy());
             if let Some(main_window) = app.get_webview_window("main") {
                 #[cfg(target_os = "windows")]
                 {
                     let _ = main_window.set_decorations(false);
+                    let win_for_main = main_window.clone();
+                    let _ = main_window.run_on_main_thread(move || {
+                        if let Err(err) =
+                            apply_window_vibrancy_on_main_thread(&win_for_main, use_vibrancy)
+                        {
+                            eprintln!("Warning: {err}");
+                        }
+                    });
                 }
-                if let Err(err) = apply_window_vibrancy_on_main_thread(&main_window, use_vibrancy) {
-                    eprintln!("Warning: {err}");
+                #[cfg(not(target_os = "windows"))]
+                {
+                    if let Err(err) =
+                        apply_window_vibrancy_on_main_thread(&main_window, use_vibrancy)
+                    {
+                        eprintln!("Warning: {err}");
+                    }
                 }
             }
             app.manage(state);
