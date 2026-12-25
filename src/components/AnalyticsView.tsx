@@ -749,6 +749,7 @@ export function AnalyticsView({
                             key={acc.key}
                             type="button"
                             aria-pressed={isSelected}
+                            aria-label={`${keyLabel(acc.key)} ${formatKeyAccuracy(accuracy)} ${acc.total} attempts`}
                             onClick={() => setSelectedKey(acc.key)}
                             className={cn(
                               "flex flex-col items-center justify-center rounded-2xl border p-4 transition-all hover:border-[var(--accent)]",
